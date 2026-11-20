@@ -6,3 +6,4 @@
 | `decisions/deploy-setup-script.md` | deploy/ 目錄與 setup.sh 參照 GitStatus 的做法、刻意不同之處（.env、BIND_IP、HTTPS 健康檢查），以及可選的純 HTTP 模式 | deploy, setup.sh, install, upgrade, env, compose, http, tls |
 | `verification/e2e-local-docker.md` | 本機 Docker 依需求書 11 項驗收的結果、修正的問題、尚未驗證的項目 | e2e, acceptance, docker, folia, luckperms, test |
 | `verification/setup-script.md` | setup.sh 替身測試（含純 HTTP 情境共 49 項）與 HTTP 模式的實際容器測試 | setup.sh, test, install, upgrade, http |
+| `verification/world-reset.md` | world_reset 實作時發現的 26.x 世界格式與真實容器測試結果 | world, reset, folia, dimensions, test |

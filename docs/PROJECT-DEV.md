@@ -51,6 +51,7 @@ AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
 | `src/instance/process.rs` | Java 子程序監控（輸出、就緒、結束、kill） |
 | `src/instance/files.rs` | 列出、讀寫設定檔，log 查詢 |
 | `src/instance/plugins.rs` | 插件部署、移除、退回 |
+| `src/instance/world.rs` | 世界重設（26.x `dimensions/` 格式與舊版三資料夾格式） |
 | `src/store.rs` | 上傳暫存區、伺服器核心 jar 庫 |
 | `src/mask.rs` | 敏感值遮蔽與寫回時還原 |
 | `src/fsguard.rs` | 路徑限制在實例資料夾內 |
@@ -62,7 +63,7 @@ AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
 
 ## 並行規則
 
-- 同一個實例上會改變狀態的操作（初始化、開關機、重啟、部署、退回、移除插件、寫檔、修改設定、刪除），都要先取得 `Instance::acquire` 鎖。後到的請求會直接收到錯誤，內容說明是誰在進行什麼操作，不會排隊等待。
+- 同一個實例上會改變狀態的操作（初始化、開關機、重啟、部署、退回、移除插件、寫檔、修改設定、重設世界、刪除），都要先取得 `Instance::acquire` 鎖。後到的請求會直接收到錯誤，內容說明是誰在進行什麼操作，不會排隊等待。
 - 不同實例的開機由 `boot_queue` 依序執行，後到的請求會等待。
 - 建立與刪除實例由 `registry_lock` 序列化，避免名稱或遊戲埠衝突。
 

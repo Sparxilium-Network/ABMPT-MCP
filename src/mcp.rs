@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     audit::Audit,
     auth::Agent,
-    instance::{Instance, Manager},
+    instance::{Dimension, Instance, Manager},
     logs::Level,
 };
 
@@ -89,6 +89,18 @@ pub struct DeleteArg {
     pub name: String,
     /// Must be true. Deletion is permanent and cannot be undone.
     pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WorldResetArg {
+    pub name: String,
+    /// Must be true. World data is deleted permanently, without backup.
+    pub confirm: bool,
+    /// Dimensions to reset: overworld, nether, end. Default: all three (a whole new world).
+    pub dimensions: Option<Vec<Dimension>>,
+    /// New level-seed for the new world (only with a full reset). Omit to keep the current
+    /// server.properties value; an empty string means a random seed.
+    pub seed: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -384,6 +396,32 @@ impl AbmptMcp {
         .await
     }
 
+    #[tool(description = "PERMANENTLY delete the world of a STOPPED instance (no backup) so the next instance_start generates a new one. By default resets the whole world (all dimensions, level.dat, player data); or only some dimensions (overworld/nether/end), which regenerate with the same seed. Optionally set a new seed (full reset only). Plugins, plugin data and server configs are kept; a full reset also deletes the per-world paper-world.yml files (listed in the result) which come back with defaults on the next boot. Requires confirm=true.")]
+    async fn world_reset(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<WorldResetArg>,
+    ) -> Result<String, String> {
+        self.run_locked(
+            &parts,
+            "world_reset",
+            &a.name,
+            json!({"confirm": a.confirm, "dimensions": a.dimensions, "seed": a.seed}),
+            async |inst| {
+                if !a.confirm {
+                    anyhow::bail!(
+                        "world deletion is permanent (no backup); call again with confirm=true if the user really wants this"
+                    );
+                }
+                js(&self
+                    .mgr
+                    .world_reset(&inst, a.dimensions.as_deref(), a.seed.as_deref())
+                    .await?)
+            },
+        )
+        .await
+    }
+
     #[tool(description = "Start an instance and wait until it has fully booted. Returns success/failure and errors seen during boot. Boots are queued: only one instance boots at a time.")]
     async fn instance_start(
         &self,
@@ -615,7 +653,7 @@ variable; never print it."
 pub const WORKFLOW_HELP: &str = "1) upload Paper jar + core_jar_import  2) instance_create  \
 3) upload plugins + plugin_deploy  4) instance_initialize  5) file_read / file_edit configs  \
 6) instance_start  7) console_command / logs_tail / plugin_deploy(restart=true) / plugin_rollback  \
-8) instance_delete when the user asks.";
+8) world_reset (instance stopped) for a fresh world  9) instance_delete when the user asks.";
 
 #[tool_handler]
 impl ServerHandler for AbmptMcp {

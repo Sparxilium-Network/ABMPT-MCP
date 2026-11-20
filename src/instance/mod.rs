@@ -3,6 +3,9 @@
 mod files;
 mod plugins;
 mod process;
+mod world;
+
+pub use world::Dimension;
 
 use std::{
     collections::BTreeMap,

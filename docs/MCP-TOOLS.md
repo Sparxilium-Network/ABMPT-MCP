@@ -1,8 +1,8 @@
 # MCP 工具一覽
 
-> 最後修改：2026-11-20 ｜ 基於 commit：`ab0882b`
+> 最後修改：2026-11-20 ｜ 基於 commit：`67ea6c9`
 
-服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 23 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
+服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 24 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
 相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。
 
@@ -18,7 +18,8 @@
 6. `instance_start` 開機。
 7. `console_command` 執行指令測試，`logs_tail` 看結果。
 8. 改完程式後再上傳，`plugin_deploy`（`restart=true`）換版；有問題就 `plugin_rollback`。
-9. 使用者要求時，`instance_delete` 刪除實例。
+9. 需要乾淨的世界時，停機後 `world_reset`。
+10. 使用者要求時，`instance_delete` 刪除實例。
 
 ## 共通規則
 
@@ -71,6 +72,21 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
 | `instance_delete` 🔒 | `name`、`confirm` | **永久刪除**實例與所有資料（世界、插件、設定、log、備份），無法復原。`confirm` 必須是 `true`。執行中的實例會先關機。 |
 
 實例狀態：`created`（剛建立，未開過機）、`stopped`、`initializing`、`starting`、`running`、`stopping`。
+
+## 世界
+
+| 工具 | 參數 | 說明 |
+|---|---|---|
+| `world_reset` 🔒 | `name`、`confirm`、`dimensions`、`seed`（後兩者選填） | **永久刪除**世界資料，**不備份**，下次 `instance_start` 時重新生成。實例必須是停止狀態，`confirm` 必須是 `true`。 |
+
+- **完整重設**（不指定 `dimensions`）：刪除整個世界，包括 `level.dat`（seed、遊戲規則、時間）和存在世界裡的玩家資料。可以用 `seed` 指定新世界的 seed，會寫進 `server.properties` 的 `level-seed`；空字串代表隨機。
+- **部分重設**（`dimensions` 為 `overworld`、`nether`、`end` 的組合）：只刪除這些維度的地形、實體、POI 等資料，下次以**原本的 seed** 重新生成，所以不能搭配 `seed`。重新生成的地形要等玩家進入該區域才會產生。
+- 世界資料夾依 `server.properties` 的 `level-name` 決定（預設 `world`），支援兩種格式：
+  - Minecraft 26.x 起：所有維度都在 `world/dimensions/minecraft/{overworld,the_nether,the_end}`。部分重設會保留各維度的 `paper-world.yml`、`world_gen_settings.dat`（生成設定）與 `game_rules.dat`（遊戲規則）。
+  - 舊版 Paper／Folia：`world`、`world_nether`、`world_the_end` 三個資料夾，部分重設會刪掉整個對應資料夾。
+- 完整重設會一併刪除各維度的 `paper-world.yml`（回傳的 `deleted_config` 會列出），下次開機時以預設值重新產生。要長期保留的世界設定，建議寫在 `config/paper-world-defaults.yml`。
+- `plugins/`、`config/`、`server.properties` 等伺服器設定都不受影響。
+- 安全限制：`level-name` 必須是單純的資料夾名稱；符號連結、或看起來不是世界資料的資料夾（例如 `level-name` 被改成 `plugins`）都會略過，不會刪除。
 
 ## 主控台與 log
 

@@ -96,4 +96,4 @@ curl --fail --cacert ca.crt \
   "https://192.168.75.206:3307/upload?filename=LuckPerms-Bukkit-5.4.jar"
 ```
 
-已把 CA 加入系統信任時，可以省略 `--cacert`。Windows 內建的 curl（Schannel）可能回報「revocation status is unknown」，因為自簽 CA 沒有撤銷清單，加上 `--ssl-no-revoke` 即可。回傳的 JSON 含 `upload_id`（24 小時內有效），之後交給 `core_jar_import`（伺服器核心）或 `plugin_deploy`（插件）使用。
+已把 CA 加入系統信任時，可以省略 `--cacert`。Windows 內建的 curl（Schannel）可能回報「revocation status is unknown」，因為自簽 CA 沒有撤銷清單，加上 `--ssl-no-revoke` 即可。回傳的 JSON 含 `upload_id`（24 小時內有效），之後交給 `core_jar_import`（伺服器核心）或 `plugin_deploy`（插件）使用。所有工具的說明見 [MCP-TOOLS.md](MCP-TOOLS.md)。

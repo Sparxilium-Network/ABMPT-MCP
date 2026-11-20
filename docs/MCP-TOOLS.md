@@ -1,0 +1,108 @@
+# MCP 工具一覽
+
+> 最後修改：2026-11-20 ｜ 基於 commit：`ab0882b`
+
+服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 24 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
+
+相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。
+
+## 典型流程
+
+以「AI 寫好插件，在真實伺服器上測試」為例：
+
+1. `PUT /upload` 上傳 Paper／Folia jar，再用 `core_jar_import` 存成伺服器核心（只需做一次）。
+2. `instance_create` 建立實例。
+3. `PUT /upload` 上傳插件 jar，再用 `plugin_deploy` 部署。
+4. `instance_initialize` 開機一次，讓伺服器和插件產生設定檔。
+5. `file_read`／`file_edit` 調整設定。
+6. `instance_start` 開機。
+7. `console_command` 執行指令測試，`logs_tail` 看結果。
+8. 改完程式後再上傳，`plugin_deploy`（`restart=true`）換版；有問題就 `plugin_rollback`。
+9. 使用者要求時，`instance_delete` 刪除實例。
+
+## 共通規則
+
+- **鎖定**：標示「🔒」的工具會改變實例狀態，執行期間會鎖住該實例。其他 AI 同時對同一個實例做這類操作時，會立即收到錯誤，內容寫明是誰正在做什麼，不會排隊。
+- **開機排隊**：不同實例的開機一次只進行一個，後到的會等待。
+- **等待完成**：開機、重啟、初始化都會等伺服器真正開完機才回傳。第一次啟動 Paper 可能要好幾分鐘，用戶端的工具逾時建議設 15 分鐘以上。開機逾時預設 600 秒。
+- **機密**：回傳內容中不會出現 RCON 密碼、token 或其他已知的機密。
+- **稽核**：每次呼叫都會記錄到 `data/audit/audit.jsonl`，包括哪個 AI、哪個實例、做了什麼、是否成功。
+- **名稱**：實例與核心 jar 的名稱只能使用 `a-z`、`0-9`、`_`、`-`，最多 32 個字元，開頭必須是英數字。
+
+## 上傳檔案（`PUT /upload`）
+
+jar 檔不經過工具參數，而是另外用 HTTP PUT 上傳，需要同一組 token：
+
+```sh
+curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
+  --upload-file MyPlugin.jar "https://<主機>:3307/upload?filename=MyPlugin.jar"
+```
+
+- 回傳 `upload_id`、大小、SHA-256；如果是插件，也會附上 `plugin.yml` 裡的名稱與版本。
+- `upload_id` 24 小時內有效，之後交給 `core_jar_import` 或 `plugin_deploy`。
+- 檔名必須以 `.jar` 結尾，內容必須是 zip 格式；大小上限預設 512 MB。
+
+## 服務資訊
+
+| 工具 | 說明 |
+|---|---|
+| `server_info` | 服務概況：遊戲埠範圍、可用的 Java 版本、逾時設定、上傳上限、上傳方式與建議流程。不確定怎麼用時先呼叫這個。 |
+
+## 伺服器核心 jar
+
+| 工具 | 參數 | 說明 |
+|---|---|---|
+| `core_jar_list` | — | 列出已儲存的 Paper／Folia 核心 jar。 |
+| `core_jar_import` | `upload_id`、`name` | 把上傳的 jar 存成指定名稱的核心，例如 `paper-1.21.10-120`。名稱已存在時會被拒絕。 |
+| `core_jar_delete` | `name` | 刪除核心 jar。仍有實例使用時會被拒絕，並列出使用中的實例。 |
+
+## 實例生命週期
+
+| 工具 | 參數 | 說明 |
+|---|---|---|
+| `instance_list` | — | 列出所有實例：狀態、核心、遊戲埠、記憶體、是否自動啟動、線上玩家、已安裝的插件。 |
+| `instance_get` | `name` | 顯示單一實例，欄位同上。 |
+| `instance_create` | `name`、`core_jar`、`memory`、`autostart`（選填，預設 false） | 建立實例，不會開機，`plugins/` 為空。遊戲埠自動分配。會先建立 `server.properties`，可以在第一次開機前修改。EULA 依安裝時操作者的同意自動接受。`memory` 例如 `2G`、`1536M`，最少 512M。 |
+| `instance_initialize` 🔒 | `name` | 開機一次再正常關機，讓伺服器與所有插件產生設定檔。期間綁定在 127.0.0.1，玩家連不進來。回傳產生的檔案與開機錯誤。部署新插件後可以再執行。實例必須是停止狀態。 |
+| `instance_update` 🔒 | `name`、`memory`、`autostart`、`core_jar`（皆選填） | 修改設定。`memory` 與 `core_jar` 需要實例停止，下次開機生效。 |
+| `instance_start` 🔒 | `name` | 開機並等待完成，回傳成功與否和開機期間的錯誤。 |
+| `instance_stop` 🔒 | `name` | 正常關機（會存檔），逾時才強制結束。 |
+| `instance_restart` 🔒 | `name` | 正常關機後再開機，回傳兩個階段的結果。 |
+| `instance_delete` 🔒 | `name`、`confirm` | **永久刪除**實例與所有資料（世界、插件、設定、log、備份），無法復原。`confirm` 必須是 `true`。執行中的實例會先關機。 |
+
+實例狀態：`created`（剛建立，未開過機）、`stopped`、`initializing`、`starting`、`running`、`stopping`。
+
+## 主控台與 log
+
+| 工具 | 參數 | 說明 |
+|---|---|---|
+| `console_command` | `name`、`command` | 在執行中的實例執行主控台指令（不加 `/`），回傳輸出並移除顏色碼。透過容器內的 RCON 執行，AI 不需要密碼。`stop`、`restart` 會被拒絕，請改用對應的工具。 |
+| `logs_tail` | `name`、`lines`、`level`、`plugin`、`contains`（後四者選填） | 讀取 `logs/latest.log` 最近的紀錄。`lines` 預設 100、最多 1000，堆疊追蹤算一筆。`level` 可為 `all`、`info`、`warn`、`error`（最低等級）。`plugin` 篩選特定插件的紀錄，`contains` 篩選包含某段文字的紀錄（不分大小寫）。 |
+
+## 插件
+
+| 工具 | 參數 | 說明 |
+|---|---|---|
+| `plugin_list` | `name` | 列出已安裝的插件，以及每個插件保存的舊版備份。 |
+| `plugin_deploy` 🔒 | `name`、`upload_id`、`restart`（選填，預設 false） | 把上傳的插件放進 `plugins/`。若已安裝同名插件（依 `plugin.yml` 的名稱判斷），舊的 jar 會移到備份。`restart=true` 時會重啟執行中的實例，並回報插件是否成功載入。 |
+| `plugin_remove` 🔒 | `name`、`plugin` | 從 `plugins/` 移除插件，jar 會保留為備份，設定資料夾不動。重啟後才會卸載。 |
+| `plugin_rollback` 🔒 | `name`、`plugin`、`restart`（選填） | 換回最近一次的備份版本，目前的版本則變成備份，所以退回兩次等於換回來。 |
+
+`plugin` 參數是 `plugin.yml` 中的插件名稱（例如 `LuckPerms`），不是檔名。
+
+## 設定檔
+
+| 工具 | 參數 | 說明 |
+|---|---|---|
+| `file_list` | `name`、`path`、`depth`（後兩者選填） | 列出實例資料夾內的檔案。`depth` 為 1–5，預設 2。世界、log、快取資料夾不會展開；最多列 500 項。 |
+| `file_read` | `name`、`path` | 讀取文字設定檔，例如 `server.properties`、Paper 設定、`plugins/*/config.yml`。上限 512 KB。密碼、token 這類值會顯示為 `__ABMPT_REDACTED__`。 |
+| `file_write` 🔒 | `name`、`path`、`content` | 覆寫整個設定檔，舊版會自動備份。上限 1 MB。 |
+| `file_edit` 🔒 | `name`、`path`、`old_string`、`new_string` | 把檔案中一段文字換成新內容，`old_string` 必須剛好出現一次。小幅修改時比 `file_write` 安全。 |
+
+規則：
+
+- `path` 是相對於實例資料夾的路徑，不能包含 `..`，也不能透過符號連結跑到資料夾外。
+- 只能寫入文字設定檔：`yml`、`yaml`、`json`、`json5`、`properties`、`toml`、`conf`、`hocon`、`cfg`、`ini`、`txt`、`xml`、`lang`、`csv`。jar 請用插件工具。
+- **遮蔽的值**：寫入時，仍含 `__ABMPT_REDACTED__` 且與讀出時完全相同的行，會保留原本的值；要設定新密碼，直接寫入真實的值。
+- **受管理的設定**：`server.properties` 中的 `server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password` 由服務管理，無法修改。
+- 伺服器執行中修改的設定，通常要重啟（或插件自己的 reload 指令）才會生效。

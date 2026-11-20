@@ -29,6 +29,7 @@ sudo ./setup.sh
 
 - [部署與維運](docs/DEPLOY.md)
 - [設定 AI 用戶端](docs/CLIENT-SETUP.md)
+- [MCP 工具一覽](docs/MCP-TOOLS.md)
 
 ## 使用
 

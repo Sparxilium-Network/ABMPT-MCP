@@ -2,7 +2,7 @@
 
 > 最後修改：2026-11-20 ｜ 基於 commit：`53199fc`
 
-相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
+相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
 ## 架構
 

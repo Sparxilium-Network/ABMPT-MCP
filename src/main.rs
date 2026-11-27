@@ -7,6 +7,7 @@ mod jarinfo;
 mod logs;
 mod mask;
 mod mcp;
+mod modrinth;
 mod props;
 mod rcon;
 mod redact;

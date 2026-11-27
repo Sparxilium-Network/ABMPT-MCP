@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-11-20 ｜ 基於 commit：`dfbea82`
+> 最後修改：2026-11-27 ｜ 基於 commit：`4c16034`
 
 ## 前置需求
 
@@ -29,6 +29,8 @@ sudo ./setup.sh
 接著腳本會建置並啟動容器，等待 `/healthz` 就緒，把 CA 憑證複製到 `deploy/ca.crt`（只有 HTTPS 模式），最後可以直接為各個 AI 建立 token。
 
 腳本可以重複執行：按 Enter 會保留原本的值，同時重新修正權限。
+
+> **對外連線：** 建立實例時預設會從 Modrinth 下載插件，容器需要能連到 `api.modrinth.com` 與 `cdn.modrinth.com`（HTTPS）。連不上時實例仍會建立，只是不會安裝預設插件。
 
 > **Docker 發佈的埠會略過 ufw／firewalld。** 綁定 `0.0.0.0` 時，所有網路介面都能連到這兩組埠。建議只綁定區網 IP。
 
@@ -128,6 +130,7 @@ docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 t
 | `uploads/` | 暫存的上傳檔，24 小時後清除 |
 | `backups/<name>/` | 設定檔與插件的舊版本備份。刪除實例時一併刪除 |
 | `audit/audit.jsonl` | 稽核紀錄 |
+| `cache/modrinth/` | 從 Modrinth 下載的預設插件快取（以 sha512 分資料夾），可以隨時刪除 |
 | `tokens.json` | token 的雜湊 |
 | `tls/` | CA 與伺服器憑證 |
 | `admin.sock` | TUI 使用的 Unix socket（服務執行時才存在） |

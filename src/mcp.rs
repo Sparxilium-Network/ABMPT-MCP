@@ -72,6 +72,9 @@ pub struct CreateArg {
     pub memory: String,
     /// Start this instance automatically when the MCP service starts. Default false.
     pub autostart: Option<bool>,
+    /// Plugins to download from Modrinth (matching the core jar's Minecraft version and Paper/Folia)
+    /// into plugins/. Omit for all defaults ["freedomchat", "luckperms"]; [] installs none.
+    pub default_plugins: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -346,7 +349,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Create a new instance. It is NOT started and plugins/ is empty. A free game port is assigned automatically. server.properties is created so it can be edited before first boot. The Minecraft EULA is accepted automatically because the operator agreed to it when installing the service.")]
+    #[tool(description = "Create a new instance. It is NOT started. A free game port is assigned automatically. By default FreedomChat and LuckPerms are downloaded from Modrinth (version matching the core jar) into plugins/; pass default_plugins=[] to skip them or a subset to pick. A plugin that cannot be downloaded is reported in default_plugins[].error and the instance is still created. server.properties is created with online-mode=false, enforce-secure-profile=false and difficulty=peaceful, and can be changed with properties_set before first boot. The Minecraft EULA is accepted automatically because the operator agreed to it when installing the service.")]
     async fn instance_create(
         &self,
         Extension(parts): Extension<Parts>,
@@ -356,11 +359,18 @@ impl AbmptMcp {
             &parts,
             "instance_create",
             Some(&a.name),
-            json!({"core_jar": a.core_jar, "memory": a.memory, "autostart": a.autostart}),
+            json!({"core_jar": a.core_jar, "memory": a.memory, "autostart": a.autostart, "default_plugins": a.default_plugins}),
             async |agent| {
                 let s = self
                     .mgr
-                    .create(&agent, &a.name, &a.core_jar, &a.memory, a.autostart.unwrap_or(false))
+                    .create(
+                        &agent,
+                        &a.name,
+                        &a.core_jar,
+                        &a.memory,
+                        a.autostart.unwrap_or(false),
+                        a.default_plugins.as_deref(),
+                    )
                     .await?;
                 js(&s)
             },
@@ -704,7 +714,7 @@ variable; never print it."
     )
 }
 
-pub const WORKFLOW_HELP: &str = "1) upload Paper jar + core_jar_import  2) instance_create  \
+pub const WORKFLOW_HELP: &str = "1) upload Paper jar + core_jar_import  2) instance_create (installs FreedomChat + LuckPerms from Modrinth by default)  \
 3) upload plugins + plugin_deploy  4) instance_initialize  5) properties_set / file_read / file_edit configs  \
 6) instance_start  7) console_command / logs_tail / plugin_deploy(restart=true) / plugin_rollback  \
 8) world_reset (instance stopped) for a fresh world  9) instance_delete when the user asks.";

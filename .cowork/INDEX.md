@@ -8,4 +8,5 @@
 | `verification/setup-script.md` | setup.sh 替身測試（含純 HTTP 情境共 49 項）與 HTTP 模式的實際容器測試 | setup.sh, test, install, upgrade, http |
 | `verification/world-reset.md` | world_reset 實作時發現的 26.x 世界格式與真實容器測試結果 | world, reset, folia, dimensions, test |
 | `decisions/tui.md` | TUI 的連線方式（admin Unix socket、不需 token）、身分 human:tui、輪詢不寫稽核、範圍與實測結果 | tui, ratatui, admin socket, audit |
+| `decisions/default-plugins.md` | 建立實例時從 Modrinth 安裝 FreedomChat／LuckPerms、預設 server.properties（離線、和平）、下載失敗照常建立、enforce-secure-profile 鍵名實測 | modrinth, default plugins, freedomchat, luckperms, online-mode, difficulty |
 | `decisions/server-properties-api.md` | properties_get/properties_set 的參數清單、強制關閉 query 與管理介面、遮蔽與轉義、26.x 難度只在新世界生效等實測結果 | server.properties, properties, difficulty, validation |

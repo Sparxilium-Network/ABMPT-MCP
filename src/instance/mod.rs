@@ -24,6 +24,8 @@ use process::{ProcHandle, SpawnSpec};
 
 use crate::{
     config::{Config, DataPaths},
+    jarinfo,
+    modrinth::{DEFAULT_PLUGINS, DefaultPluginResult, Modrinth},
     props,
     redact::Redactor,
     store::{CoreJars, Uploads},
@@ -226,12 +228,28 @@ pub struct InstanceSummary {
     pub last_exit: Option<String>,
 }
 
+/// server.properties values written when an instance is created (not enforced afterwards).
+pub const DEFAULT_PROPS: &[(&str, &str)] = &[
+    ("online-mode", "false"),
+    ("enforce-secure-profile", "false"),
+    ("difficulty", "peaceful"),
+];
+
+#[derive(Debug, Serialize)]
+pub struct CreateReport {
+    #[serde(flatten)]
+    pub instance: InstanceSummary,
+    pub default_plugins: Vec<DefaultPluginResult>,
+    pub note: String,
+}
+
 pub struct Manager {
     pub cfg: Config,
     pub paths: DataPaths,
     pub jars: CoreJars,
     pub uploads: Uploads,
     pub redactor: Redactor,
+    modrinth: Modrinth,
     instances: RwLock<BTreeMap<String, Arc<Instance>>>,
     /// Serialises server boots so only one instance starts at a time.
     boot_queue: tokio::sync::Mutex<()>,
@@ -265,6 +283,7 @@ impl Manager {
         let mgr = Self {
             jars: CoreJars::new(paths.jars_dir()),
             uploads: Uploads::new(paths.uploads_dir()),
+            modrinth: Modrinth::new(paths.modrinth_cache_dir())?,
             paths,
             cfg,
             redactor,
@@ -380,7 +399,8 @@ impl Manager {
         core_jar: &str,
         memory: &str,
         autostart: bool,
-    ) -> Result<InstanceSummary> {
+        default_plugins: Option<&[String]>,
+    ) -> Result<CreateReport> {
         validate_name("instance", name)?;
         if !self.cfg.eula_accepted {
             bail!(
@@ -392,6 +412,65 @@ impl Manager {
         if !self.jars.exists(core_jar) {
             bail!("core jar '{core_jar}' not found; see core_jar_list / core_jar_import");
         }
+        let wanted: Vec<(&str, &str)> = match default_plugins {
+            None => DEFAULT_PLUGINS.to_vec(),
+            Some(list) => {
+                let mut out = Vec::new();
+                for k in list {
+                    let k = k.trim().to_ascii_lowercase();
+                    let Some(e) = DEFAULT_PLUGINS.iter().find(|(key, _)| *key == k) else {
+                        bail!(
+                            "unknown default plugin '{k}'; allowed: {}",
+                            DEFAULT_PLUGINS.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")
+                        );
+                    };
+                    if !out.contains(e) {
+                        out.push(*e);
+                    }
+                }
+                out
+            }
+        };
+        if self.instances.read().unwrap().contains_key(name) || self.dir(name).exists() {
+            bail!("an instance named '{name}' already exists");
+        }
+
+        // Download default plugins before taking the registry lock (network can be slow).
+        let mut results: Vec<DefaultPluginResult> = Vec::new();
+        let mut fetched = Vec::new();
+        if !wanted.is_empty() {
+            match jarinfo::server_jar_info(&self.jars.path(core_jar)) {
+                None => {
+                    for (k, _) in &wanted {
+                        results.push(DefaultPluginResult {
+                            plugin: k.to_string(),
+                            installed: false,
+                            version: None,
+                            file: None,
+                            error: Some(format!(
+                                "cannot detect the Minecraft version of '{core_jar}' (no META-INF/versions.list); install it manually with plugin_deploy"
+                            )),
+                        });
+                    }
+                }
+                Some(server) => {
+                    let jobs = wanted.iter().map(|(k, slug)| self.modrinth.fetch(k, slug, &server));
+                    for ((k, _), r) in wanted.iter().zip(futures::future::join_all(jobs).await) {
+                        match r {
+                            Ok(f) => fetched.push(f),
+                            Err(e) => results.push(DefaultPluginResult {
+                                plugin: k.to_string(),
+                                installed: false,
+                                version: None,
+                                file: None,
+                                error: Some(format!("{e:#}; install it manually with plugin_deploy")),
+                            }),
+                        }
+                    }
+                }
+            }
+        }
+
         let _g = self.registry_lock.lock().await;
         if self.instances.read().unwrap().contains_key(name) || self.dir(name).exists() {
             bail!("an instance named '{name}' already exists");
@@ -434,8 +513,14 @@ impl Manager {
                     self.cfg.eula_accepted_at, meta.created_at
                 ),
             )?;
-            let base = format!("#Minecraft server properties\nmotd={name}\n");
+            let mut base = format!("#Minecraft server properties\nmotd={name}\n");
+            for (k, v) in DEFAULT_PROPS {
+                base.push_str(&format!("{k}={v}\n"));
+            }
             std::fs::write(dir.join("server.properties"), self.managed_props(&base, &meta, false))?;
+            for f in &fetched {
+                std::fs::copy(&f.path, dir.join("plugins").join(&f.filename))?;
+            }
             self.save_meta(&meta)?;
             Ok(())
         })();
@@ -444,13 +529,30 @@ impl Manager {
             let _ = std::fs::remove_file(self.meta_path(name));
             return Err(e);
         }
+        for f in fetched {
+            results.push(DefaultPluginResult {
+                plugin: f.key,
+                installed: true,
+                version: Some(f.version),
+                file: Some(f.filename),
+                error: None,
+            });
+        }
+        let order = |k: &str| DEFAULT_PLUGINS.iter().position(|(d, _)| *d == k);
+        results.sort_by_key(|r| order(&r.plugin));
         self.redactor.add(&meta.rcon_password);
         let inst = Arc::new(Instance::new(meta));
         self.instances
             .write()
             .unwrap()
             .insert(name.to_string(), inst.clone());
-        Ok(self.summary(&inst).await)
+        let mut note = String::from(
+            "Defaults written to server.properties: online-mode=false, enforce-secure-profile=false, difficulty=peaceful (change with properties_set before first boot).",
+        );
+        if results.iter().any(|r| !r.installed) {
+            note.push_str(" Some default plugins were not installed; see default_plugins[].error.");
+        }
+        Ok(CreateReport { instance: self.summary(&inst).await, default_plugins: results, note })
     }
 
     fn managed_props(&self, text: &str, m: &InstanceMeta, local_only: bool) -> String {

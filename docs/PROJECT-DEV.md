@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-11-20 ｜ 基於 commit：`dfbea82`
+> 最後修改：2026-11-27 ｜ 基於 commit：`4c16034`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -64,7 +64,8 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 | `src/redact.rs` | 從輸出中清除已知機密 |
 | `src/tui/mod.rs` | 終端機介面（ratatui）：畫面、按鍵、背景呼叫工具 |
 | `src/tui/client.rs` | 透過 admin socket 的 MCP 用戶端（rmcp unix socket transport） |
-| `src/jarinfo.rs` | 讀取 `plugin.yml`／`paper-plugin.yml` |
+| `src/jarinfo.rs` | 讀取 `plugin.yml`／`paper-plugin.yml`，從核心 jar 的 `versions.list` 讀出平台與遊戲版本 |
+| `src/modrinth.rs` | 建立實例時的預設插件：查詢 Modrinth、下載、核對 sha512、快取 |
 
 ## 並行規則
 

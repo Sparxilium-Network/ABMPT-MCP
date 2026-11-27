@@ -170,6 +170,10 @@ impl DataPaths {
     pub fn audit_file(&self) -> PathBuf {
         self.root.join("audit").join("audit.jsonl")
     }
+    /// Cache of jars downloaded from Modrinth (default plugins), keyed by sha512.
+    pub fn modrinth_cache_dir(&self) -> PathBuf {
+        self.root.join("cache").join("modrinth")
+    }
 
     pub fn ensure(&self) -> Result<()> {
         for d in [
@@ -180,6 +184,7 @@ impl DataPaths {
             self.instances_dir(),
             self.root.join("backups"),
             self.root.join("audit"),
+            self.modrinth_cache_dir(),
         ] {
             std::fs::create_dir_all(&d).with_context(|| format!("create {}", d.display()))?;
         }

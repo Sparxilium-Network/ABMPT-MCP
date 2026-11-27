@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-11-20 ｜ 基於 commit：`fa5f6c5`
+> 最後修改：2026-11-27 ｜ 基於 commit：`4c16034`
 
 服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 26 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
@@ -11,7 +11,7 @@
 以「AI 寫好插件，在真實伺服器上測試」為例：
 
 1. `PUT /upload` 上傳 Paper／Folia jar，再用 `core_jar_import` 存成伺服器核心（只需做一次）。
-2. `instance_create` 建立實例。
+2. `instance_create` 建立實例，預設會從 Modrinth 安裝 FreedomChat 與 LuckPerms。
 3. `PUT /upload` 上傳插件 jar，再用 `plugin_deploy` 部署。
 4. `instance_initialize` 開機一次，讓伺服器和插件產生設定檔。
 5. `properties_set` 調整 `server.properties`，`file_read`／`file_edit` 調整其他設定檔。
@@ -63,13 +63,38 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
 |---|---|---|
 | `instance_list` | — | 列出所有實例：狀態、核心、遊戲埠、記憶體、是否自動啟動、線上玩家、已安裝的插件。 |
 | `instance_get` | `name` | 顯示單一實例，欄位同上。 |
-| `instance_create` | `name`、`core_jar`、`memory`、`autostart`（選填，預設 false） | 建立實例，不會開機，`plugins/` 為空。遊戲埠自動分配。會先建立 `server.properties`，可以在第一次開機前修改。EULA 依安裝時操作者的同意自動接受。`memory` 例如 `2G`、`1536M`，最少 512M。 |
+| `instance_create` | `name`、`core_jar`、`memory`、`autostart`（選填，預設 false）、`default_plugins`（選填） | 建立實例，不會開機。遊戲埠自動分配。預設會安裝插件並寫入預設設定，見下方說明。EULA 依安裝時操作者的同意自動接受。`memory` 例如 `2G`、`1536M`，最少 512M。 |
 | `instance_initialize` 🔒 | `name` | 開機一次再正常關機，讓伺服器與所有插件產生設定檔。期間綁定在 127.0.0.1，玩家連不進來。回傳產生的檔案與開機錯誤。部署新插件後可以再執行。實例必須是停止狀態。 |
 | `instance_update` 🔒 | `name`、`memory`、`autostart`、`core_jar`（皆選填） | 修改設定。`memory` 與 `core_jar` 需要實例停止，下次開機生效。 |
 | `instance_start` 🔒 | `name` | 開機並等待完成，回傳成功與否和開機期間的錯誤。 |
 | `instance_stop` 🔒 | `name` | 正常關機（會存檔），逾時才強制結束。 |
 | `instance_restart` 🔒 | `name` | 正常關機後再開機，回傳兩個階段的結果。 |
 | `instance_delete` 🔒 | `name`、`confirm` | **永久刪除**實例與所有資料（世界、插件、設定、log、備份），無法復原。`confirm` 必須是 `true`。執行中的實例會先關機。 |
+
+### 建立實例時的預設值
+
+**預設插件**：從 [Modrinth](https://modrinth.com) 下載符合核心 jar 版本的插件，放進 `plugins/`。
+
+| `default_plugins` 的值 | 結果 |
+|---|---|
+| 不填 | 安裝全部：`freedomchat`（[FreedomChat](https://modrinth.com/plugin/freedomchat)）、`luckperms`（[LuckPerms](https://modrinth.com/plugin/luckperms)） |
+| `[]` | 不安裝 |
+| `["luckperms"]` 等 | 只安裝列出的；不認得的名稱會直接回錯誤，不建立實例 |
+
+- 版本與平台從核心 jar 的 `META-INF/versions.list` 讀出（例如 `26.3/folia-26.3.jar` → Folia 26.3），只挑同時符合遊戲版本與平台（`paper` 或 `folia`）的版本，正式版優先。
+- 下載後會核對 Modrinth 公布的 sha512，並快取在 `data/cache/modrinth/`，之後建立實例就不必再下載同一個檔案。查詢版本仍需要連上 Modrinth。
+- 下載失敗（連不上 Modrinth、找不到符合的版本、讀不出核心版本）時，**實例照樣建立**，回傳的 `default_plugins[].error` 會說明原因，之後可以用 `plugin_deploy` 自行安裝。
+- 回傳內容除了實例資訊，還多了 `default_plugins`（每個插件是否安裝、版本、檔名或錯誤）與 `note`。
+
+**預設 `server.properties`**：
+
+| 參數 | 值 | 原因 |
+|---|---|---|
+| `online-mode` | `false` | 測試用戶端可以用任意名稱登入，不需要正版帳號驗證 |
+| `enforce-secure-profile` | `false` | 搭配離線模式，不要求簽章的聊天資料 |
+| `difficulty` | `peaceful` | 不生怪，減少測試時的干擾 |
+
+這些只是建立時的初始值，不會強制。第一次開機前可以用 `properties_set` 修改。注意 26.x 的難度在世界生成後就存在世界裡，之後要改請用 `/difficulty` 指令或 `world_reset`。
 
 實例狀態：`created`（剛建立，未開過機）、`stopped`、`initializing`、`starting`、`running`、`stopping`。
 

@@ -58,6 +58,41 @@ pub fn is_zip(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Platform and Minecraft version of a server core jar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerJar {
+    /// Modrinth loader name: "folia" or "paper".
+    pub loader: String,
+    /// Minecraft version, e.g. "26.3" or "1.21.4".
+    pub game_version: String,
+}
+
+/// Parse `META-INF/versions.list` of a Paperclip jar
+/// (`<sha256>\t<version>\t<version>/<platform>-<version>.jar`).
+fn parse_versions_list(s: &str) -> Option<ServerJar> {
+    let line = s.lines().find(|l| !l.trim().is_empty())?;
+    let mut cols = line.split('\t');
+    let _hash = cols.next()?;
+    let ver = cols.next()?.trim();
+    let file = cols.next()?.trim().rsplit('/').next()?.to_ascii_lowercase();
+    if ver.is_empty() {
+        return None;
+    }
+    let loader = if file.starts_with("folia") { "folia" } else { "paper" };
+    Some(ServerJar { loader: loader.into(), game_version: ver.into() })
+}
+
+/// Detect the platform and Minecraft version of a Paper/Folia (Paperclip) jar.
+pub fn server_jar_info(path: &Path) -> Option<ServerJar> {
+    let f = std::fs::File::open(path).ok()?;
+    let mut zip = zip::ZipArchive::new(f).ok()?;
+    let mut s = String::new();
+    if zip.by_name("META-INF/versions.list").ok()?.take(64 * 1024).read_to_string(&mut s).is_ok() {
+        return parse_versions_list(&s);
+    }
+    None
+}
+
 /// Describe a server core jar (Paper/Folia) for listing purposes.
 pub fn server_jar_label(path: &Path) -> Option<String> {
     let f = std::fs::File::open(path).ok()?;
@@ -104,5 +139,16 @@ mod tests {
         let i = plugin_info(&p).unwrap();
         assert_eq!(i.name, "LuckPerms");
         assert_eq!(i.version.as_deref(), Some("5.4.1"));
+    }
+
+    #[test]
+    fn parses_versions_list() {
+        let f = parse_versions_list("347bff7c\t26.3\t26.3/folia-26.3.jar\n").unwrap();
+        assert_eq!(f, ServerJar { loader: "folia".into(), game_version: "26.3".into() });
+        let p = parse_versions_list("abc\t1.21.4\t1.21.4/paper-1.21.4.jar").unwrap();
+        assert_eq!(p.loader, "paper");
+        assert_eq!(p.game_version, "1.21.4");
+        assert!(parse_versions_list("").is_none());
+        assert!(parse_versions_list("abc").is_none());
     }
 }

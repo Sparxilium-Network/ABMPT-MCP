@@ -13,6 +13,8 @@ mod redact;
 mod server;
 mod store;
 mod tls;
+#[cfg(unix)]
+mod tui;
 mod util;
 
 use anyhow::Result;
@@ -36,6 +38,9 @@ enum Cmd {
     },
     /// Print the CA certificate that clients must trust.
     Ca,
+    /// Terminal interface for a person to manage instances
+    /// (run inside the container: docker exec -it abmpt abmpt tui).
+    Tui,
 }
 
 #[derive(Subcommand)]
@@ -50,14 +55,18 @@ enum TokenCmd {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    // The TUI owns the terminal: no log output there.
+    let log_filter = if matches!(cli.cmd, Cmd::Tui) { "off" } else { "info,rmcp=warn" };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,rmcp=warn".into()),
+                .ok()
+                .filter(|_| !matches!(cli.cmd, Cmd::Tui))
+                .unwrap_or_else(|| log_filter.into()),
         )
         .with_writer(std::io::stderr)
         .init();
-    let cli = Cli::parse();
     let cfg = config::Config::from_env()?;
     let paths = cfg.paths();
     match cli.cmd {
@@ -83,6 +92,10 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        #[cfg(unix)]
+        Cmd::Tui => tui::run(&paths.admin_socket()).await,
+        #[cfg(not(unix))]
+        Cmd::Tui => anyhow::bail!("the TUI is only available on Linux (inside the container)"),
         Cmd::Ca => {
             if !cfg.tls_enabled {
                 anyhow::bail!("TLS is off (ABMPT_TLS=off): there is no CA certificate to use");

@@ -1,6 +1,6 @@
 # Agent Based Minecraft Plugin Test（ABMPT）
 
-> 最後修改：2026-11-20 ｜ 基於 commit：`53199fc`
+> 最後修改：2026-11-20 ｜ 基於 commit：`dfbea82`
 
 > [!WARNING]
 > **請勿用於生產環境。** 本專案的定位類似 XAMPP，是方便在開發時使用的工具，安全性不足以對外提供服務。例如：使用自簽憑證（也可以選擇完全不加密的純 HTTP）、token 權限沒有分級、AI 可以執行任意主控台指令並修改設定檔，而且伺服器會自動接受 EULA。請只在受信任的開發用區網中使用，不要把埠開放到網際網路，也不要拿來運行正式的遊戲伺服器。
@@ -34,3 +34,9 @@ sudo ./setup.sh
 ## 使用
 
 AI 連上 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）後，呼叫 `server_info` 工具即可取得使用說明。jar 檔用 `PUT /upload` 上傳。
+
+人也可以在主機上用終端機介面查看與管理實例（開關機、log、主控台、插件退回、重設世界、刪除）：
+
+```sh
+docker exec -it abmpt abmpt tui
+```

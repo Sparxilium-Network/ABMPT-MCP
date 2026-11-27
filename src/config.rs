@@ -162,6 +162,11 @@ impl DataPaths {
     pub fn backups_dir(&self, name: &str) -> PathBuf {
         self.root.join("backups").join(name)
     }
+    /// Unix socket used by `abmpt tui` (inside the container only).
+    #[cfg(unix)]
+    pub fn admin_socket(&self) -> PathBuf {
+        self.root.join("admin.sock")
+    }
     pub fn audit_file(&self) -> PathBuf {
         self.root.join("audit").join("audit.jsonl")
     }

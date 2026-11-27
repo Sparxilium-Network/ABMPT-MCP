@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-11-20 ｜ 基於 commit：`53199fc`
+> 最後修改：2026-11-20 ｜ 基於 commit：`dfbea82`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -13,6 +13,7 @@ AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
                            ├─ /healthz           （不需驗證）
                            ├─ /mcp    Streamable HTTP MCP（rmcp）  ┐ Bearer token
                            └─ PUT /upload  jar 上傳                  ┘ 中介層驗證
+abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，身分 human:tui，不需 token）
                                     │
                                Manager ──► java 子程序 × N（Paper／Folia）
                                     │            ▲ stdin "stop"、stdout 解析
@@ -59,6 +60,8 @@ AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
 | `src/logs.rs` | log 分段與篩選 |
 | `src/props.rs` | `server.properties` 編輯 |
 | `src/redact.rs` | 從輸出中清除已知機密 |
+| `src/tui/mod.rs` | 終端機介面（ratatui）：畫面、按鍵、背景呼叫工具 |
+| `src/tui/client.rs` | 透過 admin socket 的 MCP 用戶端（rmcp unix socket transport） |
 | `src/jarinfo.rs` | 讀取 `plugin.yml`／`paper-plugin.yml` |
 
 ## 並行規則
@@ -66,6 +69,13 @@ AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
 - 同一個實例上會改變狀態的操作（初始化、開關機、重啟、部署、退回、移除插件、寫檔、修改設定、重設世界、刪除），都要先取得 `Instance::acquire` 鎖。後到的請求會直接收到錯誤，內容說明是誰在進行什麼操作，不會排隊等待。
 - 不同實例的開機由 `boot_queue` 依序執行，後到的請求會等待。
 - 建立與刪除實例由 `registry_lock` 序列化，避免名稱或遊戲埠衝突。
+
+## TUI
+
+- `abmpt tui` 只在 Unix 編譯（`#[cfg(unix)]`），在容器內執行。服務啟動時建立 `data/admin.sock`（0600），上面掛另一個 `StreamableHttpService`，允許的 Host 只有 `localhost`，中介層把每個請求標記為 `Agent("human:tui")`。
+- 畫面迴圈在 `spawn_blocking` 執行緒中等待鍵盤輸入；工具呼叫以 tokio task 執行，結果經 mpsc channel 回到畫面迴圈。輪詢（每 2 秒）以 `inflight` 避免重複呼叫。
+- `mcp::TUI_UNAUDITED` 列出 TUI 輪詢用的唯讀工具，這些呼叫不寫入稽核紀錄。新增會被 TUI 輪詢的唯讀工具時要一併加入。
+- 測試方式：在容器內安裝 tmux，以 `tmux new-session -d 'abmpt tui'`、`send-keys`、`capture-pane -p` 操作與擷取畫面。
 
 ## 敏感值遮蔽
 

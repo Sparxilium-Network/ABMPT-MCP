@@ -4,7 +4,7 @@
 
 服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 24 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
-相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。
+相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。人用的終端機介面（`abmpt tui`）也是呼叫這些工具，見 [DEPLOY.md](DEPLOY.md#終端機介面tui)。
 
 ## 典型流程
 

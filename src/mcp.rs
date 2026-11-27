@@ -192,6 +192,12 @@ pub struct FileEditArg {
 
 // ------------------------------------------------------------------ helpers
 
+/// Agent name of the TUI (admin socket); see server::spawn_admin_socket.
+pub const TUI_AGENT: &str = "human:tui";
+
+/// Read-only tools the TUI calls periodically; not written to the audit log for the TUI.
+const TUI_UNAUDITED: &[&str] = &["instance_list", "instance_get", "logs_tail", "plugin_list"];
+
 impl AbmptMcp {
     pub fn new(mgr: Arc<Manager>, audit: Arc<Audit>) -> Self {
         Self {
@@ -215,7 +221,11 @@ impl AbmptMcp {
             .await
             .map(|s| self.mgr.redactor.redact(&s))
             .map_err(|e| self.mgr.redactor.redact(&format!("{e:#}")));
-        self.audit.record(&agent, instance, action, detail, &r);
+        // The TUI polls these every few seconds; recording them would bury real operations.
+        let tui_poll = agent == TUI_AGENT && TUI_UNAUDITED.contains(&action);
+        if !tui_poll {
+            self.audit.record(&agent, instance, action, detail, &r);
+        }
         r
     }
 

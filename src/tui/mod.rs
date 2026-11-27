@@ -19,7 +19,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs},
+    widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap},
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -40,10 +40,10 @@ enum Tab {
 
 const TABS: [(Tab, &str); 5] = [
     (Tab::Logs, "1 Log"),
-    (Tab::Plugins, "2 插件"),
-    (Tab::Console, "3 主控台"),
-    (Tab::Info, "4 資訊"),
-    (Tab::Output, "5 結果"),
+    (Tab::Plugins, "2 Plugins"),
+    (Tab::Console, "3 Console"),
+    (Tab::Info, "4 Info"),
+    (Tab::Output, "5 Result"),
 ];
 
 const LEVELS: [&str; 4] = ["all", "info", "warn", "error"];
@@ -118,8 +118,8 @@ pub async fn run(socket: &Path) -> Result<()> {
         plugin_sel: 0,
         info: String::new(),
         console: vec![],
-        output: "（尚未執行任何操作）".into(),
-        messages: vec![("已連線到服務。按 ? 查看按鍵說明。".into(), false)],
+        output: "(no operation run yet)".into(),
+        messages: vec![("Connected to the service. Press ? for help.".into(), false)],
         running: vec![],
         inflight: HashSet::new(),
         input: Input::None,
@@ -242,7 +242,7 @@ impl App {
                         self.list.select((!self.instances.is_empty()).then_some(idx));
                     }
                     Ok(_) => {}
-                    Err(e) => self.note(format!("讀取實例列表失敗：{e}"), true),
+                    Err(e) => self.note(format!("Failed to read the instance list: {e}"), true),
                 }
             }
             Msg::Logs(name, r) => {
@@ -288,7 +288,7 @@ impl App {
                     Ok(t) => (summarize(t), summarize_failed(t)),
                     Err(e) => (e.lines().next().unwrap_or("").to_string(), true),
                 };
-                self.note(format!("{label}：{}", if err { "失敗" } else { "完成" }), err);
+                self.note(format!("{label}: {}", if err { "FAILED" } else { "done" }), err);
                 self.note(format!("  {text}"), err);
                 self.output = format!("{label}\n\n{}", r.unwrap_or_else(|e| e));
                 self.last_refresh = None;
@@ -296,14 +296,14 @@ impl App {
         }
     }
 
-    /// Run a state-changing tool in the background; the result goes to the 結果 tab.
+    /// Run a state-changing tool in the background; the result goes to the Result tab.
     fn op(&mut self, label: String, tool: &'static str, args: Value) {
         if self.running.contains(&label) {
-            self.note(format!("{label} 已在執行中"), true);
+            self.note(format!("{label} is already running"), true);
             return;
         }
         self.running.push(label.clone());
-        self.note(format!("{label}：開始"), false);
+        self.note(format!("{label}: started"), false);
         let h = self.h.clone();
         let tx = self.tx.clone();
         tokio::spawn(async move {
@@ -368,9 +368,9 @@ impl App {
                     _ => String::new(),
                 };
                 match k.code {
-                    KeyCode::Esc => self.note("已取消", false),
+                    KeyCode::Esc => self.note("Cancelled", false),
                     KeyCode::Enter if typed == expected => self.confirmed(what),
-                    KeyCode::Enter => self.note("名稱不符，已取消", true),
+                    KeyCode::Enter => self.note("Name does not match; cancelled", true),
                     KeyCode::Backspace => {
                         typed.pop();
                         self.input = Input::TypeName { what, typed };
@@ -386,7 +386,7 @@ impl App {
             Input::YesNo(what) => {
                 match k.code {
                     KeyCode::Char('y') | KeyCode::Char('Y') => self.confirmed(what),
-                    _ => self.note("已取消", false),
+                    _ => self.note("Cancelled", false),
                 }
                 return !ctrl_c;
             }
@@ -398,7 +398,7 @@ impl App {
             }
             self.quit_armed = true;
             self.note(
-                "還有操作在執行中。離開會中斷等待（服務端可能已在進行）。再按一次 q 離開。",
+                "Operations are still running. Quitting stops waiting for them (the service may continue them). Press q again to quit.",
                 true,
             );
             return true;
@@ -443,7 +443,7 @@ impl App {
             KeyCode::Char(']') if self.tab == Tab::Plugins => self.plugin_sel += 1,
             _ => {
                 let Some(name) = name else {
-                    self.note("沒有選取實例", true);
+                    self.note("No instance selected", true);
                     return true;
                 };
                 self.instance_key(k.code, name);
@@ -455,10 +455,10 @@ impl App {
     fn instance_key(&mut self, code: KeyCode, name: String) {
         let a = json!({"name": name});
         match code {
-            KeyCode::Char('s') => self.op(format!("開機 {name}"), "instance_start", a),
-            KeyCode::Char('x') => self.op(format!("關機 {name}"), "instance_stop", a),
-            KeyCode::Char('r') => self.op(format!("重啟 {name}"), "instance_restart", a),
-            KeyCode::Char('i') => self.op(format!("初始化 {name}"), "instance_initialize", a),
+            KeyCode::Char('s') => self.op(format!("Start {name}"), "instance_start", a),
+            KeyCode::Char('x') => self.op(format!("Stop {name}"), "instance_stop", a),
+            KeyCode::Char('r') => self.op(format!("Restart {name}"), "instance_restart", a),
+            KeyCode::Char('i') => self.op(format!("Initialize {name}"), "instance_initialize", a),
             KeyCode::Char('c') | KeyCode::Char(':') | KeyCode::Enter => {
                 self.switch_tab(Tab::Console);
                 self.input = Input::Console(String::new());
@@ -481,7 +481,7 @@ impl App {
                         self.input = Input::YesNo(Pending::PluginRemove(name, p))
                     }
                     Some(p) => self.input = Input::YesNo(Pending::PluginRollback(name, p)),
-                    None => self.note("沒有選取插件（用 [ ] 選擇）", true),
+                    None => self.note("No plugin selected (use [ and ])", true),
                 }
             }
             _ => {}
@@ -491,22 +491,22 @@ impl App {
     fn confirmed(&mut self, what: Pending) {
         match what {
             Pending::WorldReset(n) => self.op(
-                format!("重設世界 {n}"),
+                format!("Reset world of {n}"),
                 "world_reset",
                 json!({"name": n, "confirm": true}),
             ),
             Pending::Delete(n) => self.op(
-                format!("刪除實例 {n}"),
+                format!("Delete instance {n}"),
                 "instance_delete",
                 json!({"name": n, "confirm": true}),
             ),
             Pending::PluginRemove(n, p) => self.op(
-                format!("移除插件 {p}（{n}）"),
+                format!("Remove plugin {p} ({n})"),
                 "plugin_remove",
                 json!({"name": n, "plugin": p}),
             ),
             Pending::PluginRollback(n, p) => self.op(
-                format!("退回插件 {p}（{n}）"),
+                format!("Roll back plugin {p} ({n})"),
                 "plugin_rollback",
                 json!({"name": n, "plugin": p, "restart": false}),
             ),
@@ -543,24 +543,24 @@ fn summarize(t: &str) -> String {
             let boot = if v.get("boot").is_some() { &v["boot"] } else { &v };
             let mut parts = vec![];
             if let Some(ok) = boot.get("ok").and_then(Value::as_bool) {
-                parts.push(if ok { "成功".to_string() } else { "失敗".to_string() });
+                parts.push(if ok { "OK".to_string() } else { "FAILED".to_string() });
             }
             if let Some(s) = boot.get("seconds").and_then(Value::as_f64) {
-                parts.push(format!("{s:.1} 秒"));
+                parts.push(format!("{s:.1}s"));
             }
             if let Some(f) = boot.get("failure").and_then(Value::as_str) {
                 parts.push(f.to_string());
             }
             if let Some(n) = boot.get("error_count").and_then(Value::as_u64).filter(|n| *n > 0) {
-                parts.push(format!("{n} 個錯誤"));
+                parts.push(format!("{n} errors"));
             }
             if let Some(m) = v.get("freed_mb").and_then(Value::as_f64) {
-                parts.push(format!("釋放 {m} MB"));
+                parts.push(format!("freed {m} MB"));
             }
             if parts.is_empty() {
                 truncate_chars(&v.to_string(), 160)
             } else {
-                parts.join("，") + "（詳見 5 結果）"
+                parts.join(", ") + " (details: 5 Result)"
             }
         }
         Err(_) => truncate_chars(t.lines().next().unwrap_or(""), 160),
@@ -618,14 +618,14 @@ fn status_style(s: &str) -> Style {
     }
 }
 
-fn status_zh(s: &str) -> &'static str {
+fn status_label(s: &str) -> &'static str {
     match s {
-        "running" => "執行中",
-        "starting" => "開機中",
-        "stopping" => "關機中",
-        "initializing" => "初始化",
-        "created" => "未初始化",
-        "stopped" => "已停止",
+        "running" => "running",
+        "starting" => "starting",
+        "stopping" => "stopping",
+        "initializing" => "init",
+        "created" => "new",
+        "stopped" => "stopped",
         _ => "?",
     }
 }
@@ -637,7 +637,7 @@ fn draw(f: &mut Frame, app: &mut App) {
         Constraint::Length(1),
     ])
     .areas(f.area());
-    let [left, right] = Layout::horizontal([Constraint::Length(34), Constraint::Min(20)]).areas(main);
+    let [left, right] = Layout::horizontal([Constraint::Length(38), Constraint::Min(20)]).areas(main);
 
     // Instance list.
     let items: Vec<ListItem> = app
@@ -645,24 +645,24 @@ fn draw(f: &mut Frame, app: &mut App) {
         .iter()
         .map(|v| {
             let st = v["status"].as_str().unwrap_or("?");
-            let players = v["online_players"].as_u64().map(|n| format!(" {n}人")).unwrap_or_default();
+            let players = v["online_players"].as_u64().map(|n| format!(" {n}p")).unwrap_or_default();
             let busy = if v.get("busy").is_some() { " ⏳" } else { "" };
             ListItem::new(Line::from(vec![
                 Span::raw(format!("{:<14}", v["name"].as_str().unwrap_or("?"))),
-                Span::styled(status_zh(st), status_style(st)),
+                Span::styled(format!("{:<8}", status_label(st)), status_style(st)),
                 Span::raw(format!(" :{}{players}{busy}", v["game_port"])),
             ]))
         })
         .collect();
-    let title = format!(" 實例（{}） ", app.instances.len());
+    let title = format!(" Instances ({}) ", app.instances.len());
     let list = List::new(items)
         .block(Block::bordered().title(title))
         .highlight_style(Style::new().add_modifier(Modifier::REVERSED))
         .highlight_symbol("▶ ");
     if app.instances.is_empty() {
         f.render_widget(
-            Paragraph::new("沒有實例。\n建立實例請透過 AI（instance_create）。")
-                .block(Block::bordered().title(" 實例 ")),
+            Paragraph::new("No instances.\nCreate one through an AI agent (instance_create).")
+                .block(Block::bordered().title(" Instances ")),
             left,
         );
     } else {
@@ -681,20 +681,20 @@ fn draw(f: &mut Frame, app: &mut App) {
     let name = app.selected().unwrap_or_default();
     match app.tab {
         Tab::Logs => {
-            let title = format!(" {name} log（等級 ≥ {}，f 切換） ", LEVELS[app.level]);
+            let title = format!(" {name} log (level >= {}, f to change) ", LEVELS[app.level]);
             draw_text(f, body, &title, &app.logs, app.scroll, true);
         }
         Tab::Plugins => draw_plugins(f, body, app, &name),
         Tab::Console => {
             let text = if app.console.is_empty() {
-                "按 c 輸入主控台指令（不需要 /），Enter 送出，Esc 取消。\nstop／restart 請改用 x／r。".to_string()
+                "Press c to type a console command (no leading /), Enter to send, Esc to cancel.\nUse x / r instead of stop / restart.".to_string()
             } else {
                 app.console.join("\n")
             };
-            draw_text(f, body, &format!(" 主控台 {name} "), &text, app.scroll, false);
+            draw_text(f, body, &format!(" Console {name} "), &text, app.scroll, false);
         }
-        Tab::Info => draw_text(f, body, &format!(" {name} 資訊 "), &app.info, app.scroll, false),
-        Tab::Output => draw_text(f, body, " 最近一次操作的完整結果 ", &app.output, app.scroll, false),
+        Tab::Info => draw_text(f, body, &format!(" {name} info "), &app.info, app.scroll, false),
+        Tab::Output => draw_text(f, body, " Full result of the last operation ", &app.output, app.scroll, false),
     }
 
     // Messages.
@@ -712,15 +712,15 @@ fn draw(f: &mut Frame, app: &mut App) {
         })
         .collect();
     let running = if app.running.is_empty() {
-        " 訊息 ".to_string()
+        " Messages ".to_string()
     } else {
-        format!(" 訊息 — 執行中：{} ", app.running.join("、"))
+        format!(" Messages - running: {} ", app.running.join(", "))
     };
     f.render_widget(Paragraph::new(lines).block(Block::bordered().title(running)), msgs);
 
     f.render_widget(
         Paragraph::new(
-            " ↑↓ 選實例  s 開機  x 關機  r 重啟  i 初始化  c 主控台  W 重設世界  D 刪除  1-5/Tab 分頁  ? 說明  q 離開",
+            " ↑↓ select  s start  x stop  r restart  i init  c console  W reset world  D delete  1-5/Tab tabs  ? help  q quit",
         )
         .style(Style::new().fg(Color::Black).bg(Color::Gray)),
         keys,
@@ -728,52 +728,55 @@ fn draw(f: &mut Frame, app: &mut App) {
 
     // Popups.
     match &app.input {
-        Input::Console(s) => popup(f, " 主控台指令（Enter 送出，Esc 取消） ", &format!("> {s}▏"), 3),
+        Input::Console(s) => popup(f, " Console command (Enter to send, Esc to cancel) ", &format!("> {s}▏"), 3),
         Input::TypeName { what, typed } => {
             let (t, n) = match what {
-                Pending::WorldReset(n) => ("永久刪除世界（不備份）", n),
-                Pending::Delete(n) => ("永久刪除整個實例（世界、插件、設定、log、備份）", n),
-                _ => ("", &String::new()),
+                Pending::WorldReset(n) => (format!("Permanently delete the world of {n} (no backup)."), n),
+                Pending::Delete(n) => (
+                    format!("Permanently delete instance {n}: world, plugins, configs, logs and backups."),
+                    n,
+                ),
+                _ => (String::new(), &String::new()),
             };
             popup(
                 f,
-                " 確認 ",
-                &format!("{t}：{n}\n無法復原。輸入實例名稱 {n} 後按 Enter 確認，Esc 取消。\n\n> {typed}▏"),
-                6,
+                " Confirm ",
+                &format!("{t}\nThis cannot be undone. Type {n} and press Enter to confirm, Esc to cancel.\n\n> {typed}▏"),
+                7,
             );
         }
         Input::YesNo(what) => {
             let t = match what {
-                Pending::PluginRemove(n, p) => format!("從 {n} 移除插件 {p}？（jar 會保留為備份，重啟後生效）"),
-                Pending::PluginRollback(n, p) => format!("把 {n} 的插件 {p} 換回上一個版本？（重啟後生效）"),
+                Pending::PluginRemove(n, p) => format!("Remove plugin {p} from {n}? (the jar is kept as a backup; applies after a restart)"),
+                Pending::PluginRollback(n, p) => format!("Roll plugin {p} of {n} back to the previous version? (applies after a restart)"),
                 _ => String::new(),
             };
-            popup(f, " 確認 ", &format!("{t}\n\ny 確認，其他鍵取消"), 5);
+            popup(f, " Confirm ", &format!("{t}\n\ny to confirm, any other key to cancel"), 6);
         }
-        Input::Help => popup(f, " 按鍵說明（任意鍵關閉） ", HELP, 22),
+        Input::Help => popup(f, " Keys (any key to close) ", HELP, 22),
         Input::None => {}
     }
 }
 
 const HELP: &str = "\
-↑ ↓ / j k     選擇實例
-s / x / r     開機 / 關機 / 重啟（會等到完成，結果在 5 結果）
-i             初始化（開機一次產生設定檔，只綁 127.0.0.1）
-c / : / Enter 輸入主控台指令
-W             重設世界（輸入實例名稱確認，不備份）
-D             刪除實例（輸入實例名稱確認）
-1 2 3 4 5     Log / 插件 / 主控台 / 資訊 / 結果
-Tab           下一個分頁
-PgUp PgDn     捲動；End 或 G 回到最新
-f             Log 分頁：切換最低等級 all/info/warn/error
-[ ]           插件分頁：選擇插件
-X / R         插件分頁：移除 / 退回上一版（y 確認）
-q / Ctrl-C    離開（有操作執行中時要按兩次）
+↑ ↓ / j k     select instance
+s / x / r     start / stop / restart (waits until done; details in 5 Result)
+i             initialize (boot once to generate configs, bound to 127.0.0.1)
+c / : / Enter type a console command
+W             reset the world (type the instance name to confirm; no backup)
+D             delete the instance (type the instance name to confirm)
+1 2 3 4 5     Log / Plugins / Console / Info / Result
+Tab           next tab
+PgUp PgDn     scroll; End or G back to the newest lines
+f             Log tab: cycle minimum level all/info/warn/error
+[ ]           Plugins tab: select a plugin
+X / R         Plugins tab: remove / roll back to previous version (y to confirm)
+q / Ctrl-C    quit (press twice while operations are running)
 
-畫面每 2 秒自動更新。所有操作都會記錄在稽核紀錄，
-身分為 human:tui，並和 AI 共用同一套實例鎖：
-AI 正在操作的實例會回報誰在進行什麼操作。
-建立實例、上傳插件、修改設定檔請透過 AI 或 curl。";
+The screen refreshes every 2 seconds. Operations are recorded in the audit
+log as agent human:tui and use the same instance locks as the AI agents:
+an instance an agent is working on reports who is doing what.
+Create instances, upload plugins and edit config files through an AI agent or curl.";
 
 fn popup(f: &mut Frame, title: &str, text: &str, height: u16) {
     let a = f.area();
@@ -782,7 +785,7 @@ fn popup(f: &mut Frame, title: &str, text: &str, height: u16) {
     let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height.saturating_sub(h)) / 2, w, h);
     f.render_widget(Clear, r);
     f.render_widget(
-        Paragraph::new(text.to_string()).block(
+        Paragraph::new(text.to_string()).wrap(Wrap { trim: false }).block(
             Block::bordered()
                 .title(title.to_string())
                 .border_style(Style::new().fg(Color::Yellow)),
@@ -818,7 +821,7 @@ fn draw_text(f: &mut Frame, area: Rect, title: &str, text: &str, scroll: usize, 
         .collect();
     let mut title = title.to_string();
     if s > 0 {
-        title.push_str(&format!("[往上 {s} 行，End 回到最新] "));
+        title.push_str(&format!("[{s} lines up, End for newest] "));
     }
     f.render_widget(Paragraph::new(shown).block(Block::bordered().title(title)), area);
 }
@@ -841,7 +844,7 @@ fn draw_plugins(f: &mut Frame, area: Rect, app: &mut App, name: &str) {
             .map(|a| a.len())
             .unwrap_or(0);
         let text = format!(
-            "{} {:<24} {:<16} {}  備份 {backups} 個",
+            "{} {:<24} {:<16} {}  {backups} backup(s)",
             if i == app.plugin_sel { "▶" } else { " " },
             pname,
             p["version"].as_str().unwrap_or("-"),
@@ -855,15 +858,15 @@ fn draw_plugins(f: &mut Frame, area: Rect, app: &mut App, name: &str) {
         lines.push(Line::styled(text, style));
     }
     if installed.is_empty() && app.plugins.get("error").is_none() {
-        lines.push(Line::raw("沒有安裝插件。部署插件請透過 AI（plugin_deploy）。"));
+        lines.push(Line::raw("No plugins installed. Deploy plugins through an AI agent (plugin_deploy)."));
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled(
-        "[ ] 選擇   X 移除   R 退回上一版   （重啟後生效）",
+        "[ ] select   X remove   R roll back to previous version   (applies after a restart)",
         Style::new().fg(Color::DarkGray),
     ));
     f.render_widget(
-        Paragraph::new(lines).block(Block::bordered().title(format!(" {name} 插件 "))),
+        Paragraph::new(lines).block(Block::bordered().title(format!(" {name} plugins "))),
         area,
     );
 }
@@ -882,7 +885,7 @@ mod tests {
     #[test]
     fn summaries() {
         let boot = r#"{"ok":true,"status":"running","seconds":12.34,"error_count":0}"#;
-        assert!(summarize(boot).starts_with("成功，12.3 秒"));
+        assert!(summarize(boot).starts_with("OK, 12.3s"));
         assert!(!summarize_failed(boot));
         let restart = r#"{"stop":{},"boot":{"ok":false,"failure":"timeout","seconds":1.0}}"#;
         assert!(summarize(restart).contains("timeout"));

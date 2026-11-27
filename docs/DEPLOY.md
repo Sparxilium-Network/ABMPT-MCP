@@ -16,7 +16,7 @@ cd abmpt/deploy
 sudo ./setup.sh
 ```
 
-腳本不是用 root 執行時，會自動改用 sudo 重新執行。步驟如下：
+腳本不是用 root 執行時，會自動改用 sudo 重新執行。腳本的提示與訊息都是英文。步驟如下：
 
 1. **Minecraft EULA**：說明本程式建立的每一台實例都會**自動接受 [EULA](https://aka.ms/MinecraftEULA)**，必須輸入 `yes` 同意才會繼續。同意的時間與帳號會記錄在 `.env`。
 2. **網路**：
@@ -77,7 +77,7 @@ sudo ./setup.sh upgrade
 docker exec -it abmpt abmpt tui
 ```
 
-在主機上執行，用終端機查看與操作實例：
+在主機上執行，用終端機查看與操作實例（介面為英文）：
 
 - 左側是實例列表，每 2 秒更新狀態、線上人數與遊戲埠。
 - 分頁：Log（可依等級篩選）、插件、主控台、資訊、最近一次操作的完整結果。

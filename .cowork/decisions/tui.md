@@ -14,3 +14,6 @@
 ## 驗證（真實容器，tmux 模擬終端機）
 畫面與中文寬度正常；插件分頁顯示版本與備份數；開機期間 AI 呼叫 instance_stop 收到「human:tui 正在 instance_start」；開機完成摘要「成功，15.6 秒」；log 分頁顯示即時 log；主控台 `list` 有輸出、`stop` 被拒絕；關機；重設世界輸入錯誤名稱被取消、正確名稱後釋放 6.3 MB；插件退回 5.5.71→5.5.53；刪除 beta；說明視窗；q 離開後終端機還原（rc=0）；稽核紀錄有 human:tui 的各項操作。服務未執行時 `abmpt tui` 顯示連線錯誤。
 已知：`lp info` 經 RCON 回傳 (no output)，因 LuckPerms 非同步回覆指令來源，屬 RCON 限制。
+
+## 介面語言（2026-11-27）
+使用者要求「setup.sh和控制台都該用純英文」。TUI 所有畫面文字、訊息、說明視窗改為英文（狀態顯示 running／starting／stopping／init／new／stopped），確認視窗改為自動換行。程式中只剩 CJK 寬度換行的單元測試含中文。tmux 實測畫面、說明、確認視窗都正常顯示。

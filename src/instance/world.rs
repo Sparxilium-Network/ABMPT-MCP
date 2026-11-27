@@ -80,7 +80,7 @@ pub struct WorldResetReport {
 }
 
 /// `level-name` must be a plain folder name: no separators, no `..`, nothing hidden.
-fn check_level_name(level: &str) -> Result<()> {
+pub(super) fn check_level_name(level: &str) -> Result<()> {
     let ok = !level.is_empty()
         && level.len() <= 128
         && !level.starts_with('.')

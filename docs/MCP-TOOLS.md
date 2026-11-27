@@ -1,8 +1,8 @@
 # MCP 工具一覽
 
-> 最後修改：2026-11-20 ｜ 基於 commit：`67ea6c9`
+> 最後修改：2026-11-20 ｜ 基於 commit：`fa5f6c5`
 
-服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 24 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
+服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 26 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
 相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。人用的終端機介面（`abmpt tui`）也是呼叫這些工具，見 [DEPLOY.md](DEPLOY.md#終端機介面tui)。
 
@@ -14,7 +14,7 @@
 2. `instance_create` 建立實例。
 3. `PUT /upload` 上傳插件 jar，再用 `plugin_deploy` 部署。
 4. `instance_initialize` 開機一次，讓伺服器和插件產生設定檔。
-5. `file_read`／`file_edit` 調整設定。
+5. `properties_set` 調整 `server.properties`，`file_read`／`file_edit` 調整其他設定檔。
 6. `instance_start` 開機。
 7. `console_command` 執行指令測試，`logs_tail` 看結果。
 8. 改完程式後再上傳，`plugin_deploy`（`restart=true`）換版；有問題就 `plugin_rollback`。
@@ -106,6 +106,34 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
 
 `plugin` 參數是 `plugin.yml` 中的插件名稱（例如 `LuckPerms`），不是檔名。
 
+## server.properties
+
+| 工具 | 參數 | 說明 |
+|---|---|---|
+| `properties_get` | `name` | 列出 AI 可以修改的參數：目前的值、型別或允許值、何時生效、說明。也會列出服務管理的參數（不可修改）與檔案中的其他參數。敏感值會遮蔽。 |
+| `properties_set` 🔒 | `name`、`values`、`restart`（選填，預設 false） | 一次修改多個參數，例如 `{"difficulty": "hard", "view-distance": 12}`。先驗證所有值（型別、範圍、允許值），只要有一個不合法就**完全不寫入**，並列出所有錯誤。寫入前備份舊檔。實例執行中且 `restart=true` 時會重啟讓設定生效。 |
+
+可修改的參數（共 54 個，完整清單與說明以 `properties_get` 為準）：
+
+- **遊戲**：`motd`、`difficulty`、`gamemode`、`force-gamemode`、`hardcore`、`pvp`、`allow-flight`、`allow-nether`、`spawn-animals`／`spawn-monsters`／`spawn-npcs`、`spawn-protection`、`enable-command-block`、`max-players`、`player-idle-timeout`、`op-permission-level`、`function-permission-level`
+- **連線與存取**：`online-mode`、`white-list`、`enforce-whitelist`、`enforce-secure-profile`、`prevent-proxy-connections`、`accepts-transfers`、`hide-online-players`、`enable-status`、`log-ips`、`broadcast-console-to-ops`、`broadcast-rcon-to-ops`、`rate-limit`
+- **效能**：`view-distance`、`simulation-distance`、`entity-broadcast-range-percentage`、`max-tick-time`、`network-compression-threshold`、`max-chained-neighbor-updates`、`sync-chunk-writes`、`region-file-compression`、`use-native-transport`、`pause-when-empty-seconds`、`max-world-size`
+- **世界生成**：`level-name`、`level-seed`、`level-type`、`generator-settings`、`generate-structures`、`initial-enabled-packs`、`initial-disabled-packs`
+- **資源包**：`resource-pack`、`resource-pack-sha1`、`resource-pack-id`、`resource-pack-prompt`、`require-resource-pack`
+- **其他**：`text-filtering-config`、`bug-report-link`
+
+生效時機（回傳的 `effect`）：
+
+- `restart`：下次開機生效。
+- `new_world`：只在產生新世界時使用，要停機後 `world_reset` 才會套用。包括 `level-seed`、`level-type`、`generator-settings`、`generate-structures`、`hardcore`、`initial-*-packs`，以及 `difficulty`（Minecraft 26.x 把難度存在世界裡；既有世界請用主控台的 `/difficulty` 指令）。
+
+不能修改的參數：
+
+- 服務管理：`server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`。
+- 強制關閉：`enable-query`、`management-server-enabled`。它們會在容器內多開網路埠，不同實例之間會互相衝突，而且 Docker 也沒有對外發佈。每次開機都會設回 `false`，`file_write`／`file_edit` 也不能修改。
+
+不在清單中的參數（`properties_get` 的 `other`）不做驗證，必要時可以用 `file_edit` 修改。
+
 ## 設定檔
 
 | 工具 | 參數 | 說明 |
@@ -120,5 +148,5 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
 - `path` 是相對於實例資料夾的路徑，不能包含 `..`，也不能透過符號連結跑到資料夾外。
 - 只能寫入文字設定檔：`yml`、`yaml`、`json`、`json5`、`properties`、`toml`、`conf`、`hocon`、`cfg`、`ini`、`txt`、`xml`、`lang`、`csv`。jar 請用插件工具。
 - **遮蔽的值**：寫入時，仍含 `__ABMPT_REDACTED__` 且與讀出時完全相同的行，會保留原本的值；要設定新密碼，直接寫入真實的值。
-- **受管理的設定**：`server.properties` 中的 `server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password` 由服務管理，無法修改。
+- **受管理的設定**：`server.properties` 中的 `server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`、`enable-query`、`management-server-enabled` 由服務管理，無法修改。修改 `server.properties` 建議改用 `properties_set`，會先驗證。
 - 伺服器執行中修改的設定，通常要重啟（或插件自己的 reload 指令）才會生效。

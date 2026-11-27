@@ -3,6 +3,7 @@
 mod files;
 mod plugins;
 mod process;
+mod properties;
 mod world;
 
 pub use world::Dimension;
@@ -464,6 +465,8 @@ impl Manager {
                 ("enable-rcon", "true".into()),
                 ("rcon.port", m.rcon_port.to_string()),
                 ("rcon.password", m.rcon_password.clone()),
+                (properties::FORCED_PROPS[0].0, properties::FORCED_PROPS[0].1.into()),
+                (properties::FORCED_PROPS[1].0, properties::FORCED_PROPS[1].1.into()),
             ],
         )
     }

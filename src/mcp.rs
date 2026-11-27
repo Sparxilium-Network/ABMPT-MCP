@@ -104,6 +104,16 @@ pub struct WorldResetArg {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct PropertiesSetArg {
+    pub name: String,
+    /// Keys and new values, e.g. {"difficulty": "hard", "pvp": false, "view-distance": 12}.
+    /// Only keys listed as settable by properties_get are accepted.
+    pub values: serde_json::Map<String, Value>,
+    /// Restart the instance if it is running so the changes apply now. Default false.
+    pub restart: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ConsoleArg {
     pub name: String,
     /// Console command without leading slash, e.g. "list" or "lp user Steve info".
@@ -591,6 +601,40 @@ impl AbmptMcp {
         .await
     }
 
+    #[tool(description = "Show the server.properties settings an agent may change: each key with its current value, type/allowed values, when it takes effect (restart or new_world) and a description. Also lists keys managed by the MCP service (not changeable) and other keys found in the file.")]
+    async fn properties_get(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<NameArg>,
+    ) -> Result<String, String> {
+        self.run(&parts, "properties_get", Some(&a.name), json!({}), async |_| {
+            let inst = self.mgr.get(&a.name)?;
+            js(&self.mgr.properties_get(&inst)?)
+        })
+        .await
+    }
+
+    #[tool(description = "Change server.properties settings with validation (types, ranges, allowed values); nothing is written if any value is invalid. The previous file is backed up. Settings apply on the next start; with restart=true a running instance is restarted now. new_world settings (level-seed, level-type, ...) only apply to a newly generated world (world_reset). Use properties_get to see the supported keys.")]
+    async fn properties_set(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<PropertiesSetArg>,
+    ) -> Result<String, String> {
+        self.run_locked(
+            &parts,
+            "properties_set",
+            &a.name,
+            json!({"values": a.values, "restart": a.restart}),
+            async |inst| {
+                js(&self
+                    .mgr
+                    .properties_set(&inst, &a.values, a.restart.unwrap_or(false))
+                    .await?)
+            },
+        )
+        .await
+    }
+
     #[tool(description = "List files and folders inside an instance folder. World, log and cache folders are not expanded.")]
     async fn file_list(
         &self,
@@ -661,7 +705,7 @@ variable; never print it."
 }
 
 pub const WORKFLOW_HELP: &str = "1) upload Paper jar + core_jar_import  2) instance_create  \
-3) upload plugins + plugin_deploy  4) instance_initialize  5) file_read / file_edit configs  \
+3) upload plugins + plugin_deploy  4) instance_initialize  5) properties_set / file_read / file_edit configs  \
 6) instance_start  7) console_command / logs_tail / plugin_deploy(restart=true) / plugin_rollback  \
 8) world_reset (instance stopped) for a fresh world  9) instance_delete when the user asks.";
 

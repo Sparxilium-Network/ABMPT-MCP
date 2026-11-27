@@ -23,6 +23,7 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 - 伺服器是 `abmpt` 的子程序。服務會從 stdout 偵測 `Done (…)! For help` 判斷開機完成，並以 stdin `stop` 正常關機，逾時才 kill。
 - 主控台指令走 RCON。RCON 埠與密碼只存在 `meta/<name>.json`，所有輸出都會經過 `Redactor` 清除。
 - `ABMPT_TLS=off` 時不呼叫 `tls::ensure`，改用 `axum_server::bind`；`ABMPT_TLS_SANS` 在兩種模式下都是 MCP 端點允許的 Host 名稱。給 AI 的上傳說明（`mcp::upload_help`）會依模式切換 `https`／`http` 與 `--cacert`。
+- `enable-query`、`management-server-enabled` 每次開機強制為 `false`（`properties::FORCED_PROPS`），因為所有實例共用容器的網路，這些額外的埠會互相衝突。
 - 啟動時，服務會強制寫入 `server.properties` 中受管理的欄位（`server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`）。初始化時把 `server-ip` 設為 `127.0.0.1`，讓玩家連不進來。
 
 ## 目錄
@@ -52,6 +53,7 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 | `src/instance/process.rs` | Java 子程序監控（輸出、就緒、結束、kill） |
 | `src/instance/files.rs` | 列出、讀寫設定檔，log 查詢 |
 | `src/instance/plugins.rs` | 插件部署、移除、退回 |
+| `src/instance/properties.rs` | `server.properties` 參數清單（型別、範圍、生效時機）、驗證、Java properties 轉義 |
 | `src/instance/world.rs` | 世界重設（26.x `dimensions/` 格式與舊版三資料夾格式） |
 | `src/store.rs` | 上傳暫存區、伺服器核心 jar 庫 |
 | `src/mask.rs` | 敏感值遮蔽與寫回時還原 |

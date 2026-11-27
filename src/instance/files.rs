@@ -161,7 +161,8 @@ impl Manager {
             return Ok(());
         }
         let _ = inst;
-        for k in MANAGED_PROPS {
+        let forced = super::properties::FORCED_PROPS.iter().map(|(k, _)| k);
+        for k in MANAGED_PROPS.iter().chain(forced) {
             if props::get(old, k) != props::get(new, k) {
                 bail!("'{k}' in server.properties is managed by the MCP service and cannot be changed");
             }
@@ -169,7 +170,7 @@ impl Manager {
         Ok(())
     }
 
-    fn backup_file(&self, inst: &Instance, rel_norm: &str, path: &Path) -> Result<Option<String>> {
+    pub(super) fn backup_file(&self, inst: &Instance, rel_norm: &str, path: &Path) -> Result<Option<String>> {
         if !path.exists() {
             return Ok(None);
         }

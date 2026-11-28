@@ -179,20 +179,63 @@ impl DataPaths {
         self.root.join("cache").join("modrinth")
     }
 
-    pub fn ensure(&self) -> Result<()> {
-        for d in [
+    /// Directories host users may be granted access to by setup.sh (POSIX ACLs). The data
+    /// root then gets traverse permission for those users, so every other entry in it must
+    /// stay closed on its own: see [`Self::ensure`].
+    pub fn shared_dirs(&self) -> [PathBuf; 3] {
+        [self.instances_dir(), self.jars_dir(), self.root.join("backups")]
+    }
+
+    fn private_dirs(&self) -> [PathBuf; 6] {
+        [
             self.tls_dir(),
-            self.jars_dir(),
             self.uploads_dir(),
             self.downloads_dir(),
             self.meta_dir(),
-            self.instances_dir(),
-            self.root.join("backups"),
             self.root.join("audit"),
-            self.modrinth_cache_dir(),
-        ] {
+            self.root.join("cache"),
+        ]
+    }
+
+    pub fn ensure(&self) -> Result<()> {
+        for d in self.shared_dirs() {
             std::fs::create_dir_all(&d).with_context(|| format!("create {}", d.display()))?;
         }
+        for d in self.private_dirs() {
+            std::fs::create_dir_all(&d).with_context(|| format!("create {}", d.display()))?;
+            // Owner only, re-applied at every start: host users granted access by setup.sh
+            // can traverse the data root, and must not reach tokens, keys or metadata.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))
+                    .with_context(|| format!("chmod {}", d.display()))?;
+            }
+        }
+        std::fs::create_dir_all(self.modrinth_cache_dir())?;
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn private_dirs_closed_shared_dirs_untouched() {
+        let d = tempfile::tempdir().unwrap();
+        let p = DataPaths { root: d.path().to_path_buf() };
+        std::fs::create_dir_all(p.meta_dir()).unwrap();
+        std::fs::set_permissions(p.meta_dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.ensure().unwrap();
+        let mode = |x: PathBuf| std::fs::metadata(x).unwrap().permissions().mode() & 0o777;
+        for x in p.private_dirs() {
+            assert_eq!(mode(x.clone()), 0o700, "{}", x.display());
+        }
+        assert!(p.modrinth_cache_dir().is_dir());
+        for x in p.shared_dirs() {
+            assert!(x.is_dir());
+        }
     }
 }

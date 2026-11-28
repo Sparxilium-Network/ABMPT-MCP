@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-11-28 ｜ 基於 commit：`ed95df9`
+> 最後修改：2026-11-29 ｜ 基於 commit：`b250149`
 
 ## 前置需求
 
@@ -24,7 +24,8 @@ sudo ./setup.sh
    - 選擇連線方式：HTTPS（預設，自簽 CA）或純 HTTP（見下方[純 HTTP 模式](#純-http-模式)）。選純 HTTP 時要再確認一次。
    - 輸入主機名稱，也就是 AI 用戶端連線時使用的 IP 或主機名稱。用其他名稱連線會被拒絕；HTTPS 模式下也是憑證上的名稱。`localhost` 與 `127.0.0.1` 會自動加入。
 3. **開機自動啟動**：若 Docker 服務還沒有設為開機啟動，會詢問是否執行 `systemctl enable docker`。
-4. **擁有者與權限**：`data/` 改為 uid 10001 所有、權限 700。
+4. **主機存取權限**：輸入哪些主機使用者可以不用 root 開啟 `instances/`、`jars/`、`backups/`，分成唯讀與讀寫兩種，見下方[主機使用者存取](#主機使用者存取)。
+5. **擁有者與權限**：`data/` 改為 uid 10001 所有、權限 700，再依第 4 步設定 ACL。
 
 接著腳本會建置並啟動容器，等待 `/healthz` 就緒，把 CA 憑證複製到 `deploy/ca.crt`（只有 HTTPS 模式），最後可以直接為各個 AI 建立 token。
 
@@ -60,12 +61,14 @@ sudo ./setup.sh upgrade
 
 | 變數 | 預設 | 說明 |
 |---|---|---|
-| `ABMPT_CONFIG_VERSION` | `2` | 檔案格式版本，由 setup.sh 管理 |
+| `ABMPT_CONFIG_VERSION` | `3` | 檔案格式版本，由 setup.sh 管理 |
 | `ABMPT_BIND_IP` | `0.0.0.0` | 發佈 3307 與遊戲埠的主機位址 |
 | `ABMPT_TLS` | `on` | `on`＝HTTPS（自簽 CA）；`off`＝純 HTTP，未加密 |
 | `ABMPT_TLS_SANS` | `localhost,127.0.0.1` | 允許連線使用的 IP／主機名稱；HTTPS 模式下也寫進伺服器憑證 |
 | `ABMPT_EULA_ACCEPTED` | `false` | 操作者已同意 EULA。不是 `true` 時，建立實例會被拒絕 |
 | `ABMPT_EULA_ACCEPTED_AT` | | 同意的時間與帳號 |
+| `ABMPT_HOST_READERS` | | 可以唯讀開啟 `instances/`、`jars/`、`backups/` 的主機使用者，逗號分隔。只有 setup.sh 使用 |
+| `ABMPT_HOST_WRITERS` | | 可以讀寫這三個資料夾的主機使用者，逗號分隔。同時出現在兩份名單時算讀寫。只有 setup.sh 使用 |
 | `ABMPT_BOOT_TIMEOUT_SECS` | `600` | 開機逾時秒數 |
 | `ABMPT_STOP_TIMEOUT_SECS` | `90` | 正常關機的等待秒數，逾時才強制結束。必須小於 compose 的 `stop_grace_period`（3 分鐘） |
 | `ABMPT_AUTOSTART_DELAY_SECS` | `5` | 自動啟動時，各實例之間的間隔 |
@@ -136,11 +139,29 @@ docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 t
 | `tls/` | CA 與伺服器憑證 |
 | `admin.sock` | TUI 使用的 Unix socket（服務執行時才存在） |
 
+## 主機使用者存取
+
+`data/` 權限是 700，預設只有 root 和容器使用者（uid 10001）能開。要讓一般主機使用者直接瀏覽實例資料夾，在 `sudo ./setup.sh` 選 Setup，在 Host access 步驟輸入使用者名稱；或修改 `.env` 的 `ABMPT_HOST_READERS`、`ABMPT_HOST_WRITERS` 後執行 `sudo ./setup.sh upgrade`。輸入 `-` 代表清空名單。
+
+| 權限 | 可以做的事 |
+|---|---|
+| 唯讀 | 瀏覽與複製 `instances/`、`jars/`、`backups/` 裡的檔案 |
+| 讀寫 | 另外可以修改、新增、刪除這三個資料夾裡的檔案 |
+
+做法與限制：
+
+- 使用 POSIX ACL，主機需要安裝 `acl` 套件（`setfacl`），檔案系統要支援 ACL（ext4、xfs 預設支援）。名單是空的時候不需要。
+- `data/` 本身只給這些使用者「穿過」（x）權限，不能列出內容。`tokens.json`、`tls/`、`meta/`、`uploads/`、`downloads/`、`audit/`、`cache/` 維持只有容器使用者能開。服務每次啟動時也會把這些資料夾重設為 700。
+- 三個資料夾設有預設 ACL，伺服器之後產生的檔案（世界、log、新實例）也會自動套用。讀寫使用者建立的檔案，服務一樣能讀寫。
+- 每次執行 setup.sh（包含 `upgrade`）都會清掉這三個資料夾的 ACL 再依名單重建，從名單移除的使用者會立即失去權限。
+- **兩種權限都看得到明文秘密值**：`server.properties` 的 `rcon.password`、插件設定裡的資料庫密碼等。只加入信任的使用者。
+- **讀寫會繞過服務的鎖與稽核紀錄。** 伺服器執行中直接修改檔案，可能被伺服器覆蓋，或讓世界損毀。修改前先關閉該實例；可以的話優先透過 MCP 工具修改。
+
 ## 搬到其他主機
 
 1. 在舊主機的 `deploy/` 中執行 `docker compose down`，等所有伺服器存檔關機。
 2. 把整個專案目錄（含 `deploy/data/` 與 `deploy/.env`）複製到新主機，並保留檔案擁有者，例如使用 `sudo rsync -a`。
-3. 在新主機執行 `sudo ./setup.sh`，選 Setup，更新綁定位址與主機名稱。
+3. 在新主機執行 `sudo ./setup.sh`，選 Setup，更新綁定位址與主機名稱。新主機上的使用者名稱不同時，也要更新 Host access 的名單（ACL 會依名單重建，不需要用 `rsync -A` 保留）。
 
 ## 稽核紀錄
 

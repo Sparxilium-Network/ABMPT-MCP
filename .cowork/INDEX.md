@@ -11,3 +11,4 @@
 | `decisions/file-download.md` | file_download：路徑限制與符號連結處理、單檔原樣／多檔 zip、文字檔遮蔽、24 小時暫存，以及越權實測 | download, zip, fsguard, symlink, mask |
 | `decisions/default-plugins.md` | 建立實例時從 Modrinth 安裝 FreedomChat／LuckPerms、預設 server.properties（離線、和平）、下載失敗照常建立、enforce-secure-profile 鍵名實測 | modrinth, default plugins, freedomchat, luckperms, online-mode, difficulty |
 | `decisions/server-properties-api.md` | properties_get/properties_set 的參數清單、強制關閉 query 與管理介面、遮蔽與轉義、26.x 難度只在新世界生效等實測結果 | server.properties, properties, difficulty, validation |
+| `decisions/host-access.md` | setup.sh 以 POSIX ACL 讓主機使用者唯讀／讀寫 instances、jars、backups；data 只給穿過權限、私有資料夾 700、實測結果 | acl, setfacl, permissions, host users, setup.sh |

@@ -4,6 +4,7 @@
 #   .env (created from .env.example, upgraded to the current ABMPT_CONFIG_VERSION)
 #   network: published host address, HTTPS or plain HTTP, accepted host names
 #   Docker started at boot, ownership and permissions of data/ (the container runs as uid 10001)
+#   host users allowed to read or write instances/, jars/ and backups/ without root (POSIX ACLs)
 #   starts the service, waits for /healthz, copies the CA certificate, optionally creates tokens
 #
 # Usage, in the deploy directory:  sudo ./setup.sh
@@ -27,7 +28,7 @@ fi
 ENV_FILE=.env
 ENV_EXAMPLE=.env.example
 # .env format version this script writes
-CONFIG_VERSION=2
+CONFIG_VERSION=3
 MODE=
 case ${1:-} in
   "") ;;
@@ -103,6 +104,7 @@ fi
 while [ "$config_version" -lt "$CONFIG_VERSION" ]; do
   case $config_version in
     1) set_env ABMPT_TLS on ;;   # version 2: optional plain HTTP mode, existing installs keep TLS
+    2) set_env ABMPT_HOST_READERS ""; set_env ABMPT_HOST_WRITERS "" ;;   # version 3: host access
     *) fail "No upgrade step from ABMPT_CONFIG_VERSION=$config_version." ;;
   esac
   config_version=$((config_version + 1))
@@ -125,6 +127,8 @@ if installed; then
     echo "  Protocol:     $(tls_on && echo 'HTTPS (self-signed CA)' || echo 'plain HTTP (unencrypted)')"
     echo "  Host names:   $(get_env ABMPT_TLS_SANS)"
     echo "  EULA:         accepted $(get_env ABMPT_EULA_ACCEPTED_AT)"
+    echo "  Host readers: $(get_env ABMPT_HOST_READERS | sed 's/^$/(none)/')"
+    echo "  Host writers: $(get_env ABMPT_HOST_WRITERS | sed 's/^$/(none)/')"
     cat <<'EOF'
 
     1) Upgrade  Keep all settings, fix permissions, rebuild and restart the service
@@ -149,7 +153,7 @@ fi
 
 if [ "$MODE" = setup ]; then
 # ---- 1. Minecraft EULA -------------------------------------------------------
-bold "1/4  Minecraft EULA"
+bold "1/5  Minecraft EULA"
 if [ "$(get_env ABMPT_EULA_ACCEPTED)" = true ]; then
   ok "EULA accepted $(get_env ABMPT_EULA_ACCEPTED_AT)"
 else
@@ -173,7 +177,7 @@ EOF
 fi
 
 # ---- 2. Network ---------------------------------------------------------------
-bold "2/4  Network"
+bold "2/5  Network"
 mapfile -t ips < <(lan_ips)
 default_ip=${ips[0]:-}
 cat <<EOF
@@ -244,7 +248,7 @@ else
 fi
 
 # ---- 3. Docker at boot ---------------------------------------------------------
-bold "3/4  Start at boot"
+bold "3/5  Start at boot"
 if command -v systemctl >/dev/null && systemctl list-unit-files docker.service >/dev/null 2>&1; then
   if systemctl is-enabled --quiet docker; then
     ok "Docker starts at boot; the container (restart: always) starts with it"
@@ -259,16 +263,108 @@ else
 fi
 fi # MODE=setup
 
-# ---- 4. Ownership and permissions ------------------------------------------
+# ---- 4. Host access ----------------------------------------------------------
+# Host users listed here get POSIX ACL entries on data/instances, data/jars and data/backups,
+# so they can open those folders without root. data/ itself only gets traverse (x) for them:
+# they cannot list it or read tokens.json, tls/, meta/, uploads/ or audit/.
+
+# clean_users "a, b,,c" -> "a,b,c" (spaces and empty items removed)
+clean_users() { printf '%s' "$1" | tr -d '[:space:]' | tr -s ',' | sed 's/^,//; s/,$//'; }
+
+# ask_users KEY "Prompt": reads a comma separated list of existing host users into .env
+ask_users() {
+  local cur list u bad
+  cur=$(get_env "$1")
+  while true; do
+    read -rp "  $2 [${cur:-none}] (- = none): " list
+    list=${list:-$cur}
+    [ "$list" = - ] && list=
+    list=$(clean_users "$list")
+    bad=
+    for u in ${list//,/ }; do
+      if ! id -u "$u" >/dev/null 2>&1; then
+        warn "No host user named '$u'."
+        bad=1
+      elif [ "$(id -u "$u")" = 0 ]; then
+        warn "root already has full access; leave it out."
+        bad=1
+      fi
+    done
+    [ -z "$bad" ] && break
+  done
+  set_env "$1" "$list"
+}
+
 if [ "$MODE" = setup ]; then
-  bold "4/4  Ownership and permissions (container user uid $SERVICE_UID)"
+  bold "4/5  Host access"
+  cat <<'EOF'
+  data/ is readable only by the container user. Host users listed here can open
+  data/instances, data/jars and data/backups without root (other files in data/ stay private).
+    Readers: browse and copy files.
+    Writers: also change, add and delete files. This bypasses the service's locks and audit
+             log: editing a running server's files can be overwritten or corrupt its world.
+  Both can read every secret in those folders in clear text: rcon.password in
+  server.properties, and passwords in plugin configs.
+  Host user names, comma separated. A user in both lists is a writer.
+EOF
+  ask_users ABMPT_HOST_READERS "Readers"
+  ask_users ABMPT_HOST_WRITERS "Writers"
+fi
+
+# ---- 5. Ownership and permissions ------------------------------------------
+if [ "$MODE" = setup ]; then
+  bold "5/5  Ownership and permissions (container user uid $SERVICE_UID)"
 else
   bold "Ownership and permissions (container user uid $SERVICE_UID)"
 fi
+SHARED_DIRS=(data/instances data/jars data/backups)
+mkdir -p "${SHARED_DIRS[@]}"
 chown -R "$SERVICE_UID:$SERVICE_UID" data
 chmod 700 data
+# Host users granted access below can traverse data/; everything except the shared folders
+# must then stay closed on its own (the service also re-applies this to its folders at start).
+find data -mindepth 1 -maxdepth 1 ! -name instances ! -name jars ! -name backups   -exec chmod go-rwx {} +
 chmod 644 "$ENV_FILE"
 ok "data/ owned by uid $SERVICE_UID (mode 700), $ENV_FILE mode 644 (no secrets)"
+
+writers=$(clean_users "$(get_env ABMPT_HOST_WRITERS)")
+readers=
+for u in $(clean_users "$(get_env ABMPT_HOST_READERS)" | tr ',' ' '); do
+  printf '%s' ",$writers," | grep -q ",$u," || readers=${readers:+$readers,}$u
+done
+if [ -z "$readers$writers" ]; then
+  if command -v setfacl >/dev/null; then
+    # Drop entries left by an earlier setup that granted access.
+    setfacl -b data
+    setfacl -R -b "${SHARED_DIRS[@]}"
+  fi
+  ok "Host access: root only"
+else
+  command -v setfacl >/dev/null \
+    || fail "setfacl not found. Install the acl package (Debian/Ubuntu: apt install acl; Fedora/RHEL: dnf install acl) and run again."
+  traverse=() access=("u:$SERVICE_UID:rwX") defaults=("d:u:$SERVICE_UID:rwx")
+  for u in ${readers//,/ }; do
+    id -u "$u" >/dev/null 2>&1 || { warn "Host user '$u' no longer exists; skipped"; continue; }
+    traverse+=("u:$u:x"); access+=("u:$u:rX"); defaults+=("d:u:$u:r-x")
+  done
+  for u in ${writers//,/ }; do
+    id -u "$u" >/dev/null 2>&1 || { warn "Host user '$u' no longer exists; skipped"; continue; }
+    traverse+=("u:$u:x"); access+=("u:$u:rwX"); defaults+=("d:u:$u:rwx")
+  done
+  join() { local IFS=,; printf '%s' "$*"; }
+  # Rebuild from scratch, so users removed from the lists lose access.
+  setfacl -b data
+  setfacl -R -b "${SHARED_DIRS[@]}"
+  if [ ${#traverse[@]} -gt 0 ]; then
+    setfacl -m "$(join "${traverse[@]}")" data \
+      || fail "setfacl failed on data/. The file system may not support ACLs."
+    setfacl -R -m "$(join "${access[@]}")" "${SHARED_DIRS[@]}"
+    # Default entries: files created later (by the servers or by a writer) inherit them. The
+    # service uid is included so files a writer creates stay usable by the service.
+    find "${SHARED_DIRS[@]}" -type d -exec setfacl -m "$(join "${defaults[@]}")" {} +
+  fi
+  ok "Host access: readers ${readers:-(none)}; writers ${writers:-(none)} (instances/, jars/, backups/)"
+fi
 
 # ---- Start -----------------------------------------------------------------
 health_host=$(get_env ABMPT_BIND_IP)

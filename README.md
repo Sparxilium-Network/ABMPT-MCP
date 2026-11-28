@@ -1,6 +1,6 @@
 # Agent Based Minecraft Plugin Test（ABMPT）
 
-> 最後修改：2026-11-28 ｜ 基於 commit：`ed95df9`
+> 最後修改：2026-11-29 ｜ 基於 commit：`b250149`
 
 > [!WARNING]
 > **請勿用於生產環境。** 本專案的定位類似 XAMPP，是方便在開發時使用的工具，安全性不足以對外提供服務。例如：使用自簽憑證（也可以選擇完全不加密的純 HTTP）、token 權限沒有分級、AI 可以執行任意主控台指令並修改設定檔，而且伺服器會自動接受 EULA。請只在受信任的開發用區網中使用，不要把埠開放到網際網路，也不要拿來運行正式的遊戲伺服器。
@@ -26,6 +26,8 @@ sudo ./setup.sh
 `setup.sh` 會引導你完成設定、啟動服務，並為各個 AI 建立 token。預設使用 HTTPS（自簽 CA），完成後把 `deploy/ca.crt` 複製到各台 AI 所在的機器並設定信任。也可以選擇純 HTTP 模式，省去憑證設定，但 token 會以明文傳送。
 
 升級：先執行 `git pull`，再執行 `sudo ./setup.sh upgrade`。
+
+`deploy/data/` 預設只有 root 能開。`setup.sh` 可以指定哪些主機使用者能不用 root 開啟 `instances/`、`jars/`、`backups/`（唯讀或讀寫），見 [docs/DEPLOY.md](docs/DEPLOY.md#主機使用者存取)。
 
 詳細步驟：
 

@@ -9,6 +9,8 @@
 #                     ${...} values below, and env_file passes it to the container.
 #   data/             every instance, jar, backup, token hash, TLS key and the audit log;
 #                     owned by uid 10001, chmod 700. Copy this directory to move hosts.
+#                     Host users in ABMPT_HOST_READERS / ABMPT_HOST_WRITERS get ACL access to
+#                     data/instances, data/jars and data/backups only.
 #   ca.crt            copy of data/tls/ca.crt made by setup.sh, to hand out to AI clients
 #
 # Tokens:  docker exec abmpt abmpt token create <agent-name>

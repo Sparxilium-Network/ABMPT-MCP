@@ -1,6 +1,6 @@
 # 設定 AI 用戶端
 
-> 最後修改：2026-11-20 ｜ 基於 commit：`53199fc`
+> 最後修改：2026-11-28 ｜ 基於 commit：`ed95df9`
 
 以下以 `192.168.75.206` 為主機位址，並以 HTTPS 模式為例。
 
@@ -97,3 +97,11 @@ curl --fail --cacert ca.crt \
 ```
 
 已把 CA 加入系統信任時，可以省略 `--cacert`。Windows 內建的 curl（Schannel）可能回報「revocation status is unknown」，因為自簽 CA 沒有撤銷清單，加上 `--ssl-no-revoke` 即可。回傳的 JSON 含 `upload_id`（24 小時內有效），之後交給 `core_jar_import`（伺服器核心）或 `plugin_deploy`（插件）使用。所有工具的說明見 [MCP-TOOLS.md](MCP-TOOLS.md)。
+
+## 下載檔案
+
+反方向也一樣：AI 呼叫 `file_download` 指定實例內的路徑，回傳 `download_id` 與下載指令，再用 HTTP GET 取回（多個檔案或資料夾會是 zip，24 小時內有效）：
+
+```sh
+curl --fail --cacert ca.crt   -H "Authorization: Bearer $ABMPT_TOKEN"   -o latest.log "https://192.168.75.206:3307/download/<download_id>"
+```

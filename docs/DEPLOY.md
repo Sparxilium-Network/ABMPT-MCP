@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-11-27 ｜ 基於 commit：`4c16034`
+> 最後修改：2026-11-28 ｜ 基於 commit：`ed95df9`
 
 ## 前置需求
 
@@ -128,6 +128,7 @@ docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 t
 | `meta/<name>.json` | 實例設定，含 RCON 密碼（權限 600） |
 | `jars/` | 伺服器核心 jar |
 | `uploads/` | 暫存的上傳檔，24 小時後清除 |
+| `downloads/` | `file_download` 準備好的下載檔，24 小時後清除 |
 | `backups/<name>/` | 設定檔與插件的舊版本備份。刪除實例時一併刪除 |
 | `audit/audit.jsonl` | 稽核紀錄 |
 | `cache/modrinth/` | 從 Modrinth 下載的預設插件快取（以 sha512 分資料夾），可以隨時刪除 |

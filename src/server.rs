@@ -1,4 +1,5 @@
-//! HTTPS (or plain HTTP when ABMPT_TLS=off) server: `/mcp` (Streamable HTTP MCP), `PUT /upload`, `/healthz`.
+//! HTTPS (or plain HTTP when ABMPT_TLS=off) server: `/mcp` (Streamable HTTP MCP), `PUT /upload`,
+//! `GET /download/{id}`, `/healthz`.
 
 use std::{sync::Arc, time::Duration};
 
@@ -6,7 +7,7 @@ use anyhow::{Context, Result};
 use axum::{
     Extension, Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::StatusCode,
     middleware,
     response::{IntoResponse, Response},
@@ -129,6 +130,46 @@ async fn upload(
         .into_response()
 }
 
+async fn download(
+    State(st): State<AppState>,
+    Extension(Agent(agent)): Extension<Agent>,
+    Path(id): Path<String>,
+) -> Response {
+    let (meta, path) = match st.mgr.downloads.get(&id) {
+        Ok(x) => x,
+        Err(e) => {
+            let msg = format!("{e:#}");
+            st.audit.record(&agent, None, "download", json!({"download_id": id}), &Err(msg.clone()));
+            return err(StatusCode::NOT_FOUND, msg);
+        }
+    };
+    let file = match tokio::fs::File::open(&path).await {
+        Ok(f) => f,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    st.audit.record(
+        &agent,
+        Some(&meta.instance),
+        "download",
+        json!({"download_id": meta.download_id, "filename": meta.filename, "size": meta.size}),
+        &Ok("sent".into()),
+    );
+    let ctype = if meta.kind == "zip" { "application/zip" } else { "application/octet-stream" };
+    // Filenames come from the instance folder; keep the header ASCII-safe.
+    let safe: String = meta
+        .filename
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || "._-+".contains(c) { c } else { '_' })
+        .collect();
+    Response::builder()
+        .header("Content-Type", ctype)
+        .header("Content-Length", meta.size)
+        .header("Content-Disposition", format!("attachment; filename=\"{safe}\""))
+        .header("X-Content-SHA256", meta.sha256)
+        .body(Body::from_stream(tokio_util::io::ReaderStream::new(file)))
+        .unwrap_or_else(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 pub async fn serve(cfg: Config) -> Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let paths = cfg.paths();
@@ -146,6 +187,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
     }
     let mgr = Manager::new(cfg.clone(), redactor)?;
     mgr.uploads.cleanup();
+    mgr.downloads.cleanup();
 
     let mcp_cfg = StreamableHttpServerConfig::default()
         .with_allowed_hosts(cfg.tls_sans.clone())
@@ -168,8 +210,9 @@ pub async fn serve(cfg: Config) -> Result<()> {
         .nest_service("/mcp", mcp)
         .route(
             "/upload",
-            put(upload).layer(DefaultBodyLimit::disable()).with_state(state),
+            put(upload).layer(DefaultBodyLimit::disable()).with_state(state.clone()),
         )
+        .route("/download/{id}", get(download).with_state(state))
         .layer(middleware::from_fn_with_state(tokens, auth::require_token))
         .route("/healthz", get(|| async { "ok" }));
 
@@ -198,12 +241,13 @@ pub async fn serve(cfg: Config) -> Result<()> {
         }
     }
 
-    // Periodic upload cleanup.
+    // Periodic upload / download cleanup.
     let m3 = mgr.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(3600)).await;
             m3.uploads.cleanup();
+            m3.downloads.cleanup();
         }
     });
     tokio::spawn(mgr.clone().autostart_all());

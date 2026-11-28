@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-11-27 ｜ 基於 commit：`4c16034`
+> 最後修改：2026-11-28 ｜ 基於 commit：`ed95df9`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -11,8 +11,9 @@
 ```
 AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
                            ├─ /healthz           （不需驗證）
-                           ├─ /mcp    Streamable HTTP MCP（rmcp）  ┐ Bearer token
-                           └─ PUT /upload  jar 上傳                  ┘ 中介層驗證
+                           ├─ /mcp    Streamable HTTP MCP（rmcp）  ┐
+                           ├─ PUT /upload  jar 上傳                  │ Bearer token
+                           └─ GET /download/{id}  下載暫存檔          ┘ 中介層驗證
 abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，身分 human:tui，不需 token）
                                     │
                                Manager ──► java 子程序 × N（Paper／Folia）
@@ -54,6 +55,7 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 | `src/instance/files.rs` | 列出、讀寫設定檔，log 查詢 |
 | `src/instance/plugins.rs` | 插件部署、移除、退回 |
 | `src/instance/properties.rs` | `server.properties` 參數清單（型別、範圍、生效時機）、驗證、Java properties 轉義 |
+| `src/instance/download.rs` | `file_download`：路徑檢查、不跟隨符號連結的資料夾走訪、文字檔遮蔽、zip 打包、下載暫存與 24 小時清除 |
 | `src/instance/world.rs` | 世界重設（26.x `dimensions/` 格式與舊版三資料夾格式） |
 | `src/store.rs` | 上傳暫存區、伺服器核心 jar 庫 |
 | `src/mask.rs` | 敏感值遮蔽與寫回時還原 |

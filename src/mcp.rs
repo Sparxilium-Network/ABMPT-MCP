@@ -78,6 +78,14 @@ pub struct CreateArg {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct DownloadArg {
+    pub name: String,
+    /// Files or folders relative to the instance folder, e.g. ["logs/latest.log"] or
+    /// ["plugins/LuckPerms", "server.properties"]. More than one entry, or a folder, gives a zip.
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct UpdateArg {
     pub name: String,
     /// New heap size (instance must be stopped).
@@ -673,6 +681,19 @@ impl AbmptMcp {
         .await
     }
 
+    #[tool(description = "Stage files from an instance folder so you can download them over HTTP (e.g. logs, configs, crash reports, a world). paths are relative to the instance folder; absolute paths, '..' and symlinks leading outside are rejected, and symlinks inside folders are skipped. One regular file is staged as-is; several paths or any folder become one zip (paths inside are relative to the instance folder). Text config/log files are masked like file_read. Limit 2 GB before compression. The result has download_id and a curl command: GET /download/<id> with the same bearer token. Downloads expire after 24h. For a consistent world copy run 'save-all flush' or stop the instance first.")]
+    async fn file_download(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<DownloadArg>,
+    ) -> Result<String, String> {
+        self.run(&parts, "file_download", Some(&a.name), json!({"paths": a.paths}), async |agent| {
+            let inst = self.mgr.get(&a.name)?;
+            js(&tokio::task::block_in_place(|| self.mgr.file_download(&inst, &agent, &a.paths))?)
+        })
+        .await
+    }
+
     #[tool(description = "Write a whole text config file inside an instance folder. The previous version is backed up automatically. Lines left exactly as read with __ABMPT_REDACTED__ keep their stored secret; to set a secret, write its real value. MCP-managed keys (server-port, server-ip, enable-rcon, rcon.port, rcon.password) cannot be changed.")]
     async fn file_write(
         &self,
@@ -709,7 +730,7 @@ pub fn upload_help(tls: bool) -> String {
         "Jars are uploaded with an HTTP PUT, not through tool arguments: \
 curl --fail {cacert}-H \"Authorization: Bearer $ABMPT_TOKEN\" --upload-file <file.jar> \
 \"{scheme}://<host>:3307/upload?filename=<file.jar>\" . The JSON response contains upload_id \
-(valid 24h) for core_jar_import or plugin_deploy. Keep the token in the ABMPT_TOKEN environment \
+(valid 24h) for core_jar_import or plugin_deploy. Files are fetched from instances with file_download then GET /download/<id> with the same token. Keep the token in the ABMPT_TOKEN environment \
 variable; never print it."
     )
 }

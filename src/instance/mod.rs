@@ -1,11 +1,13 @@
 //! Instance registry, lifecycle (create / init / start / stop / delete) and locking.
 
+mod download;
 mod files;
 mod plugins;
 mod process;
 mod properties;
 mod world;
 
+pub use download::Downloads;
 pub use world::Dimension;
 
 use std::{
@@ -248,6 +250,7 @@ pub struct Manager {
     pub paths: DataPaths,
     pub jars: CoreJars,
     pub uploads: Uploads,
+    pub downloads: Downloads,
     pub redactor: Redactor,
     modrinth: Modrinth,
     instances: RwLock<BTreeMap<String, Arc<Instance>>>,
@@ -283,6 +286,7 @@ impl Manager {
         let mgr = Self {
             jars: CoreJars::new(paths.jars_dir()),
             uploads: Uploads::new(paths.uploads_dir()),
+            downloads: Downloads::new(paths.downloads_dir()),
             modrinth: Modrinth::new(paths.modrinth_cache_dir())?,
             paths,
             cfg,

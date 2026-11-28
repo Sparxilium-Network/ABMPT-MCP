@@ -150,6 +150,10 @@ impl DataPaths {
     pub fn uploads_dir(&self) -> PathBuf {
         self.root.join("uploads")
     }
+    /// Staged downloads requested through file_download (kept 24h).
+    pub fn downloads_dir(&self) -> PathBuf {
+        self.root.join("downloads")
+    }
     pub fn meta_dir(&self) -> PathBuf {
         self.root.join("meta")
     }
@@ -180,6 +184,7 @@ impl DataPaths {
             self.tls_dir(),
             self.jars_dir(),
             self.uploads_dir(),
+            self.downloads_dir(),
             self.meta_dir(),
             self.instances_dir(),
             self.root.join("backups"),

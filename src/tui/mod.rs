@@ -233,8 +233,16 @@ impl App {
             Msg::Instances(r) => {
                 self.inflight.remove("instances");
                 match r {
-                    Ok(Value::Array(a)) => {
+                    Ok(Value::Array(mut a)) => {
                         let keep = self.selected();
+                        // Backend servers right after their proxy.
+                        a.sort_by_key(|v| {
+                            let name = v["name"].as_str().unwrap_or("").to_string();
+                            match v["proxy"].as_str() {
+                                Some(p) => (p.to_string(), 1, name),
+                                None => (name, 0, String::new()),
+                            }
+                        });
                         self.instances = a;
                         let idx = keep
                             .and_then(|n| self.instances.iter().position(|v| v["name"] == n.as_str()))
@@ -637,7 +645,7 @@ fn draw(f: &mut Frame, app: &mut App) {
         Constraint::Length(1),
     ])
     .areas(f.area());
-    let [left, right] = Layout::horizontal([Constraint::Length(38), Constraint::Min(20)]).areas(main);
+    let [left, right] = Layout::horizontal([Constraint::Length(47), Constraint::Min(20)]).areas(main);
 
     // Instance list.
     let items: Vec<ListItem> = app
@@ -647,8 +655,19 @@ fn draw(f: &mut Frame, app: &mut App) {
             let st = v["status"].as_str().unwrap_or("?");
             let players = v["online_players"].as_u64().map(|n| format!(" {n}p")).unwrap_or_default();
             let busy = if v.get("busy").is_some() { " ⏳" } else { "" };
+            // ◆ Velocity proxy, └ backend server of the proxy above.
+            let mark = if v["kind"] == "velocity" {
+                "◆"
+            } else if v.get("proxy").is_some() {
+                "└"
+            } else {
+                " "
+            };
+            // Names are ASCII (validate_name), so char counts are display widths.
+            let name = v["name"].as_str().unwrap_or("?");
+            let name = if name.len() > 20 { format!("{}…", &name[..19]) } else { name.to_string() };
             ListItem::new(Line::from(vec![
-                Span::raw(format!("{:<14}", v["name"].as_str().unwrap_or("?"))),
+                Span::raw(format!("{mark}{name:<20} ")),
                 Span::styled(format!("{:<8}", status_label(st)), status_style(st)),
                 Span::raw(format!(" :{}{players}{busy}", v["game_port"])),
             ]))

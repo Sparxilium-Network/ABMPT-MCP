@@ -12,3 +12,4 @@
 | `decisions/default-plugins.md` | 建立實例時從 Modrinth 安裝 FreedomChat／LuckPerms、預設 server.properties（離線、和平）、下載失敗照常建立、enforce-secure-profile 鍵名實測 | modrinth, default plugins, freedomchat, luckperms, online-mode, difficulty |
 | `decisions/server-properties-api.md` | properties_get/properties_set 的參數清單、強制關閉 query 與管理介面、遮蔽與轉義、26.x 難度只在新世界生效等實測結果 | server.properties, properties, difficulty, validation |
 | `decisions/host-access.md` | setup.sh 以 POSIX ACL 讓主機使用者唯讀／讀寫 instances、jars、backups；data 只給穿過權限、私有資料夾 700、實測結果 | acl, setfacl, permissions, host users, setup.sh |
+| `decisions/velocity.md` | Velocity 支援（feat/Velocity）：後端放在代理的 servers/、Velocircon 以環境變數提供 RCON、只支援 modern 轉發、個別開關機；實測發現（--nogui、Done 訊息、非同步 RCON、密鑰外洩修正）與端到端測試 | velocity, proxy, backend, velocircon, modern forwarding, toml |

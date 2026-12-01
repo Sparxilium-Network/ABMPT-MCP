@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-11-29 ｜ 基於 commit：`b250149`
+> 最後修改：2026-12-02 ｜ 基於 commit：`5269f21`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -57,6 +57,7 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 | `src/instance/plugins.rs` | 插件部署、移除、退回 |
 | `src/instance/properties.rs` | `server.properties` 參數清單（型別、範圍、生效時機）、驗證、Java properties 轉義 |
 | `src/instance/download.rs` | `file_download`：路徑檢查、不跟隨符號連結的資料夾走訪、文字檔遮蔽、zip 打包、下載暫存與 24 小時清除 |
+| `src/instance/velocity.rs` | Velocity：`velocity.toml` 的服務管理欄位（toml_edit，保留註解）、後端 `paper-global.yml` 的 modern 轉發設定 |
 | `src/instance/world.rs` | 世界重設（26.x `dimensions/` 格式與舊版三資料夾格式） |
 | `src/store.rs` | 上傳暫存區、伺服器核心 jar 庫 |
 | `src/mask.rs` | 敏感值遮蔽與寫回時還原 |
@@ -67,8 +68,17 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 | `src/redact.rs` | 從輸出中清除已知機密 |
 | `src/tui/mod.rs` | 終端機介面（ratatui）：畫面、按鍵、背景呼叫工具 |
 | `src/tui/client.rs` | 透過 admin socket 的 MCP 用戶端（rmcp unix socket transport） |
-| `src/jarinfo.rs` | 讀取 `plugin.yml`／`paper-plugin.yml`，從核心 jar 的 `versions.list` 讀出平台與遊戲版本 |
-| `src/modrinth.rs` | 建立實例時的預設插件：查詢 Modrinth、下載、核對 sha512、快取 |
+| `src/jarinfo.rs` | 讀取 `plugin.yml`／`paper-plugin.yml`／`velocity-plugin.json`；從核心 jar 的 `versions.list`（Paper／Folia）或 manifest（Velocity）讀出平台與版本 |
+| `src/modrinth.rs` | 建立實例時的預設插件（依平台不同）：查詢 Modrinth、下載、核對 sha512、快取 |
+
+## Velocity
+
+- `InstanceMeta.kind`（`server`／`velocity`）在建立時由核心 jar 決定；`proxy` 記錄後端所屬的代理。舊的 metadata 沒有這兩個欄位，讀取時預設為一般伺服器。
+- `Manager::dir` 依 `proxy` 回傳 `instances/<proxy>/servers/<name>`。代理的 `servers/` 由 `Manager::hidden_dir` 標記：所有路徑解析都要呼叫 `fsguard::check_hidden`，資料夾走訪要用 `fsguard::is_hidden` 跳過。新增會讀寫實例檔案的功能時要一併處理。
+- 開機前 `apply_managed_props` 依類型處理：伺服器寫 `server.properties`（後端固定綁 127.0.0.1，並寫 `paper-global.yml` 的 `proxies.velocity`）；代理寫 `velocity.toml`。
+- Velocity 不接受 `--nogui`，開機完成訊息是 `Done (x.xxs)!`（沒有 `For help`），見 `process.rs`。
+- Velocircon 的設定以環境變數 `VELOCIRCON__*` 傳入（`Manager::child_env`），密碼不寫到磁碟。它是非同步執行指令，會先回應 RCON 的哨兵封包，所以代理改用 `rcon::exec_async_server`（不送哨兵，收到回覆後再等 300 ms 收尾）。
+- `forwarding.secret` 沒有文字副檔名，`file_download` 以 `SECRET_FILES` 把它當文字檔處理，才會經過遮蔽，不會原樣送出。
 
 ## 並行規則
 

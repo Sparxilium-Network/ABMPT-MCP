@@ -38,6 +38,29 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
     Ok(checked)
 }
 
+/// Reject a resolved path inside `hidden` (a proxy's `servers/` folder, which holds other
+/// instances with their own locks).
+pub fn check_hidden(p: &Path, rel: &str, hidden: Option<&Path>) -> Result<()> {
+    if let Some(h) = hidden {
+        let h = h.canonicalize().unwrap_or_else(|_| h.to_path_buf());
+        if p.starts_with(&h) {
+            bail!(
+                "path '{rel}' is inside the proxy's servers/ folder; each backend server is its own instance: use its name instead"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// True if a walked directory entry is the hidden folder (skipped by listings and archives).
+pub fn is_hidden(p: &Path, hidden: Option<&Path>) -> bool {
+    hidden.is_some_and(|h| {
+        let h = h.canonicalize().unwrap_or_else(|_| h.to_path_buf());
+        let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        p == h
+    })
+}
+
 /// Relative display path (always `/`-separated).
 pub fn rel_display(root: &Path, p: &Path) -> String {
     let root_c = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());

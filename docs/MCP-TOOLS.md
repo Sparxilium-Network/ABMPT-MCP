@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-11-28 ｜ 基於 commit：`ed95df9`
+> 最後修改：2026-12-02 ｜ 基於 commit：`5269f21`
 
 服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
@@ -20,6 +20,8 @@
 8. 改完程式後再上傳，`plugin_deploy`（`restart=true`）換版；有問題就 `plugin_rollback`。
 9. 需要乾淨的世界時，停機後 `world_reset`。
 10. 使用者要求時，`instance_delete` 刪除實例。
+
+要測試 Velocity 群組（代理伺服器加多台後端），見下方 [Velocity 群組](#velocity-群組)。
 
 ## 共通規則
 
@@ -65,7 +67,7 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 
 | 工具 | 參數 | 說明 |
 |---|---|---|
-| `core_jar_list` | — | 列出已儲存的 Paper／Folia 核心 jar。 |
+| `core_jar_list` | — | 列出已儲存的 Paper／Folia／Velocity 核心 jar。 |
 | `core_jar_import` | `upload_id`、`name` | 把上傳的 jar 存成指定名稱的核心，例如 `paper-1.21.10-120`。名稱已存在時會被拒絕。 |
 | `core_jar_delete` | `name` | 刪除核心 jar。仍有實例使用時會被拒絕，並列出使用中的實例。 |
 
@@ -73,15 +75,15 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 
 | 工具 | 參數 | 說明 |
 |---|---|---|
-| `instance_list` | — | 列出所有實例：狀態、核心、遊戲埠、記憶體、是否自動啟動、線上玩家、已安裝的插件。 |
+| `instance_list` | — | 列出所有實例：類型（`kind`：`server` 是 Paper／Folia、`velocity` 是代理）、所屬代理（`proxy`，後端才有）或後端清單（`backends`，代理才有）、狀態、核心、遊戲埠、記憶體、是否自動啟動、線上玩家、已安裝的插件。 |
 | `instance_get` | `name` | 顯示單一實例，欄位同上。 |
-| `instance_create` | `name`、`core_jar`、`memory`、`autostart`（選填，預設 false）、`default_plugins`（選填） | 建立實例，不會開機。遊戲埠自動分配。預設會安裝插件並寫入預設設定，見下方說明。EULA 依安裝時操作者的同意自動接受。`memory` 例如 `2G`、`1536M`，最少 512M。 |
+| `instance_create` | `name`、`core_jar`、`memory`、`autostart`（選填，預設 false）、`default_plugins`（選填）、`proxy`（選填） | 建立實例，不會開機。核心 jar 決定類型：Paper／Folia 伺服器或 Velocity 代理。`proxy` 指定要建立在哪個代理後面，見 [Velocity 群組](#velocity-群組)。遊戲埠自動分配。預設會安裝插件並寫入預設設定，見下方說明。EULA 依安裝時操作者的同意自動接受。`memory` 例如 `2G`、`1536M`，最少 512M。 |
 | `instance_initialize` 🔒 | `name` | 開機一次再正常關機，讓伺服器與所有插件產生設定檔。期間綁定在 127.0.0.1，玩家連不進來。回傳產生的檔案與開機錯誤。部署新插件後可以再執行。實例必須是停止狀態。 |
 | `instance_update` 🔒 | `name`、`memory`、`autostart`、`core_jar`（皆選填） | 修改設定。`memory` 與 `core_jar` 需要實例停止，下次開機生效。 |
 | `instance_start` 🔒 | `name` | 開機並等待完成，回傳成功與否和開機期間的錯誤。 |
 | `instance_stop` 🔒 | `name` | 正常關機（會存檔），逾時才強制結束。 |
 | `instance_restart` 🔒 | `name` | 正常關機後再開機，回傳兩個階段的結果。 |
-| `instance_delete` 🔒 | `name`、`confirm` | **永久刪除**實例與所有資料（世界、插件、設定、log、備份），無法復原。`confirm` 必須是 `true`。執行中的實例會先關機。 |
+| `instance_delete` 🔒 | `name`、`confirm` | **永久刪除**實例與所有資料（世界、插件、設定、log、備份），無法復原。`confirm` 必須是 `true`。執行中的實例會先關機。代理還有後端時會被拒絕，要先刪除後端。 |
 
 ### 建立實例時的預設值
 
@@ -89,11 +91,11 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 
 | `default_plugins` 的值 | 結果 |
 |---|---|
-| 不填 | 安裝全部：`freedomchat`（[FreedomChat](https://modrinth.com/plugin/freedomchat)）、`luckperms`（[LuckPerms](https://modrinth.com/plugin/luckperms)） |
+| 不填 | 安裝全部。Paper／Folia：`freedomchat`（[FreedomChat](https://modrinth.com/plugin/freedomchat)）、`luckperms`（[LuckPerms](https://modrinth.com/plugin/luckperms)）。Velocity：`velocircon`（[Velocircon](https://modrinth.com/plugin/velocircon)，提供 RCON 主控台）、`luckperms` |
 | `[]` | 不安裝 |
-| `["luckperms"]` 等 | 只安裝列出的；不認得的名稱會直接回錯誤，不建立實例 |
+| `["luckperms"]` 等 | 只安裝列出的；不認得的名稱（包括該平台沒有的，例如在 Velocity 上指定 `freedomchat`）會直接回錯誤，不建立實例 |
 
-- 版本與平台從核心 jar 的 `META-INF/versions.list` 讀出（例如 `26.3/folia-26.3.jar` → Folia 26.3），只挑同時符合遊戲版本與平台（`paper` 或 `folia`）的版本，正式版優先。
+- 版本與平台從核心 jar 的 `META-INF/versions.list` 讀出（例如 `26.3/folia-26.3.jar` → Folia 26.3），只挑同時符合遊戲版本與平台（`paper` 或 `folia`）的版本，正式版優先。Velocity jar 從 manifest 辨識，只依平台 `velocity` 挑選，不看遊戲版本。
 - 下載後會核對 Modrinth 公布的 sha512，並快取在 `data/cache/modrinth/`，之後建立實例就不必再下載同一個檔案。查詢版本仍需要連上 Modrinth。
 - 下載失敗（連不上 Modrinth、找不到符合的版本、讀不出核心版本）時，**實例照樣建立**，回傳的 `default_plugins[].error` 會說明原因，之後可以用 `plugin_deploy` 自行安裝。
 - 回傳內容除了實例資訊，還多了 `default_plugins`（每個插件是否安裝、版本、檔名或錯誤）與 `note`。
@@ -110,11 +112,43 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 
 實例狀態：`created`（剛建立，未開過機）、`stopped`、`initializing`、`starting`、`running`、`stopping`。
 
+## Velocity 群組
+
+用一台 [Velocity](https://papermc.io/software/velocity) 代理串起多台 Paper／Folia 後端，測試跨伺服器的插件。資料夾結構：
+
+```
+instances/
+  server-0/                     一般伺服器
+  velocity-1/                   代理（velocity.toml、plugins/、forwarding.secret）
+    servers/
+      velocity-1-server0/       後端
+      velocity-1-server1/
+```
+
+步驟：
+
+1. 上傳 Velocity jar，`core_jar_import` 存成核心，例如 `velocity-431`。
+2. `instance_create` 建立代理：`{"name": "velocity-1", "core_jar": "velocity-431", "memory": "512M"}`。
+3. `instance_create` 建立後端，加上 `proxy`：`{"name": "velocity-1-server0", "core_jar": "folia-263", "memory": "2G", "proxy": "velocity-1"}`。
+4. 各自 `instance_initialize`、`instance_start`，**先開後端，再開代理**。開關機都是個別操作，沒有群組指令。
+5. 玩家連代理的遊戲埠（`instance_list` 中代理的 `game_port`）。
+
+服務管理的部分：
+
+- **代理的 `velocity.toml`**：建立時寫入 `online-mode = false`、`force-key-authentication = false`（之後可以改）。每次開機前強制寫入：`bind`（代理的遊戲埠）、`player-info-forwarding-mode = "modern"`、`forwarding-secret-file`、`[servers]`（就是這個代理的所有後端，位址 `127.0.0.1:<埠>`）。`try` 的順序可以自行修改，會保留；`[forced-hosts]` 中指向不存在伺服器的項目會被移除。
+- **轉發密鑰**：建立代理時產生隨機的 `forwarding.secret`，每次後端開機前寫進後端的 `config/paper-global.yml`（`proxies.velocity`：`enabled: true`、`online-mode: false`、`secret`）。密鑰和其他機密一樣不會出現在工具回傳中。只支援 modern 轉發，不支援 BungeeCord／legacy。
+- **後端只聽 127.0.0.1**：玩家只能經由代理進入。後端的 `server.properties` 預設值與一般伺服器相同。
+- **新增或刪除後端後要重啟代理**，代理才會更新 `[servers]`。
+- **主控台**：Velocircon 透過環境變數取得 RCON 埠與密碼，密碼不會寫進 `plugins/velocircon/rcon.yml`。不想裝時建立代理帶 `default_plugins: []`，之後 `console_command` 會回錯誤，改用 `logs_tail`。
+- **資料夾隔離**：對代理使用 `file_list`、`file_read`、`file_download` 等工具時，看不到也碰不到 `servers/`；後端的檔案請用後端自己的名稱操作。
+- **不適用於代理的工具**：`properties_get`、`properties_set`、`world_reset`。代理的設定請用 `file_read`／`file_edit` 修改 `velocity.toml`。
+- 刪除代理前要先刪除它的所有後端。
+
 ## 世界
 
 | 工具 | 參數 | 說明 |
 |---|---|---|
-| `world_reset` 🔒 | `name`、`confirm`、`dimensions`、`seed`（後兩者選填） | **永久刪除**世界資料，**不備份**，下次 `instance_start` 時重新生成。實例必須是停止狀態，`confirm` 必須是 `true`。 |
+| `world_reset` 🔒 | `name`、`confirm`、`dimensions`、`seed`（後兩者選填） | 只適用於 Paper／Folia。**永久刪除**世界資料，**不備份**，下次 `instance_start` 時重新生成。實例必須是停止狀態，`confirm` 必須是 `true`。 |
 
 - **完整重設**（不指定 `dimensions`）：刪除整個世界，包括 `level.dat`（seed、遊戲規則、時間）和存在世界裡的玩家資料。可以用 `seed` 指定新世界的 seed，會寫進 `server.properties` 的 `level-seed`；空字串代表隨機。
 - **部分重設**（`dimensions` 為 `overworld`、`nether`、`end` 的組合）：只刪除這些維度的地形、實體、POI 等資料，下次以**原本的 seed** 重新生成，所以不能搭配 `seed`。重新生成的地形要等玩家進入該區域才會產生。
@@ -129,7 +163,7 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 
 | 工具 | 參數 | 說明 |
 |---|---|---|
-| `console_command` | `name`、`command` | 在執行中的實例執行主控台指令（不加 `/`），回傳輸出並移除顏色碼。透過容器內的 RCON 執行，AI 不需要密碼。`stop`、`restart` 會被拒絕，請改用對應的工具。 |
+| `console_command` | `name`、`command` | 在執行中的實例執行主控台指令（不加 `/`），回傳輸出並移除顏色碼。透過容器內的 RCON 執行，AI 不需要密碼。`stop`、`restart`（Velocity 為 `shutdown`、`end`、`stop`）會被拒絕，請改用對應的工具。Velocity 本身沒有 RCON，需要 Velocircon 插件（預設安裝）；沒有時只能用 `logs_tail` 看輸出。 |
 | `logs_tail` | `name`、`lines`、`level`、`plugin`、`contains`（後四者選填） | 讀取 `logs/latest.log` 最近的紀錄。`lines` 預設 100、最多 1000，堆疊追蹤算一筆。`level` 可為 `all`、`info`、`warn`、`error`（最低等級）。`plugin` 篩選特定插件的紀錄，`contains` 篩選包含某段文字的紀錄（不分大小寫）。 |
 
 ## 插件
@@ -141,9 +175,11 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 | `plugin_remove` 🔒 | `name`、`plugin` | 從 `plugins/` 移除插件，jar 會保留為備份，設定資料夾不動。重啟後才會卸載。 |
 | `plugin_rollback` 🔒 | `name`、`plugin`、`restart`（選填） | 換回最近一次的備份版本，目前的版本則變成備份，所以退回兩次等於換回來。 |
 
-`plugin` 參數是 `plugin.yml` 中的插件名稱（例如 `LuckPerms`），不是檔名。
+`plugin` 參數是 `plugin.yml` 中的插件名稱（例如 `LuckPerms`），不是檔名；Velocity 插件則是 `velocity-plugin.json` 的 `id`（例如 `luckperms`、`velocircon`）。Paper 插件只能部署到 Paper／Folia，Velocity 插件只能部署到代理，放錯會被拒絕。
 
 ## server.properties
+
+只適用於 Paper／Folia，Velocity 代理會回錯誤。
 
 | 工具 | 參數 | 說明 |
 |---|---|---|

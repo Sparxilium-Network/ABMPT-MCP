@@ -31,6 +31,7 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde_yaml_ng = "0.10"
+toml_edit = "0.22"
 subtle = "2"
 futures = "0.3"
 http = "1"

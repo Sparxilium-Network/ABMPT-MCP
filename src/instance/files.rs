@@ -36,15 +36,16 @@ fn is_config_file(path: &Path) -> bool {
 }
 
 /// Relative path -> (size, mtime) of config-like files, skipping worlds/logs/caches.
-pub fn config_snapshot(root: &Path) -> BTreeMap<String, (u64, Option<SystemTime>)> {
-    fn walk(root: &Path, dir: &Path, depth: usize, out: &mut BTreeMap<String, (u64, Option<SystemTime>)>) {
+pub fn config_snapshot(root: &Path, hidden: Option<&Path>) -> BTreeMap<String, (u64, Option<SystemTime>)> {
+    type Snap = BTreeMap<String, (u64, Option<SystemTime>)>;
+    fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Snap, hidden: Option<&Path>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         for e in rd.flatten() {
             let p = e.path();
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_dir() {
-                if depth < 8 && !is_heavy_dir(&p) {
-                    walk(root, &p, depth + 1, out);
+                if depth < 8 && !is_heavy_dir(&p) && !fsguard::is_hidden(&p, hidden) {
+                    walk(root, &p, depth + 1, out, hidden);
                 }
             } else if ft.is_file() && is_config_file(&p) {
                 let md = e.metadata().ok();
@@ -57,7 +58,7 @@ pub fn config_snapshot(root: &Path) -> BTreeMap<String, (u64, Option<SystemTime>
     }
     let mut out = BTreeMap::new();
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    walk(&root, &root, 0, &mut out);
+    walk(&root, &root, 0, &mut out, hidden);
     out
 }
 
@@ -71,7 +72,9 @@ pub struct FileListing {
 impl Manager {
     pub fn files_list(&self, inst: &Arc<Instance>, rel: &str, depth: usize) -> Result<FileListing> {
         let root = self.dir(&inst.name);
+        let hidden = self.hidden_dir(inst);
         let start = fsguard::resolve(&root, rel)?;
+        fsguard::check_hidden(&start, rel, hidden.as_deref())?;
         if !start.is_dir() {
             bail!("'{rel}' is not a folder");
         }
@@ -85,6 +88,7 @@ impl Manager {
             max_depth: usize,
             out: &mut Vec<String>,
             truncated: &mut bool,
+            hidden: Option<&Path>,
         ) {
             let Ok(rd) = std::fs::read_dir(dir) else { return };
             let mut items: Vec<_> = rd.flatten().collect();
@@ -96,12 +100,15 @@ impl Manager {
                 }
                 let p = e.path();
                 let Ok(ft) = e.file_type() else { continue };
+                if fsguard::is_hidden(&p, hidden) {
+                    continue;
+                }
                 let rel = fsguard::rel_display(root, &p);
                 if ft.is_dir() {
                     let heavy = is_heavy_dir(&p);
                     out.push(format!("{rel}/{}", if heavy { "  (not expanded)" } else { "" }));
                     if depth + 1 < max_depth && !heavy {
-                        walk(root, &p, depth + 1, max_depth, out, truncated);
+                        walk(root, &p, depth + 1, max_depth, out, truncated, hidden);
                     }
                 } else if ft.is_file() {
                     let size = e.metadata().map(|m| m.len()).unwrap_or(0);
@@ -109,7 +116,7 @@ impl Manager {
                 }
             }
         }
-        walk(&root_c, &start, 0, depth.clamp(1, 5), &mut entries, &mut truncated);
+        walk(&root_c, &start, 0, depth.clamp(1, 5), &mut entries, &mut truncated, hidden.as_deref());
         Ok(FileListing {
             path: fsguard::rel_display(&root_c, &start),
             entries,
@@ -132,6 +139,7 @@ impl Manager {
     pub fn file_read(&self, inst: &Arc<Instance>, rel: &str) -> Result<String> {
         let root = self.dir(&inst.name);
         let p = fsguard::resolve(&root, rel)?;
+        fsguard::check_hidden(&p, rel, self.hidden_dir(inst).as_deref())?;
         let text = Self::read_text(&p, rel)?;
         let masked = mask::mask(&text);
         let n = masked.matches(mask::PLACEHOLDER).count();
@@ -196,6 +204,7 @@ impl Manager {
         }
         let root = self.dir(&inst.name);
         let p = fsguard::resolve(&root, rel)?;
+        fsguard::check_hidden(&p, rel, self.hidden_dir(inst).as_deref())?;
         Self::check_writable(rel, &p)?;
         if p.is_dir() {
             bail!("'{rel}' is a folder");
@@ -279,6 +288,7 @@ impl Manager {
         }
         let root = self.dir(&inst.name);
         let p = fsguard::resolve(&root, rel)?;
+        fsguard::check_hidden(&p, rel, self.hidden_dir(inst).as_deref())?;
         let current = Self::read_text(&p, rel)?;
         let masked = mask::mask(&current);
         let n = masked.matches(old).count();

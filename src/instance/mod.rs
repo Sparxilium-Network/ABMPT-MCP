@@ -5,6 +5,7 @@ mod files;
 mod plugins;
 mod process;
 mod properties;
+mod velocity;
 mod world;
 
 pub use download::Downloads;
@@ -27,7 +28,7 @@ use process::{ProcHandle, SpawnSpec};
 use crate::{
     config::{Config, DataPaths},
     jarinfo,
-    modrinth::{DEFAULT_PLUGINS, DefaultPluginResult, Modrinth},
+    modrinth::{DefaultPluginResult, Modrinth, default_plugins_for},
     props,
     redact::Redactor,
     store::{CoreJars, Uploads},
@@ -58,6 +59,23 @@ pub struct InstanceMeta {
     pub created_at: String,
     pub created_by: String,
     pub eula_accepted_by: String,
+    /// Paper/Folia server or Velocity proxy (decided by the core jar at creation).
+    #[serde(default)]
+    pub kind: Kind,
+    /// For a backend server: the Velocity proxy it belongs to. Its folder is then
+    /// `instances/<proxy>/servers/<name>/` and it only listens on 127.0.0.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Paper or Folia game server.
+    #[default]
+    Server,
+    /// Velocity proxy.
+    Velocity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -216,6 +234,14 @@ pub struct InitReport {
 #[derive(Debug, Serialize)]
 pub struct InstanceSummary {
     pub name: String,
+    /// "server" (Paper/Folia) or "velocity" (proxy).
+    pub kind: Kind,
+    /// Backend server: the proxy it belongs to (only reachable through that proxy).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+    /// Proxy: its backend servers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub backends: Vec<String>,
     pub status: Status,
     pub core_jar: String,
     pub game_port: u16,
@@ -276,8 +302,11 @@ pub fn normalize_memory(m: &str) -> Result<String> {
     Ok(up)
 }
 
-static PLAYERS_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)there are (\d+)|(\d+)\s*(?:/|of a max)").unwrap());
+/// Paper `list` ("There are 0 of a max of 20") and Velocity `glist`
+/// ("0 players are currently connected to the proxy.").
+static PLAYERS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)there are (\d+)|(\d+)\s*(?:/|of a max)|(\d+) players? (?:is|are) currently connected").unwrap()
+});
 
 impl Manager {
     pub fn new(cfg: Config, redactor: Redactor) -> Result<Arc<Self>> {
@@ -316,6 +345,13 @@ impl Manager {
             {
                 Ok(m) => {
                     self.redactor.add(&m.rcon_password);
+                    if m.kind == Kind::Velocity
+                        && let Ok(s) = std::fs::read_to_string(
+                            self.paths.instance_dir(&m.name).join(velocity::SECRET_FILE),
+                        )
+                    {
+                        self.redactor.add(s.trim());
+                    }
                     map.insert(m.name.clone(), Arc::new(Instance::new(m)));
                 }
                 Err(err) => tracing::error!("skipping {}: {err:#}", p.display()),
@@ -338,8 +374,44 @@ impl Manager {
             .with_context(|| format!("instance '{name}' not found"))
     }
 
+    /// Folder of an instance: `instances/<name>/`, or `instances/<proxy>/servers/<name>/` for
+    /// a backend server of a Velocity proxy.
     pub fn dir(&self, name: &str) -> PathBuf {
-        self.paths.instance_dir(name)
+        let proxy = self.instances.read().unwrap().get(name).and_then(|i| i.meta().proxy);
+        self.dir_for(name, proxy.as_deref())
+    }
+
+    fn dir_for(&self, name: &str, proxy: Option<&str>) -> PathBuf {
+        match proxy {
+            Some(p) => self.paths.instance_dir(p).join(velocity::SERVERS_DIR).join(name),
+            None => self.paths.instance_dir(name),
+        }
+    }
+
+    /// Subfolder of an instance that its file tools must not reach: a proxy's backends.
+    pub fn hidden_dir(&self, inst: &Instance) -> Option<PathBuf> {
+        (inst.meta().kind == Kind::Velocity)
+            .then(|| self.paths.instance_dir(&inst.name).join(velocity::SERVERS_DIR))
+    }
+
+    /// Backend servers of a proxy, sorted by name: (name, game port).
+    fn backends_of(&self, proxy: &str) -> Vec<(String, u16)> {
+        self.all()
+            .iter()
+            .map(|i| i.meta())
+            .filter(|m| m.proxy.as_deref() == Some(proxy))
+            .map(|m| (m.name, m.game_port))
+            .collect()
+    }
+
+    fn require_server(inst: &Instance, what: &str) -> Result<()> {
+        if inst.meta().kind == Kind::Velocity {
+            bail!(
+                "'{}' is a Velocity proxy: {what} only applies to Paper/Folia servers (edit velocity.toml with file_read / file_edit instead)",
+                inst.name
+            );
+        }
+        Ok(())
     }
 
     pub fn all(&self) -> Vec<Arc<Instance>> {
@@ -353,16 +425,21 @@ impl Manager {
             return None;
         }
         let m = inst.meta();
+        let cmd = match m.kind {
+            Kind::Server => "list",
+            Kind::Velocity if self.has_rcon_plugin(&m.name) => "glist",
+            Kind::Velocity => return None,
+        };
         let out = tokio::time::timeout(
             Duration::from_secs(3),
-            crate::rcon::exec(m.rcon_port, &m.rcon_password, "list"),
+            Self::rcon(&m, cmd),
         )
         .await
         .ok()?
         .ok()?;
         let out = util::strip_colors(&out);
         let c = PLAYERS_RE.captures(&out)?;
-        c.get(1).or(c.get(2))?.as_str().parse().ok()
+        c.get(1).or(c.get(2)).or(c.get(3))?.as_str().parse().ok()
     }
 
     pub async fn summary(&self, inst: &Arc<Instance>) -> InstanceSummary {
@@ -373,6 +450,9 @@ impl Manager {
         };
         InstanceSummary {
             name: m.name.clone(),
+            kind: m.kind,
+            proxy: m.proxy.clone(),
+            backends: self.backends_of(&m.name).into_iter().map(|(n, _)| n).collect(),
             status,
             core_jar: m.core_jar.clone(),
             game_port: m.game_port,
@@ -396,6 +476,7 @@ impl Manager {
 
     // ---------------------------------------------------------------- create
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn create(
         &self,
         agent: &str,
@@ -404,6 +485,7 @@ impl Manager {
         memory: &str,
         autostart: bool,
         default_plugins: Option<&[String]>,
+        proxy: Option<&str>,
     ) -> Result<CreateReport> {
         validate_name("instance", name)?;
         if !self.cfg.eula_accepted {
@@ -416,16 +498,34 @@ impl Manager {
         if !self.jars.exists(core_jar) {
             bail!("core jar '{core_jar}' not found; see core_jar_list / core_jar_import");
         }
+        let server = jarinfo::server_jar_info(&self.jars.path(core_jar));
+        let kind = if server.as_ref().is_some_and(jarinfo::ServerJar::is_velocity) {
+            Kind::Velocity
+        } else {
+            Kind::Server
+        };
+        if let Some(p) = proxy {
+            let pi = self
+                .get(p)
+                .with_context(|| format!("proxy '{p}' not found; create the Velocity proxy first"))?;
+            if pi.meta().kind != Kind::Velocity {
+                bail!("'{p}' is not a Velocity proxy");
+            }
+            if kind == Kind::Velocity {
+                bail!("a backend server behind proxy '{p}' needs a Paper/Folia core jar, not Velocity");
+            }
+        }
+        let defaults = default_plugins_for(server.as_ref());
         let wanted: Vec<(&str, &str)> = match default_plugins {
-            None => DEFAULT_PLUGINS.to_vec(),
+            None => defaults.to_vec(),
             Some(list) => {
                 let mut out = Vec::new();
                 for k in list {
                     let k = k.trim().to_ascii_lowercase();
-                    let Some(e) = DEFAULT_PLUGINS.iter().find(|(key, _)| *key == k) else {
+                    let Some(e) = defaults.iter().find(|(key, _)| *key == k) else {
                         bail!(
-                            "unknown default plugin '{k}'; allowed: {}",
-                            DEFAULT_PLUGINS.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")
+                            "unknown default plugin '{k}' for this core jar; allowed: {}",
+                            defaults.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")
                         );
                     };
                     if !out.contains(e) {
@@ -435,7 +535,7 @@ impl Manager {
                 out
             }
         };
-        if self.instances.read().unwrap().contains_key(name) || self.dir(name).exists() {
+        if self.instances.read().unwrap().contains_key(name) || self.paths.instance_dir(name).exists() {
             bail!("an instance named '{name}' already exists");
         }
 
@@ -443,7 +543,7 @@ impl Manager {
         let mut results: Vec<DefaultPluginResult> = Vec::new();
         let mut fetched = Vec::new();
         if !wanted.is_empty() {
-            match jarinfo::server_jar_info(&self.jars.path(core_jar)) {
+            match &server {
                 None => {
                     for (k, _) in &wanted {
                         results.push(DefaultPluginResult {
@@ -458,7 +558,7 @@ impl Manager {
                     }
                 }
                 Some(server) => {
-                    let jobs = wanted.iter().map(|(k, slug)| self.modrinth.fetch(k, slug, &server));
+                    let jobs = wanted.iter().map(|(k, slug)| self.modrinth.fetch(k, slug, server));
                     for ((k, _), r) in wanted.iter().zip(futures::future::join_all(jobs).await) {
                         match r {
                             Ok(f) => fetched.push(f),
@@ -476,8 +576,16 @@ impl Manager {
         }
 
         let _g = self.registry_lock.lock().await;
-        if self.instances.read().unwrap().contains_key(name) || self.dir(name).exists() {
+        if self.instances.read().unwrap().contains_key(name) || self.paths.instance_dir(name).exists() {
             bail!("an instance named '{name}' already exists");
+        }
+        if let Some(p) = proxy
+            && self.get(p).is_err()
+        {
+            bail!("proxy '{p}' was deleted meanwhile");
+        }
+        if self.dir_for(name, proxy).exists() {
+            bail!("folder of '{name}' already exists");
         }
         let used: Vec<u16> = self.all().iter().map(|i| i.meta().game_port).collect();
         let game_port = (self.cfg.game_port_min..=self.cfg.game_port_max)
@@ -505,23 +613,43 @@ impl Manager {
             created_at: util::now_rfc3339(),
             created_by: agent.to_string(),
             eula_accepted_by: format!("operator (setup, {})", self.cfg.eula_accepted_at),
+            kind,
+            proxy: proxy.map(str::to_string),
         };
 
-        let dir = self.dir(name);
+        let dir = self.dir_for(name, proxy);
+        let mut secret = None;
         let res: Result<()> = (|| {
             std::fs::create_dir_all(dir.join("plugins"))?;
-            std::fs::write(
-                dir.join("eula.txt"),
-                format!(
-                    "# EULA (https://aka.ms/MinecraftEULA) accepted by the service operator during setup ({}).\n# Instance created by agent '{agent}' at {}\neula=true\n",
-                    self.cfg.eula_accepted_at, meta.created_at
-                ),
-            )?;
-            let mut base = format!("#Minecraft server properties\nmotd={name}\n");
-            for (k, v) in DEFAULT_PROPS {
-                base.push_str(&format!("{k}={v}\n"));
+            match kind {
+                Kind::Server => {
+                    std::fs::write(
+                        dir.join("eula.txt"),
+                        format!(
+                            "# EULA (https://aka.ms/MinecraftEULA) accepted by the service operator during setup ({}).\n# Instance created by agent '{agent}' at {}\neula=true\n",
+                            self.cfg.eula_accepted_at, meta.created_at
+                        ),
+                    )?;
+                    let mut base = format!("#Minecraft server properties\nmotd={name}\n");
+                    for (k, v) in DEFAULT_PROPS {
+                        base.push_str(&format!("{k}={v}\n"));
+                    }
+                    let local = proxy.is_some();
+                    std::fs::write(dir.join("server.properties"), self.managed_props(&base, &meta, local))?;
+                }
+                Kind::Velocity => {
+                    std::fs::create_dir_all(dir.join(velocity::SERVERS_DIR))?;
+                    let mut s = [0u8; 24];
+                    rand::rng().fill_bytes(&mut s);
+                    let s = hex::encode(s);
+                    util::write_private(&dir.join(velocity::SECRET_FILE), s.as_bytes())?;
+                    secret = Some(s);
+                    let toml = jarinfo::velocity_default_config(&self.jars.path(core_jar))?;
+                    let toml = velocity::with_create_defaults(&toml)?;
+                    let toml = velocity::managed_toml(&toml, &format!("0.0.0.0:{game_port}"), &[])?;
+                    std::fs::write(dir.join("velocity.toml"), toml)?;
+                }
             }
-            std::fs::write(dir.join("server.properties"), self.managed_props(&base, &meta, false))?;
             for f in &fetched {
                 std::fs::copy(&f.path, dir.join("plugins").join(&f.filename))?;
             }
@@ -542,22 +670,39 @@ impl Manager {
                 error: None,
             });
         }
-        let order = |k: &str| DEFAULT_PLUGINS.iter().position(|(d, _)| *d == k);
+        let order = |k: &str| defaults.iter().position(|(d, _)| *d == k);
         results.sort_by_key(|r| order(&r.plugin));
         self.redactor.add(&meta.rcon_password);
+        if let Some(s) = &secret {
+            self.redactor.add(s);
+        }
         let inst = Arc::new(Instance::new(meta));
         self.instances
             .write()
             .unwrap()
             .insert(name.to_string(), inst.clone());
-        let mut note = String::from(
-            "Defaults written to server.properties: online-mode=false, enforce-secure-profile=false, difficulty=peaceful (change with properties_set before first boot).",
-        );
+        let mut note = match (kind, proxy) {
+            (Kind::Velocity, _) => format!(
+                "Velocity proxy: players join on game port {game_port}. Defaults written to velocity.toml: online-mode=false, force-key-authentication=false; \
+                 bind, modern forwarding and [servers] are managed by the service. Create backend servers with instance_create proxy=\"{name}\"."
+            ),
+            (Kind::Server, Some(p)) => format!(
+                "Backend server of proxy '{p}': it only listens on 127.0.0.1 and accepts players through the proxy (modern forwarding is configured on every start). \
+                 Restart '{p}' to add it to the proxy's [servers]. Defaults written to server.properties: online-mode=false, enforce-secure-profile=false, difficulty=peaceful."
+            ),
+            (Kind::Server, None) => String::from(
+                "Defaults written to server.properties: online-mode=false, enforce-secure-profile=false, difficulty=peaceful (change with properties_set before first boot).",
+            ),
+        };
         if results.iter().any(|r| !r.installed) {
             note.push_str(" Some default plugins were not installed; see default_plugins[].error.");
         }
+        if kind == Kind::Velocity && !results.iter().any(|r| r.installed && r.plugin == velocity::RCON_PLUGIN) {
+            note.push_str(" Without the velocircon plugin console_command is unavailable on this proxy; use logs_tail.");
+        }
         Ok(CreateReport { instance: self.summary(&inst).await, default_plugins: results, note })
     }
+
 
     fn managed_props(&self, text: &str, m: &InstanceMeta, local_only: bool) -> String {
         props::set_many(
@@ -577,14 +722,88 @@ impl Manager {
         )
     }
 
+    /// Rewrite the service-owned settings before a boot (and after initializing).
+    /// `local_only`: listen on 127.0.0.1 only (initialization). Backends of a proxy always do.
     fn apply_managed_props(&self, m: &InstanceMeta, local_only: bool) -> Result<()> {
-        let p = self.dir(&m.name).join("server.properties");
-        let cur = std::fs::read_to_string(&p).unwrap_or_default();
-        let new = self.managed_props(&cur, m, local_only);
-        if new != cur {
-            util::write_atomic(&p, new.as_bytes())?;
+        let dir = self.dir(&m.name);
+        match m.kind {
+            Kind::Server => {
+                let p = dir.join("server.properties");
+                let cur = std::fs::read_to_string(&p).unwrap_or_default();
+                let new = self.managed_props(&cur, m, local_only || m.proxy.is_some());
+                if new != cur {
+                    util::write_atomic(&p, new.as_bytes())?;
+                }
+                if let Some(proxy) = &m.proxy {
+                    let secret = self.forwarding_secret(proxy)?;
+                    let p = dir.join("config").join("paper-global.yml");
+                    let cur = std::fs::read_to_string(&p).unwrap_or_default();
+                    if let Some(new) = velocity::paper_global_velocity(&cur, &secret)? {
+                        util::write_atomic(&p, new.as_bytes())?;
+                    }
+                }
+            }
+            Kind::Velocity => {
+                let p = dir.join("velocity.toml");
+                let cur = std::fs::read_to_string(&p).context("velocity.toml is missing")?;
+                let host = if local_only { "127.0.0.1" } else { "0.0.0.0" };
+                let new = velocity::managed_toml(&cur, &format!("{host}:{}", m.game_port), &self.backends_of(&m.name))?;
+                if new != cur {
+                    util::write_atomic(&p, new.as_bytes())?;
+                }
+                let sp = dir.join(velocity::SECRET_FILE);
+                if std::fs::read_to_string(&sp).map(|s| s.trim().is_empty()).unwrap_or(true) {
+                    bail!("{} of proxy '{}' is missing or empty", velocity::SECRET_FILE, m.name);
+                }
+            }
         }
         Ok(())
+    }
+
+    fn forwarding_secret(&self, proxy: &str) -> Result<String> {
+        let p = self.paths.instance_dir(proxy).join(velocity::SECRET_FILE);
+        let s = std::fs::read_to_string(&p)
+            .with_context(|| format!("cannot read the forwarding secret of proxy '{proxy}'"))?;
+        let s = s.trim().to_string();
+        if s.is_empty() {
+            bail!("the forwarding secret of proxy '{proxy}' is empty");
+        }
+        self.redactor.add(&s);
+        Ok(s)
+    }
+
+    /// Environment for the child process: Velocircon reads its RCON settings from it, so the
+    /// password never has to be written to plugins/velocircon/rcon.yml.
+    fn child_env(m: &InstanceMeta) -> Vec<(String, String)> {
+        if m.kind != Kind::Velocity {
+            return Vec::new();
+        }
+        [
+            ("VELOCIRCON__ENABLE", "true".to_string()),
+            ("VELOCIRCON__HOST", "127.0.0.1".to_string()),
+            ("VELOCIRCON__PORT", m.rcon_port.to_string()),
+            ("VELOCIRCON__PASSWORD", m.rcon_password.clone()),
+            ("VELOCIRCON__COLORS", "false".to_string()),
+            ("VELOCIRCON__PERMISSIONS__LUCK_PERMS__ENABLE", "false".to_string()),
+            ("VELOCIRCON__PERMISSIONS__REGEX__ENABLE", "false".to_string()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect()
+    }
+
+    /// RCON command: Paper/Folia built-in RCON, or Velocircon on a proxy.
+    async fn rcon(m: &InstanceMeta, cmd: &str) -> Result<String> {
+        match m.kind {
+            Kind::Server => crate::rcon::exec(m.rcon_port, &m.rcon_password, cmd).await,
+            Kind::Velocity => crate::rcon::exec_async_server(m.rcon_port, &m.rcon_password, cmd).await,
+        }
+    }
+
+    fn has_rcon_plugin(&self, name: &str) -> bool {
+        self.installed_plugins(name)
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(velocity::RCON_PLUGIN))
     }
 
     // ---------------------------------------------------------------- update / delete
@@ -611,6 +830,15 @@ impl Manager {
             if !self.jars.exists(j) {
                 bail!("core jar '{j}' not found");
             }
+            let is_velocity = jarinfo::server_jar_info(&self.jars.path(j)).is_some_and(|s| s.is_velocity());
+            if is_velocity != (m.kind == Kind::Velocity) {
+                bail!(
+                    "core jar '{j}' is {}; instance '{}' is a {}",
+                    if is_velocity { "a Velocity proxy jar" } else { "not a Velocity jar" },
+                    m.name,
+                    if m.kind == Kind::Velocity { "Velocity proxy" } else { "Paper/Folia server" }
+                );
+            }
             m.core_jar = j.to_string();
         }
         if let Some(a) = autostart {
@@ -623,6 +851,14 @@ impl Manager {
 
     pub async fn delete(&self, inst: &Arc<Instance>) -> Result<String> {
         let _g = self.registry_lock.lock().await;
+        let backends = self.backends_of(&inst.name);
+        if !backends.is_empty() {
+            bail!(
+                "proxy '{}' still has backend servers: {}. Delete them first (each needs its own confirmation).",
+                inst.name,
+                backends.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
+            );
+        }
         let stop = if inst.proc().is_some() {
             Some(self.stop_locked(inst).await)
         } else {
@@ -649,6 +885,9 @@ impl Manager {
                 " It was running and was shut down first{}.",
                 if s.forced_kill { " (forced kill after timeout)" } else { "" }
             ));
+        }
+        if let Some(p) = &m.proxy {
+            msg.push_str(&format!(" Restart proxy '{p}' to remove it from the proxy's [servers]."));
         }
         Ok(msg)
     }
@@ -691,6 +930,8 @@ impl Manager {
                     dir: &dir,
                     jar: &jar,
                     memory: &m.memory,
+                    velocity: m.kind == Kind::Velocity,
+                    env: Self::child_env(&m),
                 },
                 move |desc| {
                     if let Some(inst) = weak.upgrade() {
@@ -800,7 +1041,7 @@ impl Manager {
             bail!("instance '{}' is {:?}; stop it before initializing", inst.name, inst.status());
         }
         let dir = self.dir(&inst.name);
-        let before = files::config_snapshot(&dir);
+        let before = files::config_snapshot(&dir, self.hidden_dir(inst).as_deref());
         let boot = self.boot_locked(inst, true).await?;
         let shutdown = if boot.ok {
             let s = self.stop_locked(inst).await;
@@ -817,7 +1058,7 @@ impl Manager {
         };
         // Back to the normal binding (players allowed) for the next real start.
         self.apply_managed_props(&inst.meta(), false)?;
-        let after = files::config_snapshot(&dir);
+        let after = files::config_snapshot(&dir, self.hidden_dir(inst).as_deref());
         let mut new_files = Vec::new();
         let mut modified = Vec::new();
         for (k, v) in &after {
@@ -849,11 +1090,22 @@ impl Manager {
             bail!("command is empty");
         }
         let first = cmd.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
-        if matches!(first.as_str(), "stop" | "restart" | "minecraft:stop") {
+        let m = inst.meta();
+        let blocked: &[&str] = match m.kind {
+            Kind::Server => &["stop", "restart", "minecraft:stop"],
+            Kind::Velocity => &["stop", "shutdown", "end", "velocity:shutdown"],
+        };
+        if blocked.contains(&first.as_str()) {
             bail!("use the instance_stop / instance_restart tools instead of the '{first}' console command");
         }
-        let m = inst.meta();
-        let out = crate::rcon::exec(m.rcon_port, &m.rcon_password, cmd)
+        if m.kind == Kind::Velocity && !self.has_rcon_plugin(&m.name) {
+            bail!(
+                "proxy '{}' has no RCON plugin (velocircon), so console commands are unavailable; read its output with logs_tail. \
+                 To enable them, deploy Velocircon (https://modrinth.com/plugin/velocircon) with plugin_deploy and restart the proxy.",
+                m.name
+            );
+        }
+        let out = Self::rcon(&m, cmd)
             .await
             .map_err(|e| anyhow::anyhow!("console command failed: {e}"))?;
         let out = util::strip_colors(&out);

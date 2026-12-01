@@ -7,10 +7,26 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PluginInfo {
+    /// plugin.yml `name`, or the `id` of a Velocity plugin (what Velocity logs and uses).
     pub name: String,
     pub version: Option<String>,
-    /// `plugin.yml` or `paper-plugin.yml`
+    /// `paper-plugin.yml`, `plugin.yml`, `bungee.yml` or `velocity-plugin.json`
     pub descriptor: String,
+}
+
+pub const VELOCITY_DESCRIPTOR: &str = "velocity-plugin.json";
+
+impl PluginInfo {
+    pub fn is_velocity(&self) -> bool {
+        self.descriptor == VELOCITY_DESCRIPTOR
+    }
+}
+
+fn check_plugin_name(n: &str) -> Result<()> {
+    if n.is_empty() || n.contains(['/', '\\']) || n.contains("..") {
+        bail!("plugin name '{n}' is not acceptable");
+    }
+    Ok(())
 }
 
 /// Read the plugin descriptor from a jar. Paper plugins take precedence.
@@ -33,9 +49,7 @@ pub fn plugin_info(path: &Path) -> Result<PluginInfo> {
             .and_then(|n| n.as_str())
             .with_context(|| format!("{name} has no 'name'"))?
             .to_string();
-        if pname.is_empty() || pname.contains(['/', '\\']) || pname.contains("..") {
-            bail!("plugin name '{pname}' is not acceptable");
-        }
+        check_plugin_name(&pname)?;
         let version = v.get("version").map(|x| match x {
             serde_yaml_ng::Value::String(s) => s.clone(),
             other => serde_yaml_ng::to_string(other).unwrap_or_default().trim().to_string(),
@@ -46,7 +60,27 @@ pub fn plugin_info(path: &Path) -> Result<PluginInfo> {
             descriptor: name.to_string(),
         });
     }
-    bail!("jar has no plugin.yml or paper-plugin.yml; it is not a Bukkit/Paper plugin")
+    if let Ok(mut entry) = zip.by_name(VELOCITY_DESCRIPTOR) {
+        if entry.size() > 1024 * 1024 {
+            bail!("{VELOCITY_DESCRIPTOR} is unreasonably large");
+        }
+        let mut s = String::new();
+        entry.read_to_string(&mut s)?;
+        let v: serde_json::Value =
+            serde_json::from_str(&s).with_context(|| format!("invalid {VELOCITY_DESCRIPTOR}"))?;
+        let id = v
+            .get("id")
+            .and_then(|n| n.as_str())
+            .with_context(|| format!("{VELOCITY_DESCRIPTOR} has no 'id'"))?
+            .to_string();
+        check_plugin_name(&id)?;
+        return Ok(PluginInfo {
+            name: id,
+            version: v.get("version").and_then(|x| x.as_str()).map(str::to_string),
+            descriptor: VELOCITY_DESCRIPTOR.into(),
+        });
+    }
+    bail!("jar has no plugin.yml, paper-plugin.yml or velocity-plugin.json; it is not a Paper or Velocity plugin")
 }
 
 /// Very light sanity check that a file is a zip/jar.
@@ -61,10 +95,16 @@ pub fn is_zip(path: &Path) -> bool {
 /// Platform and Minecraft version of a server core jar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ServerJar {
-    /// Modrinth loader name: "folia" or "paper".
+    /// Modrinth loader name: "folia", "paper" or "velocity".
     pub loader: String,
-    /// Minecraft version, e.g. "26.3" or "1.21.4".
+    /// Minecraft version, e.g. "26.3" or "1.21.4"; for Velocity the proxy version ("4.3.1").
     pub game_version: String,
+}
+
+impl ServerJar {
+    pub fn is_velocity(&self) -> bool {
+        self.loader == "velocity"
+    }
 }
 
 /// Parse `META-INF/versions.list` of a Paperclip jar
@@ -82,15 +122,44 @@ fn parse_versions_list(s: &str) -> Option<ServerJar> {
     Some(ServerJar { loader: loader.into(), game_version: ver.into() })
 }
 
-/// Detect the platform and Minecraft version of a Paper/Folia (Paperclip) jar.
+/// Velocity jars have no versions.list; their manifest names the proxy.
+fn parse_velocity_manifest(s: &str) -> Option<ServerJar> {
+    let get = |k: &str| s.lines().find_map(|l| l.strip_prefix(k).map(|v| v.trim().to_string()));
+    let main = get("Main-Class:").unwrap_or_default();
+    let title = get("Implementation-Title:").unwrap_or_default();
+    if main != "com.velocitypowered.proxy.Velocity" && !title.eq_ignore_ascii_case("velocity") {
+        return None;
+    }
+    Some(ServerJar {
+        loader: "velocity".into(),
+        game_version: get("Implementation-Version:").unwrap_or_else(|| "unknown".into()),
+    })
+}
+
+/// Detect the platform and version of a Paper/Folia (Paperclip) or Velocity jar.
 pub fn server_jar_info(path: &Path) -> Option<ServerJar> {
     let f = std::fs::File::open(path).ok()?;
     let mut zip = zip::ZipArchive::new(f).ok()?;
     let mut s = String::new();
-    if zip.by_name("META-INF/versions.list").ok()?.take(64 * 1024).read_to_string(&mut s).is_ok() {
+    if let Ok(e) = zip.by_name("META-INF/versions.list") {
+        e.take(64 * 1024).read_to_string(&mut s).ok()?;
         return parse_versions_list(&s);
     }
-    None
+    zip.by_name("META-INF/MANIFEST.MF").ok()?.take(64 * 1024).read_to_string(&mut s).ok()?;
+    parse_velocity_manifest(&s)
+}
+
+/// The default `velocity.toml` bundled in a Velocity jar. Written before the first boot so
+/// the proxy never binds its default port.
+pub fn velocity_default_config(path: &Path) -> Result<String> {
+    let f = std::fs::File::open(path)?;
+    let mut zip = zip::ZipArchive::new(f).context("not a valid jar")?;
+    let mut s = String::new();
+    zip.by_name("default-velocity.toml")
+        .context("default-velocity.toml not found in the Velocity jar")?
+        .take(1024 * 1024)
+        .read_to_string(&mut s)?;
+    Ok(s)
 }
 
 /// Describe a server core jar (Paper/Folia) for listing purposes.
@@ -124,6 +193,15 @@ pub mod testutil {
         write!(z, "name: {name}\nversion: '{version}'\nmain: a.B\n").unwrap();
         z.finish().unwrap();
     }
+
+    pub fn make_velocity_plugin_jar(path: &std::path::Path, id: &str, version: &str) {
+        let f = std::fs::File::create(path).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        z.start_file("velocity-plugin.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        write!(z, r#"{{"id":"{id}","name":"X","version":"{version}","main":"a.B"}}"#).unwrap();
+        z.finish().unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -150,5 +228,25 @@ mod tests {
         assert_eq!(p.game_version, "1.21.4");
         assert!(parse_versions_list("").is_none());
         assert!(parse_versions_list("abc").is_none());
+    }
+
+    #[test]
+    fn reads_velocity_plugin_json() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("v.jar");
+        testutil::make_velocity_plugin_jar(&p, "velocircon", "1.0.7");
+        let i = plugin_info(&p).unwrap();
+        assert_eq!(i.name, "velocircon");
+        assert_eq!(i.version.as_deref(), Some("1.0.7"));
+        assert!(i.is_velocity());
+    }
+
+    #[test]
+    fn parses_velocity_manifest() {
+        let m = "Manifest-Version: 1.0\r\nImplementation-Version: 4.3.1\r\nImplementation-Title: Velocity\r\nMain-Class: com.velocitypowered.proxy.Velocity\r\n";
+        let v = parse_velocity_manifest(m).unwrap();
+        assert!(v.is_velocity());
+        assert_eq!(v.game_version, "4.3.1");
+        assert!(parse_velocity_manifest("Main-Class: io.papermc.paperclip.Main\n").is_none());
     }
 }

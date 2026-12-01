@@ -173,6 +173,7 @@ impl Manager {
         dimensions: Option<&[Dimension]>,
         seed: Option<&str>,
     ) -> Result<WorldResetReport> {
+        Self::require_server(inst, "world_reset")?;
         if inst.proc().is_some() {
             bail!(
                 "instance '{}' is {:?}; stop it before resetting the world",

@@ -18,8 +18,10 @@ use tokio::{
 
 use crate::logs::{self, Level};
 
-static DONE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"Done \([0-9.,]+s\)! For help, type "help""#).unwrap());
+/// Paper/Folia: `Done (12.3s)! For help, type "help"`. Velocity: `[INFO]: Done (1.27s)!`.
+static DONE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"Done \([0-9.,]+s\)! For help, type "help"|INFO\]: Done \([0-9.,]+s\)!\s*$"#).unwrap()
+});
 
 const RECENT_LINES: usize = 300;
 const BOOT_LINES: usize = 20_000;
@@ -41,6 +43,10 @@ pub struct SpawnSpec<'a> {
     pub dir: &'a Path,
     pub jar: &'a Path,
     pub memory: &'a str,
+    /// Velocity rejects Paper's `--nogui` argument.
+    pub velocity: bool,
+    /// Extra environment variables (Velocircon RCON settings for a proxy).
+    pub env: Vec<(String, String)>,
 }
 
 fn pump<R: AsyncRead + Unpin + Send + 'static>(
@@ -89,7 +95,8 @@ impl ProcHandle {
             .arg("-Dterminal.ansi=false")
             .arg("-jar")
             .arg(spec.jar)
-            .arg("--nogui")
+            .args(if spec.velocity { None } else { Some("--nogui") })
+            .envs(spec.env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

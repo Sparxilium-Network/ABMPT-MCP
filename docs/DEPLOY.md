@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-11-29 ｜ 基於 commit：`b250149`
+> 最後修改：2026-12-02 ｜ 基於 commit：`5269f21`
 
 ## 前置需求
 
@@ -31,7 +31,7 @@ sudo ./setup.sh
 
 腳本可以重複執行：按 Enter 會保留原本的值，同時重新修正權限。
 
-> **對外連線：** 建立實例時預設會從 Modrinth 下載插件，容器需要能連到 `api.modrinth.com` 與 `cdn.modrinth.com`（HTTPS）。連不上時實例仍會建立，只是不會安裝預設插件。
+> **對外連線：** 建立實例時預設會從 Modrinth 下載插件（Velocity 代理為 Velocircon 與 LuckPerms），容器需要能連到 `api.modrinth.com` 與 `cdn.modrinth.com`（HTTPS）。連不上時實例仍會建立，只是不會安裝預設插件。
 
 > **Docker 發佈的埠會略過 ufw／firewalld。** 綁定 `0.0.0.0` 時，所有網路介面都能連到這兩組埠。建議只綁定區網 IP。
 
@@ -128,6 +128,7 @@ docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 t
 | 路徑 | 內容 |
 |---|---|
 | `instances/<name>/` | 各實例的伺服器資料夾（世界、插件、設定、log） |
+| `instances/<代理>/servers/<name>/` | Velocity 代理的後端伺服器。代理資料夾裡另有 `velocity.toml` 與 `forwarding.secret`（modern 轉發密鑰） |
 | `meta/<name>.json` | 實例設定，含 RCON 密碼（權限 600） |
 | `jars/` | 伺服器核心 jar |
 | `uploads/` | 暫存的上傳檔，24 小時後清除 |

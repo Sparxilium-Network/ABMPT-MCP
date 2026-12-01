@@ -18,8 +18,20 @@ use crate::jarinfo::ServerJar;
 const API: &str = "https://api.modrinth.com/v2";
 const MAX_JAR: u64 = 64 * 1024 * 1024;
 
-/// Plugins installed by default: (key used by instance_create, Modrinth project slug).
+/// Plugins installed by default on Paper/Folia: (key used by instance_create, Modrinth slug).
 pub const DEFAULT_PLUGINS: &[(&str, &str)] = &[("freedomchat", "freedomchat"), ("luckperms", "luckperms")];
+
+/// Plugins installed by default on a Velocity proxy. Velocircon gives the proxy an RCON
+/// console (Velocity has none); without it console_command is unavailable on the proxy.
+pub const VELOCITY_DEFAULT_PLUGINS: &[(&str, &str)] = &[("velocircon", "velocircon"), ("luckperms", "luckperms")];
+
+pub fn default_plugins_for(server: Option<&ServerJar>) -> &'static [(&'static str, &'static str)] {
+    if server.is_some_and(ServerJar::is_velocity) {
+        VELOCITY_DEFAULT_PLUGINS
+    } else {
+        DEFAULT_PLUGINS
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct Version {
@@ -109,10 +121,15 @@ impl Modrinth {
     async fn resolve(&self, slug: &str, server: &ServerJar) -> Result<(Version, VFile)> {
         let loaders = format!("[\"{}\"]", server.loader);
         let games = format!("[\"{}\"]", server.game_version);
+        let mut query = vec![("loaders", loaders.as_str())];
+        // Velocity plugins are not tied to a Minecraft version; the proxy version is no filter.
+        if !server.is_velocity() {
+            query.push(("game_versions", games.as_str()));
+        }
         let vs: Vec<Version> = self
             .http
             .get(format!("{API}/project/{slug}/version"))
-            .query(&[("loaders", loaders.as_str()), ("game_versions", games.as_str())])
+            .query(&query)
             .send()
             .await
             .context("cannot reach Modrinth")?
@@ -166,8 +183,11 @@ impl Modrinth {
             std::fs::create_dir_all(&dir)?;
             self.download(&f, &path).await?;
         }
-        crate::jarinfo::plugin_info(&path)
-            .with_context(|| format!("{filename} from Modrinth is not a Bukkit/Paper plugin"))?;
+        let info = crate::jarinfo::plugin_info(&path)
+            .with_context(|| format!("{filename} from Modrinth is not a Paper or Velocity plugin"))?;
+        if info.is_velocity() != server.is_velocity() {
+            bail!("{filename} from Modrinth is not a {} plugin", server.loader);
+        }
         Ok(Fetched { key: key.into(), version: v.version_number, filename, path })
     }
 }

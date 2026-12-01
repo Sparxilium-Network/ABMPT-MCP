@@ -306,6 +306,7 @@ pub struct RestartReport {
 
 impl Manager {
     pub fn properties_get(&self, inst: &Arc<Instance>) -> Result<Value> {
+        Self::require_server(inst, "server.properties")?;
         let text = std::fs::read_to_string(self.dir(&inst.name).join("server.properties"))
             .unwrap_or_default();
         let current: Vec<(String, String)> = props::parse(&text);
@@ -355,6 +356,7 @@ impl Manager {
         values: &Map<String, Value>,
         restart: bool,
     ) -> Result<SetReport> {
+        Self::require_server(inst, "server.properties")?;
         if values.is_empty() {
             bail!("values is empty");
         }

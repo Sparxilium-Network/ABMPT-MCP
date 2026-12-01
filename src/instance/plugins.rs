@@ -129,12 +129,17 @@ impl Manager {
         let mut evidence = Vec::new();
         for e in &entries {
             let first = e.text.lines().next().unwrap_or("").to_lowercase();
-            if first.contains(&format!("[{lc}] enabling {lc}")) {
+            // Paper: "[LuckPerms] Enabling LuckPerms v5.5"; Velocity: "Loaded plugin velocircon 1.0.7 by Lime".
+            if first.contains(&format!("[{lc}] enabling {lc}"))
+                || first.contains(&format!("loaded plugin {lc} "))
+            {
                 enabled = true;
                 evidence.push(logs::shorten(e, 1));
             } else if (e.level >= logs::Level::Error
                 && (first.contains(&lc) || e.text.to_lowercase().contains(&format!("plugins/{lc}"))))
                 || first.contains(&format!("error occurred while enabling {lc}"))
+                || (first.contains("unable to load plugin") && first.contains(&lc))
+                || (first.contains("can't create plugin") && first.contains(&lc))
                 || (first.contains("could not load '") && first.contains(&lc))
             {
                 evidence.push(logs::shorten(e, 6));
@@ -185,6 +190,16 @@ impl Manager {
     ) -> Result<DeployReport> {
         let (up, src) = self.uploads.get(upload_id)?;
         let info = jarinfo::plugin_info(&src)?;
+        let proxy = inst.meta().kind == super::Kind::Velocity;
+        if info.is_velocity() != proxy {
+            bail!(
+                "'{}' is a {} plugin but instance '{}' is a {}",
+                info.name,
+                if info.is_velocity() { "Velocity" } else { "Paper/Bukkit" },
+                inst.name,
+                if proxy { "Velocity proxy" } else { "Paper/Folia server" }
+            );
+        }
         let filename = sanitize_jar_filename(&up.filename)?;
         let pdir = self.plugins_dir(&inst.name);
         std::fs::create_dir_all(&pdir)?;

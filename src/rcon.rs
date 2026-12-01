@@ -41,6 +41,17 @@ async fn recv(stream: &mut TcpStream) -> Result<(i32, i32, String)> {
 
 /// Run a single command and return its (raw) output. The password never leaves this module.
 pub async fn exec(port: u16, password: &str, command: &str) -> Result<String> {
+    exec_with(port, password, command, true).await
+}
+
+/// Like [`exec`] for servers that run commands asynchronously and would answer the sentinel
+/// before the command (Velocircon on Velocity): wait for the reply, then collect further
+/// fragments until the connection is quiet for a moment.
+pub async fn exec_async_server(port: u16, password: &str, command: &str) -> Result<String> {
+    exec_with(port, password, command, false).await
+}
+
+async fn exec_with(port: u16, password: &str, command: &str, sentinel: bool) -> Result<String> {
     let fut = async {
         let mut s = TcpStream::connect(("127.0.0.1", port))
             .await
@@ -57,10 +68,25 @@ pub async fn exec(port: u16, password: &str, command: &str) -> Result<String> {
             }
         }
         send(&mut s, 2, TYPE_EXEC, command).await?;
+        let mut out = String::new();
+        if !sentinel {
+            loop {
+                let (id, _, body) = recv(&mut s).await?;
+                if id == 2 {
+                    out.push_str(&body);
+                    break;
+                }
+            }
+            while let Ok(Ok((id, _, body))) = timeout(Duration::from_millis(300), recv(&mut s)).await {
+                if id == 2 {
+                    out.push_str(&body);
+                }
+            }
+            return Ok(out);
+        }
         // Long output is split into several packets; an unknown-type packet afterwards
         // acts as a sentinel because the server answers requests in order.
         send(&mut s, 3, TYPE_SENTINEL, "").await?;
-        let mut out = String::new();
         loop {
             let (id, _, body) = recv(&mut s).await?;
             match id {
@@ -99,5 +125,24 @@ mod tests {
         });
         let out = exec(port, "pw", "list").await.unwrap();
         assert_eq!(out, "§aThere are 0 players");
+    }
+
+    /// Velocircon answers later, from another thread, and splits nothing; no sentinel is sent.
+    #[tokio::test]
+    async fn async_server_round_trip() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let (id, _, _) = recv(&mut s).await.unwrap();
+            send(&mut s, id, 2, "").await.unwrap();
+            let (id, ty, body) = recv(&mut s).await.unwrap();
+            assert_eq!((ty, body.as_str()), (TYPE_EXEC, "glist"));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send(&mut s, id, 0, "0 players are currently connected").await.unwrap();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        });
+        let out = exec_async_server(port, "pw", "glist").await.unwrap();
+        assert_eq!(out, "0 players are currently connected");
     }
 }

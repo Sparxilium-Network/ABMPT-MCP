@@ -119,14 +119,27 @@ impl Downloads {
     }
 }
 
+/// Secret files without a text extension; masked and redacted like text instead of sent raw.
+const SECRET_FILES: &[&str] = &[super::velocity::SECRET_FILE];
+
 fn is_text(p: &Path) -> bool {
-    p.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| TEXT_EXT.contains(&e.to_ascii_lowercase().as_str()))
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| SECRET_FILES.contains(&n))
+        || p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| TEXT_EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Collect regular files under `start` without following symlinks.
-fn collect(root: &Path, start: &Path, out: &mut Vec<PathBuf>, skipped: &mut Vec<String>) -> Result<()> {
+/// `hidden` (a proxy's servers/ folder) is left out silently.
+fn collect(
+    root: &Path,
+    start: &Path,
+    out: &mut Vec<PathBuf>,
+    skipped: &mut Vec<String>,
+    hidden: Option<&Path>,
+) -> Result<()> {
     let md = std::fs::symlink_metadata(start)?;
     let ft = md.file_type();
     if ft.is_symlink() {
@@ -152,7 +165,11 @@ fn collect(root: &Path, start: &Path, out: &mut Vec<PathBuf>, skipped: &mut Vec<
         if out.len() > MAX_FILES {
             bail!("more than {MAX_FILES} files selected; pick smaller folders");
         }
-        collect(root, &e.path(), out, skipped)?;
+        let p = e.path();
+        if hidden.is_some_and(|h| p == h) {
+            continue;
+        }
+        collect(root, &p, out, skipped, hidden)?;
     }
     Ok(())
 }
@@ -194,18 +211,20 @@ impl Manager {
             bail!("at most {MAX_PATHS} paths per download");
         }
         let root = self.dir(&inst.name).canonicalize().context("instance folder missing")?;
+        let hidden = self.hidden_dir(inst).map(|h| h.canonicalize().unwrap_or(h));
         let mut files = Vec::new();
         let mut skipped = Vec::new();
         let mut single_file = paths.len() == 1;
         for rel in paths {
             let p = fsguard::resolve(&root, rel)?;
+            fsguard::check_hidden(&p, rel, hidden.as_deref())?;
             if !p.exists() {
                 bail!("'{rel}' not found");
             }
             if p.is_dir() {
                 single_file = false;
             }
-            collect(&root, &p, &mut files, &mut skipped)?;
+            collect(&root, &p, &mut files, &mut skipped, hidden.as_deref())?;
         }
         if files.is_empty() {
             bail!("no regular files found in the given paths");
@@ -318,6 +337,7 @@ mod tests {
         assert!(is_text(Path::new("plugins/LuckPerms/config.YML")));
         assert!(!is_text(Path::new("world/level.dat")));
         assert!(!is_text(Path::new("logs/2026-11-28-1.log.gz")));
+        assert!(is_text(Path::new("forwarding.secret")), "goes through the redactor, never raw");
     }
 
     #[test]
@@ -348,7 +368,7 @@ mod tests {
         std::os::unix::fs::symlink(d.path(), root.join("plugins/dirleak")).unwrap();
         let root = root.canonicalize().unwrap();
         let (mut out, mut sk) = (Vec::new(), Vec::new());
-        collect(&root, &root.join("plugins"), &mut out, &mut sk).unwrap();
+        collect(&root, &root.join("plugins"), &mut out, &mut sk, None).unwrap();
         assert_eq!(out, vec![root.join("plugins/a.yml")]);
         assert_eq!(sk.len(), 2);
     }

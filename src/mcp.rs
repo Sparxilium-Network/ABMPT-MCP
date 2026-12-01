@@ -72,9 +72,14 @@ pub struct CreateArg {
     pub memory: String,
     /// Start this instance automatically when the MCP service starts. Default false.
     pub autostart: Option<bool>,
-    /// Plugins to download from Modrinth (matching the core jar's Minecraft version and Paper/Folia)
-    /// into plugins/. Omit for all defaults ["freedomchat", "luckperms"]; [] installs none.
+    /// Plugins to download from Modrinth (matching the core jar's Minecraft version and platform)
+    /// into plugins/. Omit for all defaults: Paper/Folia ["freedomchat", "luckperms"], Velocity
+    /// ["velocircon", "luckperms"]; [] installs none (a proxy without velocircon has no console).
     pub default_plugins: Option<Vec<String>>,
+    /// Create a backend server behind this Velocity proxy (an existing instance whose core jar
+    /// is Velocity). The backend lives in the proxy's servers/ folder, listens on 127.0.0.1 only
+    /// and uses modern forwarding. Omit for a standalone server or for the proxy itself.
+    pub proxy: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -290,13 +295,13 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "List stored server core jars (Paper/Folia) usable for instance_create.")]
+    #[tool(description = "List stored server core jars (Paper/Folia/Velocity) usable for instance_create.")]
     async fn core_jar_list(&self, Extension(parts): Extension<Parts>) -> Result<String, String> {
         self.run(&parts, "core_jar_list", None, json!({}), async |_| js(&self.mgr.jars.list()))
             .await
     }
 
-    #[tool(description = "Store an uploaded Paper/Folia jar as a named server core jar. Upload the file first with PUT /upload (see server_info).")]
+    #[tool(description = "Store an uploaded Paper, Folia or Velocity jar as a named server core jar. Upload the file first with PUT /upload (see server_info).")]
     async fn core_jar_import(
         &self,
         Extension(parts): Extension<Parts>,
@@ -338,7 +343,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "List all instances with status (created|stopped|initializing|starting|running|stopping), core jar, game port, memory, autostart, online players and installed plugins.")]
+    #[tool(description = "List all instances with kind (server = Paper/Folia, velocity = proxy), proxy (for a backend server) or backends (for a proxy), status (created|stopped|initializing|starting|running|stopping), core jar, game port, memory, autostart, online players and installed plugins.")]
     async fn instance_list(&self, Extension(parts): Extension<Parts>) -> Result<String, String> {
         self.run(&parts, "instance_list", None, json!({}), async |_| js(&self.mgr.list().await))
             .await
@@ -357,7 +362,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Create a new instance. It is NOT started. A free game port is assigned automatically. By default FreedomChat and LuckPerms are downloaded from Modrinth (version matching the core jar) into plugins/; pass default_plugins=[] to skip them or a subset to pick. A plugin that cannot be downloaded is reported in default_plugins[].error and the instance is still created. server.properties is created with online-mode=false, enforce-secure-profile=false and difficulty=peaceful, and can be changed with properties_set before first boot. The Minecraft EULA is accepted automatically because the operator agreed to it when installing the service.")]
+    #[tool(description = "Create a new instance. It is NOT started. A free game port is assigned automatically. The core jar decides the kind: Paper/Folia server or Velocity proxy. By default plugins are downloaded from Modrinth (version matching the core jar) into plugins/: FreedomChat + LuckPerms for Paper/Folia, Velocircon (RCON console) + LuckPerms for Velocity; pass default_plugins=[] to skip them or a subset to pick. A plugin that cannot be downloaded is reported in default_plugins[].error and the instance is still created. Paper/Folia: server.properties is created with online-mode=false, enforce-secure-profile=false and difficulty=peaceful (properties_set before first boot). Velocity: velocity.toml is created with online-mode=false; bind, modern forwarding and [servers] are managed by the service. Velocity network: create the proxy first, then each backend with proxy=<proxy name> (Paper/Folia jar); backends listen on 127.0.0.1 only, players join through the proxy game port, and the proxy picks up new or deleted backends on its next start. Start and stop each instance on its own (backends before the proxy). The Minecraft EULA is accepted automatically because the operator agreed to it when installing the service.")]
     async fn instance_create(
         &self,
         Extension(parts): Extension<Parts>,
@@ -367,7 +372,7 @@ impl AbmptMcp {
             &parts,
             "instance_create",
             Some(&a.name),
-            json!({"core_jar": a.core_jar, "memory": a.memory, "autostart": a.autostart, "default_plugins": a.default_plugins}),
+            json!({"core_jar": a.core_jar, "memory": a.memory, "autostart": a.autostart, "default_plugins": a.default_plugins, "proxy": a.proxy}),
             async |agent| {
                 let s = self
                     .mgr
@@ -378,6 +383,7 @@ impl AbmptMcp {
                         &a.memory,
                         a.autostart.unwrap_or(false),
                         a.default_plugins.as_deref(),
+                        a.proxy.as_deref(),
                     )
                     .await?;
                 js(&s)
@@ -419,7 +425,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "PERMANENTLY delete an instance and all its data (world, plugins, configs, logs, backups). A running instance is shut down first. Cannot be undone. Requires confirm=true.")]
+    #[tool(description = "PERMANENTLY delete an instance and all its data (world, plugins, configs, logs, backups). A running instance is shut down first. A Velocity proxy can only be deleted after its backend servers. Cannot be undone. Requires confirm=true.")]
     async fn instance_delete(
         &self,
         Extension(parts): Extension<Parts>,
@@ -434,7 +440,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "PERMANENTLY delete the world of a STOPPED instance (no backup) so the next instance_start generates a new one. By default resets the whole world (all dimensions, level.dat, player data); or only some dimensions (overworld/nether/end), which regenerate with the same seed. Optionally set a new seed (full reset only). Plugins, plugin data and server configs are kept; a full reset also deletes the per-world paper-world.yml files (listed in the result) which come back with defaults on the next boot. Requires confirm=true.")]
+    #[tool(description = "Paper/Folia only. PERMANENTLY delete the world of a STOPPED instance (no backup) so the next instance_start generates a new one. By default resets the whole world (all dimensions, level.dat, player data); or only some dimensions (overworld/nether/end), which regenerate with the same seed. Optionally set a new seed (full reset only). Plugins, plugin data and server configs are kept; a full reset also deletes the per-world paper-world.yml files (listed in the result) which come back with defaults on the next boot. Requires confirm=true.")]
     async fn world_reset(
         &self,
         Extension(parts): Extension<Parts>,
@@ -497,7 +503,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Run a server console command on a running instance and return its output (color codes removed). RCON credentials are handled internally.")]
+    #[tool(description = "Run a server console command on a running instance and return its output (color codes removed). RCON credentials are handled internally. On a Velocity proxy this needs the velocircon plugin (installed by default); without it use logs_tail.")]
     async fn console_command(
         &self,
         Extension(parts): Extension<Parts>,
@@ -565,7 +571,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Deploy an uploaded plugin jar into plugins/, replacing any installed jar of the same plugin (by plugin.yml name). The replaced jar is kept as a backup for plugin_rollback. With restart=true a running instance is restarted and the result tells whether the plugin loaded.")]
+    #[tool(description = "Deploy an uploaded plugin jar into plugins/, replacing any installed jar of the same plugin (by plugin.yml name, or velocity-plugin.json id on a Velocity proxy). Paper plugins only go to Paper/Folia servers and Velocity plugins only to proxies. The replaced jar is kept as a backup for plugin_rollback. With restart=true a running instance is restarted and the result tells whether the plugin loaded.")]
     async fn plugin_deploy(
         &self,
         Extension(parts): Extension<Parts>,
@@ -619,7 +625,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Show the server.properties settings an agent may change: each key with its current value, type/allowed values, when it takes effect (restart or new_world) and a description. Also lists keys managed by the MCP service (not changeable) and other keys found in the file.")]
+    #[tool(description = "Paper/Folia only. Show the server.properties settings an agent may change: each key with its current value, type/allowed values, when it takes effect (restart or new_world) and a description. Also lists keys managed by the MCP service (not changeable) and other keys found in the file.")]
     async fn properties_get(
         &self,
         Extension(parts): Extension<Parts>,
@@ -632,7 +638,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Change server.properties settings with validation (types, ranges, allowed values); nothing is written if any value is invalid. The previous file is backed up. Settings apply on the next start; with restart=true a running instance is restarted now. new_world settings (level-seed, level-type, ...) only apply to a newly generated world (world_reset). Use properties_get to see the supported keys.")]
+    #[tool(description = "Paper/Folia only. Change server.properties settings with validation (types, ranges, allowed values); nothing is written if any value is invalid. The previous file is backed up. Settings apply on the next start; with restart=true a running instance is restarted now. new_world settings (level-seed, level-type, ...) only apply to a newly generated world (world_reset). Use properties_get to see the supported keys.")]
     async fn properties_set(
         &self,
         Extension(parts): Extension<Parts>,
@@ -653,7 +659,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "List files and folders inside an instance folder. World, log and cache folders are not expanded.")]
+    #[tool(description = "List files and folders inside an instance folder. World, log and cache folders are not expanded. A proxy servers/ folder (its backends) is not shown: use each backend own instance name.")]
     async fn file_list(
         &self,
         Extension(parts): Extension<Parts>,
@@ -738,14 +744,14 @@ variable; never print it."
 pub const WORKFLOW_HELP: &str = "1) upload Paper jar + core_jar_import  2) instance_create (installs FreedomChat + LuckPerms from Modrinth by default)  \
 3) upload plugins + plugin_deploy  4) instance_initialize  5) properties_set / file_read / file_edit configs  \
 6) instance_start  7) console_command / logs_tail / plugin_deploy(restart=true) / plugin_rollback  \
-8) world_reset (instance stopped) for a fresh world  9) instance_delete when the user asks.";
+8) world_reset (instance stopped) for a fresh world  9) instance_delete when the user asks.  Velocity network: import a Velocity jar, instance_create the proxy, then instance_create each backend with proxy=<proxy>; start the backends, then the proxy; players join on the proxy game port.";
 
 #[tool_handler]
 impl ServerHandler for AbmptMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
             format!(
-                "Manages Paper/Folia Minecraft test servers. Every operation goes through these tools; \
+                "Manages Paper/Folia Minecraft test servers and Velocity proxies. Every operation goes through these tools; \
                  RCON passwords are handled internally and never needed. State-changing operations on one \
                  instance are exclusive: if another agent is busy with it you get an error naming them. \
                  {} Typical workflow: {WORKFLOW_HELP}",

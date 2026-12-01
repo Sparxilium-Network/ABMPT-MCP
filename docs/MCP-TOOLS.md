@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`5269f21`
+> 最後修改：2026-12-02 ｜ 基於 commit：`ab2b8ad`
 
 服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
@@ -41,7 +41,7 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
   --upload-file MyPlugin.jar "https://<主機>:3307/upload?filename=MyPlugin.jar"
 ```
 
-- 回傳 `upload_id`、大小、SHA-256；如果是插件，也會附上 `plugin.yml` 裡的名稱與版本。
+- 回傳 `upload_id`、大小、SHA-256；如果是插件，也會附上 `plugin.yml`（或 `velocity-plugin.json`）裡的名稱與版本。
 - `upload_id` 24 小時內有效，之後交給 `core_jar_import` 或 `plugin_deploy`。
 - 檔名必須以 `.jar` 結尾，內容必須是 zip 格式；大小上限預設 512 MB。
 
@@ -171,7 +171,7 @@ instances/
 | 工具 | 參數 | 說明 |
 |---|---|---|
 | `plugin_list` | `name` | 列出已安裝的插件，以及每個插件保存的舊版備份。 |
-| `plugin_deploy` 🔒 | `name`、`upload_id`、`restart`（選填，預設 false） | 把上傳的插件放進 `plugins/`。若已安裝同名插件（依 `plugin.yml` 的名稱判斷），舊的 jar 會移到備份。`restart=true` 時會重啟執行中的實例，並回報插件是否成功載入。 |
+| `plugin_deploy` 🔒 | `name`、`upload_id`、`restart`（選填，預設 false） | 把上傳的插件放進 `plugins/`。若已安裝同名插件（依插件名稱判斷，見下方），舊的 jar 會移到備份。`restart=true` 時會重啟執行中的實例，並回報插件是否成功載入。 |
 | `plugin_remove` 🔒 | `name`、`plugin` | 從 `plugins/` 移除插件，jar 會保留為備份，設定資料夾不動。重啟後才會卸載。 |
 | `plugin_rollback` 🔒 | `name`、`plugin`、`restart`（選填） | 換回最近一次的備份版本，目前的版本則變成備份，所以退回兩次等於換回來。 |
 

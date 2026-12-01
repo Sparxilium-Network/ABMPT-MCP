@@ -1,6 +1,6 @@
 # Agent Based Minecraft Plugin Test（ABMPT）
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`5269f21`
+> 最後修改：2026-12-02 ｜ 基於 commit：`ab2b8ad`
 
 > [!WARNING]
 > **請勿用於生產環境。** 本專案的定位類似 XAMPP，是方便在開發時使用的工具，安全性不足以對外提供服務。例如：使用自簽憑證（也可以選擇完全不加密的純 HTTP）、token 權限沒有分級、AI 可以執行任意主控台指令並修改設定檔，而且伺服器會自動接受 EULA。請只在受信任的開發用區網中使用，不要把埠開放到網際網路，也不要拿來運行正式的遊戲伺服器。
@@ -11,7 +11,7 @@
 
 新建的實例預設是離線模式（`online-mode=false`）、和平難度，並會自動從 Modrinth 安裝符合版本的 FreedomChat 與 LuckPerms（可以選擇不裝），細節見 [MCP 工具一覽](docs/MCP-TOOLS.md#建立實例時的預設值)。
 
-也可以建立 Velocity 群組：一台代理加多台只能經由代理進入的後端，自動設定 modern 轉發，代理的主控台透過 Velocircon 插件提供，見 [Velocity 群組](docs/MCP-TOOLS.md#velocity-群組)。
+也可以建立 Velocity 群組：一台代理加多台只能經由代理進入的後端，自動設定 modern 轉發。代理預設安裝 Velocircon（提供主控台）、ViaVersion、ViaBackwards 與 LuckPerms，見 [Velocity 群組](docs/MCP-TOOLS.md#velocity-群組)。
 
 ## 安裝
 

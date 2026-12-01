@@ -2,13 +2,13 @@
 
 > 最後修改：2026-11-27 ｜ 基於 commit：`4c16034`
 
-使用者要求：建立實例時依版本自動安裝 FreedomChat 與 LuckPerms（可選擇不裝），並預設 online-mode=false、enforce-secure-profiles=false、difficulty（使用者選 peaceful）。
+使用者要求：建立實例時依版本自動安裝 FreedomChat 與 LuckPerms（可選擇不裝；Velocity 代理的預設插件不同，見 `velocity.md`），並預設 online-mode=false、enforce-secure-profiles=false、difficulty（使用者選 peaceful）。
 
 ## 決定
 - `instance_create` 新增 `default_plugins`：不填＝全部、`[]`＝不裝、子集合＝只裝列出的；未知名稱直接報錯、不建立實例。
 - 版本偵測：讀核心 jar 的 `META-INF/versions.list`（`<sha>\t26.3\t26.3/folia-26.3.jar`），得出 loader（folia／paper）與遊戲版本。`version.json` 沒有平台資訊所以不用。
 - Modrinth 查詢：`/v2/project/<slug>/version?loaders=["folia"]&game_versions=["26.3"]`，正式版優先，取 primary 檔案。
-- 安全：只接受 `https://cdn.modrinth.com/` 下載網址、檔名白名單字元、上限 64 MB、核對 sha512、確認是 Bukkit/Paper 插件。User-Agent 只寫 `ABMPT-MCP/<版本>`。
+- 安全：只接受 `https://cdn.modrinth.com/` 下載網址、檔名白名單字元、上限 64 MB、核對 sha512、確認插件平台符合核心（Paper／Folia 為 Bukkit/Paper 插件，Velocity 為 `velocity-plugin.json`）。User-Agent 只寫 `ABMPT-MCP/<版本>`。
 - 快取：`data/cache/modrinth/<sha512>/<檔名>`。仍需查 API，所以離線時不會用快取（可日後改進）。
 - 下載在取得 registry lock 之前進行，避免網路慢時擋住其他建立／刪除；檔案在建立資料夾時才複製進去，實例註冊前就已就位。
 - 下載失敗（使用者選擇）：實例照常建立，`default_plugins[].error` 說明，`note` 提示。

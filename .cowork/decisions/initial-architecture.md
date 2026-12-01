@@ -12,7 +12,7 @@
 | 容器網路 | bridge；只 publish 3307/tcp 與 65000-65100/tcp | Paper RCON 無獨立綁定位址，host 網路會暴露 RCON。UDP 不開 |
 | 初始化防連線 | 初始化期間暫時把 `server-ip` 設為 `127.0.0.1`，結束後還原 | 外部完全連不到；不留 whitelist 副作用 |
 | 版本控制 | 已 `git init -b main`；`.claude/` `.codex/` `.gemini/` `/data/` `/target/` 加入 `.gitignore` | |
-| 測試環境 | 本機 Windows 的 Docker Desktop 建置與測試；不碰 .206 | 2026-11-19 時 Docker Desktop daemon 未啟動，容器測試前需使用者開啟 |
+| 測試環境 | 本機 Windows 的 Docker Desktop 建置與測試；不碰 .206 | 測完刪除測試容器、volume 與 token |
 
 ## EULA（2026-11-19 使用者變更需求）
 - 需求書原本寫「建立時由呼叫者明確同意 EULA」，使用者改為：**在安裝時由 `setup.sh` 告知「本程式會自動接受 EULA」並取得同意**（輸入 `yes`），寫入 `.env` 的 `ABMPT_EULA_ACCEPTED=true` 與同意時間／帳號。

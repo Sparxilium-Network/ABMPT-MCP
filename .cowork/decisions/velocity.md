@@ -1,6 +1,6 @@
 # Velocity 支援
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`5269f21`（分支 `feat/Velocity`）
+日期：2026-12-02。在 `feat/Velocity` 分支開發，同日依使用者指示合併到 main（快轉，未 push）。
 
 ## 需求
 
@@ -62,10 +62,13 @@ ViaVersion、ViaBackwards 的 jar 同時有 `plugin.yml` 與 `velocity-plugin.js
 - 不裝 Velocircon 的代理：可以開關機；`console_command` 回錯誤並建議用 `logs_tail`。
 - 插件：Paper 插件部署到代理、Velocity 插件部署到後端，都會被拒絕；在代理上重新部署 Velocircon 並 `restart=true`，load_check 為 `loaded: true`（依據是 `Loaded plugin velocircon 1.0.7 by Lime`）。
 - TUI：代理標示 `◆`，後端以 `└` 排在代理下方；左欄加寬，避免長名稱擠歪欄位。
-- `cargo test` 44 項通過，clippy 沒有警告。
+- `cargo test` 39 項通過，clippy 沒有警告。
+- 加入 ViaVersion／ViaBackwards 之後（另行測試，未重跑完整容器）：Modrinth 上兩者 5.12.3 正式版的 loaders 含 velocity；以 Temurin 25 容器直接啟動 Velocity 4.3.1，Velocircon、ViaVersion、ViaBackwards 都出現 `Loaded plugin <id> ...`，符合 load_check 的判斷。`cargo test` 40 項（新增多平台 jar 測試）。
 
 ## 尚未處理
 
 - 無法把既有的一般伺服器移到代理後面，也無法把後端移出來（需要搬資料夾）。
 - 後端的 whitelist 等遊戲設定維持 Paper 預設值；需要的話由 AI 自行用 `properties_set` 調整。
-- `.claude/Minecraft-Plugin-Dev-instruct-v2.md` 尚未加入 Velocity 說明。
+- `.claude/Minecraft-Plugin-Dev-instruct-v3.md`（不進 Git）尚未加入 Velocity 說明。
+- 從 Modrinth 自動下載 ViaVersion／ViaBackwards 的流程沒有在完整容器中實測。
+- 使用者給的預設清單（viaversion、viabackwards、luckperms）沒有列 Velocircon；目前保留 Velocircon 並已告知，使用者尚未回覆。

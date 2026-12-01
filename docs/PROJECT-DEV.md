@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`5269f21`
+> 最後修改：2026-12-02 ｜ 基於 commit：`ab2b8ad`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -16,17 +16,17 @@ AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
                            └─ GET /download/{id}  下載暫存檔          ┘ 中介層驗證
 abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，身分 human:tui，不需 token）
                                     │
-                               Manager ──► java 子程序 × N（Paper／Folia）
+                               Manager ──► java 子程序 × N（Paper／Folia／Velocity）
                                     │            ▲ stdin "stop"、stdout 解析
-                                    └── RCON（127.0.0.1，容器內）
+                                    └── RCON（127.0.0.1，容器內；Velocity 經 Velocircon 插件）
 ```
 
-- 伺服器是 `abmpt` 的子程序。服務會從 stdout 偵測 `Done (…)! For help` 判斷開機完成，並以 stdin `stop` 正常關機，逾時才 kill。
+- 伺服器是 `abmpt` 的子程序。服務會從 stdout 偵測 `Done (…)!`（Paper 後面接 `For help`，Velocity 沒有）判斷開機完成，並以 stdin `stop` 正常關機，逾時才 kill。
 - 主控台指令走 RCON。RCON 埠與密碼只存在 `meta/<name>.json`，所有輸出都會經過 `Redactor` 清除。
 - `ABMPT_TLS=off` 時不呼叫 `tls::ensure`，改用 `axum_server::bind`；`ABMPT_TLS_SANS` 在兩種模式下都是 MCP 端點允許的 Host 名稱。給 AI 的上傳說明（`mcp::upload_help`）會依模式切換 `https`／`http` 與 `--cacert`。
 - `enable-query`、`management-server-enabled` 每次開機強制為 `false`（`properties::FORCED_PROPS`），因為所有實例共用容器的網路，這些額外的埠會互相衝突。
 - `setup.sh` 可以用 POSIX ACL 讓主機使用者開啟 `instances/`、`jars/`、`backups/`（`DataPaths::shared_dirs`），這時資料根目錄對他們有穿過權限。因此 `DataPaths::ensure` 每次啟動都把其他資料夾（`private_dirs`）設為 700；`tokens.json`、`meta/*.json`、TLS 私鑰另外是 600。在資料根目錄新增資料夾時，要加進 `private_dirs` 或 `shared_dirs`，並同步 `setup.sh` 的 `find ... ! -name` 清單。
-- 啟動時，服務會強制寫入 `server.properties` 中受管理的欄位（`server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`）。初始化時把 `server-ip` 設為 `127.0.0.1`，讓玩家連不進來。
+- 每次開機前，服務會強制寫入 `server.properties` 中受管理的欄位（`server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`）。初始化時把 `server-ip` 設為 `127.0.0.1`，讓玩家連不進來。Velocity 代理改寫 `velocity.toml`，見下方 [Velocity](#velocity)。
 
 ## 目錄
 
@@ -44,7 +44,7 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 
 | 檔案 | 職責 |
 |---|---|
-| `src/main.rs` | CLI：`serve`、`token create/revoke/list`、`ca` |
+| `src/main.rs` | CLI：`serve`、`token create/revoke/list`、`ca`、`tui` |
 | `src/config.rs` | 環境變數設定與資料目錄配置 |
 | `src/server.rs` | axum 路由、TLS 或純 HTTP、上傳端點、優雅關機 |
 | `src/mcp.rs` | MCP 工具定義，以及稽核與鎖的包裝 |
@@ -68,7 +68,7 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 | `src/redact.rs` | 從輸出中清除已知機密 |
 | `src/tui/mod.rs` | 終端機介面（ratatui）：畫面、按鍵、背景呼叫工具 |
 | `src/tui/client.rs` | 透過 admin socket 的 MCP 用戶端（rmcp unix socket transport） |
-| `src/jarinfo.rs` | 讀取 `plugin.yml`／`paper-plugin.yml`／`velocity-plugin.json`；從核心 jar 的 `versions.list`（Paper／Folia）或 manifest（Velocity）讀出平台與版本 |
+| `src/jarinfo.rs` | 讀取 `plugin.yml`／`paper-plugin.yml`／`velocity-plugin.json`（`plugin_info_for` 依實例類型選擇，同時支援兩種平台的 jar 才能正確辨識）；從核心 jar 的 `versions.list`（Paper／Folia）或 manifest（Velocity）讀出平台與版本 |
 | `src/modrinth.rs` | 建立實例時的預設插件（依平台不同）：查詢 Modrinth、下載、核對 sha512、快取 |
 
 ## Velocity

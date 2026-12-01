@@ -29,10 +29,14 @@ server1
 - 後端一律綁 127.0.0.1，玩家只能經由代理進入。遊戲埠仍從同一個範圍分配。
 - 代理的 `velocity.toml`：建立時從 jar 內的 `default-velocity.toml` 產生（避免第一次開機綁到預設的 25565），並寫入 `online-mode=false`、`force-key-authentication=false`。每次開機前以 toml_edit 改寫 `bind`、`player-info-forwarding-mode`、`forwarding-secret-file`、`[servers]`、`try`，並清掉 `[forced-hosts]` 中不存在的伺服器（Velocity 會因此拒絕啟動）。其餘內容與註解保留。
 - `forwarding.secret` 在建立代理時隨機產生，加入 Redactor。後端每次開機前寫入 `config/paper-global.yml` 的 `proxies.velocity`。第一次開機前檔案還不存在時，只寫這一段，Paper 會補齊其他預設值（實測確認會保留）。
-- 預設插件依平台不同：Velocity 是 `velocircon` 與 `luckperms`。FreedomChat 在 Modrinth 上沒有 Velocity 版本。查詢 Velocity 插件時不帶 `game_versions`。
+- 預設插件依平台不同：Velocity 是 `velocircon`、`viaversion`、`viabackwards`、`luckperms`（ViaVersion／ViaBackwards 為使用者 2026-12-02 指定）。FreedomChat 在 Modrinth 上沒有 Velocity 版本。查詢 Velocity 插件時不帶 `game_versions`。
 - 代理的 `servers/` 對代理的檔案工具隱藏（`file_list`、`file_read`、`file_write`、`file_edit`、`file_download`、初始化的設定檔快照）。原因是後端各自有實例鎖。
 - 刪除代理前必須先刪除後端。新增或刪除後端後，要重啟代理才會更新 `[servers]`。
 - `properties_get`／`properties_set`／`world_reset` 對代理回錯誤。`plugin_deploy` 會檢查插件平台。
+
+## 多平台插件 jar
+
+ViaVersion、ViaBackwards 的 jar 同時有 `plugin.yml` 與 `velocity-plugin.json`。原本 `plugin_info` 先讀 `plugin.yml`，會把它當成 Paper 插件，在代理上被拒絕。改為 `jarinfo::plugin_info_for(path, velocity)`：代理先讀 `velocity-plugin.json`（名稱是 `id`，例如 `viaversion`），伺服器先讀 `plugin.yml`（例如 `ViaVersion`）。`installed_plugins`、`plugin_deploy`、`plugin_rollback`、Modrinth 下載檢查都依實例類型使用對應的描述檔。
 
 ## 實測發現
 

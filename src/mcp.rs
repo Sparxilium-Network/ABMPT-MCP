@@ -74,7 +74,8 @@ pub struct CreateArg {
     pub autostart: Option<bool>,
     /// Plugins to download from Modrinth (matching the core jar's Minecraft version and platform)
     /// into plugins/. Omit for all defaults: Paper/Folia ["freedomchat", "luckperms"], Velocity
-    /// ["velocircon", "luckperms"]; [] installs none (a proxy without velocircon has no console).
+    /// ["velocircon", "viaversion", "viabackwards", "luckperms"]; [] installs none (a proxy without
+    /// velocircon has no console).
     pub default_plugins: Option<Vec<String>>,
     /// Create a backend server behind this Velocity proxy (an existing instance whose core jar
     /// is Velocity). The backend lives in the proxy's servers/ folder, listens on 127.0.0.1 only

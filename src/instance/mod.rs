@@ -800,6 +800,12 @@ impl Manager {
         }
     }
 
+    /// Whether `name` is a Velocity proxy (decides which descriptor of a multi-platform
+    /// plugin jar applies).
+    fn is_proxy(&self, name: &str) -> bool {
+        self.instances.read().unwrap().get(name).is_some_and(|i| i.meta().kind == Kind::Velocity)
+    }
+
     fn has_rcon_plugin(&self, name: &str) -> bool {
         self.installed_plugins(name)
             .iter()

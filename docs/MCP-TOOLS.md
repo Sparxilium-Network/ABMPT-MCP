@@ -91,7 +91,7 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 
 | `default_plugins` 的值 | 結果 |
 |---|---|
-| 不填 | 安裝全部。Paper／Folia：`freedomchat`（[FreedomChat](https://modrinth.com/plugin/freedomchat)）、`luckperms`（[LuckPerms](https://modrinth.com/plugin/luckperms)）。Velocity：`velocircon`（[Velocircon](https://modrinth.com/plugin/velocircon)，提供 RCON 主控台）、`luckperms` |
+| 不填 | 安裝全部。Paper／Folia：`freedomchat`（[FreedomChat](https://modrinth.com/plugin/freedomchat)）、`luckperms`（[LuckPerms](https://modrinth.com/plugin/luckperms)）。Velocity：`velocircon`（[Velocircon](https://modrinth.com/plugin/velocircon)，提供 RCON 主控台）、`viaversion`（[ViaVersion](https://modrinth.com/plugin/viaversion)）、`viabackwards`（[ViaBackwards](https://modrinth.com/plugin/viabackwards)）、`luckperms`。ViaVersion／ViaBackwards 讓其他 Minecraft 版本的用戶端也能經由代理進入 |
 | `[]` | 不安裝 |
 | `["luckperms"]` 等 | 只安裝列出的；不認得的名稱（包括該平台沒有的，例如在 Velocity 上指定 `freedomchat`）會直接回錯誤，不建立實例 |
 
@@ -175,7 +175,7 @@ instances/
 | `plugin_remove` 🔒 | `name`、`plugin` | 從 `plugins/` 移除插件，jar 會保留為備份，設定資料夾不動。重啟後才會卸載。 |
 | `plugin_rollback` 🔒 | `name`、`plugin`、`restart`（選填） | 換回最近一次的備份版本，目前的版本則變成備份，所以退回兩次等於換回來。 |
 
-`plugin` 參數是 `plugin.yml` 中的插件名稱（例如 `LuckPerms`），不是檔名；Velocity 插件則是 `velocity-plugin.json` 的 `id`（例如 `luckperms`、`velocircon`）。Paper 插件只能部署到 Paper／Folia，Velocity 插件只能部署到代理，放錯會被拒絕。
+`plugin` 參數是 `plugin.yml` 中的插件名稱（例如 `LuckPerms`），不是檔名；Velocity 插件則是 `velocity-plugin.json` 的 `id`（例如 `luckperms`、`velocircon`）。同時支援兩種平台的 jar（例如 ViaVersion）在代理上以 `id` 稱呼（`viaversion`），在 Paper／Folia 上以 `plugin.yml` 的名稱稱呼（`ViaVersion`）。Paper 插件只能部署到 Paper／Folia，Velocity 插件只能部署到代理，放錯會被拒絕。
 
 ## server.properties
 

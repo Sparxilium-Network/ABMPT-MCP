@@ -23,7 +23,13 @@ pub const DEFAULT_PLUGINS: &[(&str, &str)] = &[("freedomchat", "freedomchat"), (
 
 /// Plugins installed by default on a Velocity proxy. Velocircon gives the proxy an RCON
 /// console (Velocity has none); without it console_command is unavailable on the proxy.
-pub const VELOCITY_DEFAULT_PLUGINS: &[(&str, &str)] = &[("velocircon", "velocircon"), ("luckperms", "luckperms")];
+/// ViaVersion/ViaBackwards let clients of other Minecraft versions join through the proxy.
+pub const VELOCITY_DEFAULT_PLUGINS: &[(&str, &str)] = &[
+    ("velocircon", "velocircon"),
+    ("viaversion", "viaversion"),
+    ("viabackwards", "viabackwards"),
+    ("luckperms", "luckperms"),
+];
 
 pub fn default_plugins_for(server: Option<&ServerJar>) -> &'static [(&'static str, &'static str)] {
     if server.is_some_and(ServerJar::is_velocity) {
@@ -183,7 +189,7 @@ impl Modrinth {
             std::fs::create_dir_all(&dir)?;
             self.download(&f, &path).await?;
         }
-        let info = crate::jarinfo::plugin_info(&path)
+        let info = crate::jarinfo::plugin_info_for(&path, server.is_velocity())
             .with_context(|| format!("{filename} from Modrinth is not a Paper or Velocity plugin"))?;
         if info.is_velocity() != server.is_velocity() {
             bail!("{filename} from Modrinth is not a {} plugin", server.loader);

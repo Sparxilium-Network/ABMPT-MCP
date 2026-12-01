@@ -31,7 +31,7 @@ sudo ./setup.sh
 
 腳本可以重複執行：按 Enter 會保留原本的值，同時重新修正權限。
 
-> **對外連線：** 建立實例時預設會從 Modrinth 下載插件（Velocity 代理為 Velocircon 與 LuckPerms），容器需要能連到 `api.modrinth.com` 與 `cdn.modrinth.com`（HTTPS）。連不上時實例仍會建立，只是不會安裝預設插件。
+> **對外連線：** 建立實例時預設會從 Modrinth 下載插件（Velocity 代理為 Velocircon、ViaVersion、ViaBackwards 與 LuckPerms），容器需要能連到 `api.modrinth.com` 與 `cdn.modrinth.com`（HTTPS）。連不上時實例仍會建立，只是不會安裝預設插件。
 
 > **Docker 發佈的埠會略過 ufw／firewalld。** 綁定 `0.0.0.0` 時，所有網路介面都能連到這兩組埠。建議只綁定區網 IP。
 

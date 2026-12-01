@@ -64,13 +64,14 @@ impl Manager {
         let Ok(rd) = std::fs::read_dir(self.plugins_dir(name)) else {
             return out;
         };
+        let proxy = self.is_proxy(name);
         for e in rd.flatten() {
             let p = e.path();
             if !p.is_file() || p.extension().is_none_or(|x| x != "jar") {
                 continue;
             }
             let file = e.file_name().to_string_lossy().into_owned();
-            match jarinfo::plugin_info(&p) {
+            match jarinfo::plugin_info_for(&p, proxy) {
                 Ok(i) => out.push(InstalledPlugin {
                     name: i.name,
                     version: i.version,
@@ -189,8 +190,8 @@ impl Manager {
         restart: bool,
     ) -> Result<DeployReport> {
         let (up, src) = self.uploads.get(upload_id)?;
-        let info = jarinfo::plugin_info(&src)?;
         let proxy = inst.meta().kind == super::Kind::Velocity;
+        let info = jarinfo::plugin_info_for(&src, proxy)?;
         if info.is_velocity() != proxy {
             bail!(
                 "'{}' is a {} plugin but instance '{}' is a {}",
@@ -205,7 +206,7 @@ impl Manager {
         std::fs::create_dir_all(&pdir)?;
         let target = pdir.join(&filename);
         if target.exists()
-            && let Ok(other) = jarinfo::plugin_info(&target)
+            && let Ok(other) = jarinfo::plugin_info_for(&target, proxy)
             && !other.name.eq_ignore_ascii_case(&info.name)
         {
             bail!(
@@ -273,7 +274,7 @@ impl Manager {
             .clone();
         let bdir = self.plugin_backup_dir(&inst.name, plugin);
         let src = bdir.join(&latest);
-        let info = jarinfo::plugin_info(&src)?;
+        let info = jarinfo::plugin_info_for(&src, inst.meta().kind == super::Kind::Velocity)?;
         let original = latest
             .split_once("__")
             .map(|(_, f)| f.to_string())

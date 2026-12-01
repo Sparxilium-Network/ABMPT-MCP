@@ -31,17 +31,45 @@ fn check_plugin_name(n: &str) -> Result<()> {
 
 /// Read the plugin descriptor from a jar. Paper plugins take precedence.
 pub fn plugin_info(path: &Path) -> Result<PluginInfo> {
+    plugin_info_for(path, false)
+}
+
+/// Read the plugin descriptor as seen by one platform. Multi-platform jars (ViaVersion,
+/// ViaBackwards) carry both `plugin.yml` and `velocity-plugin.json`; a proxy loads the
+/// Velocity one (named by its `id`), a Paper/Folia server the Bukkit one. Falls back to
+/// the other platform's descriptor so callers can report a platform mismatch.
+pub fn plugin_info_for(path: &Path, velocity: bool) -> Result<PluginInfo> {
     let f = std::fs::File::open(path)?;
     let mut zip = zip::ZipArchive::new(f).context("not a valid jar/zip file")?;
+    let first = if velocity { read_velocity(&mut zip)? } else { read_paper(&mut zip)? };
+    if let Some(i) = first {
+        return Ok(i);
+    }
+    let second = if velocity { read_paper(&mut zip)? } else { read_velocity(&mut zip)? };
+    second.context(
+        "jar has no plugin.yml, paper-plugin.yml or velocity-plugin.json; it is not a Paper or Velocity plugin",
+    )
+}
+
+type Jar = zip::ZipArchive<std::fs::File>;
+
+fn read_entry(zip: &mut Jar, name: &str) -> Result<Option<String>> {
+    let Ok(mut entry) = zip.by_name(name) else {
+        return Ok(None);
+    };
+    if entry.size() > 1024 * 1024 {
+        bail!("{name} is unreasonably large");
+    }
+    let mut s = String::new();
+    entry.read_to_string(&mut s)?;
+    Ok(Some(s))
+}
+
+fn read_paper(zip: &mut Jar) -> Result<Option<PluginInfo>> {
     for name in ["paper-plugin.yml", "plugin.yml", "bungee.yml"] {
-        let Ok(mut entry) = zip.by_name(name) else {
+        let Some(s) = read_entry(zip, name)? else {
             continue;
         };
-        if entry.size() > 1024 * 1024 {
-            bail!("{name} is unreasonably large");
-        }
-        let mut s = String::new();
-        entry.read_to_string(&mut s)?;
         let v: serde_yaml_ng::Value =
             serde_yaml_ng::from_str(&s).with_context(|| format!("invalid {name}"))?;
         let pname = v
@@ -54,33 +82,28 @@ pub fn plugin_info(path: &Path) -> Result<PluginInfo> {
             serde_yaml_ng::Value::String(s) => s.clone(),
             other => serde_yaml_ng::to_string(other).unwrap_or_default().trim().to_string(),
         });
-        return Ok(PluginInfo {
-            name: pname,
-            version,
-            descriptor: name.to_string(),
-        });
+        return Ok(Some(PluginInfo { name: pname, version, descriptor: name.to_string() }));
     }
-    if let Ok(mut entry) = zip.by_name(VELOCITY_DESCRIPTOR) {
-        if entry.size() > 1024 * 1024 {
-            bail!("{VELOCITY_DESCRIPTOR} is unreasonably large");
-        }
-        let mut s = String::new();
-        entry.read_to_string(&mut s)?;
-        let v: serde_json::Value =
-            serde_json::from_str(&s).with_context(|| format!("invalid {VELOCITY_DESCRIPTOR}"))?;
-        let id = v
-            .get("id")
-            .and_then(|n| n.as_str())
-            .with_context(|| format!("{VELOCITY_DESCRIPTOR} has no 'id'"))?
-            .to_string();
-        check_plugin_name(&id)?;
-        return Ok(PluginInfo {
-            name: id,
-            version: v.get("version").and_then(|x| x.as_str()).map(str::to_string),
-            descriptor: VELOCITY_DESCRIPTOR.into(),
-        });
-    }
-    bail!("jar has no plugin.yml, paper-plugin.yml or velocity-plugin.json; it is not a Paper or Velocity plugin")
+    Ok(None)
+}
+
+fn read_velocity(zip: &mut Jar) -> Result<Option<PluginInfo>> {
+    let Some(s) = read_entry(zip, VELOCITY_DESCRIPTOR)? else {
+        return Ok(None);
+    };
+    let v: serde_json::Value =
+        serde_json::from_str(&s).with_context(|| format!("invalid {VELOCITY_DESCRIPTOR}"))?;
+    let id = v
+        .get("id")
+        .and_then(|n| n.as_str())
+        .with_context(|| format!("{VELOCITY_DESCRIPTOR} has no 'id'"))?
+        .to_string();
+    check_plugin_name(&id)?;
+    Ok(Some(PluginInfo {
+        name: id,
+        version: v.get("version").and_then(|x| x.as_str()).map(str::to_string),
+        descriptor: VELOCITY_DESCRIPTOR.into(),
+    }))
 }
 
 /// Very light sanity check that a file is a zip/jar.
@@ -239,6 +262,30 @@ mod tests {
         assert_eq!(i.name, "velocircon");
         assert_eq!(i.version.as_deref(), Some("1.0.7"));
         assert!(i.is_velocity());
+    }
+
+    #[test]
+    fn multi_platform_jar_reads_per_platform() {
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("via.jar");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("plugin.yml", o).unwrap();
+        write!(z, "name: ViaVersion\nversion: \"5.12.3\"\nmain: a.B\n").unwrap();
+        z.start_file("velocity-plugin.json", o).unwrap();
+        write!(z, r#"{{"id":"viaversion","version":"5.12.3","main":"a.C"}}"#).unwrap();
+        z.finish().unwrap();
+        let paper = plugin_info_for(&p, false).unwrap();
+        assert_eq!(paper.name, "ViaVersion");
+        assert!(!paper.is_velocity());
+        let velo = plugin_info_for(&p, true).unwrap();
+        assert_eq!(velo.name, "viaversion");
+        assert!(velo.is_velocity());
+        // A Paper-only jar seen by a proxy still reports itself, so callers can reject it.
+        let lp = d.path().join("lp.jar");
+        testutil::make_plugin_jar(&lp, "LuckPerms", "5.4.1");
+        assert!(!plugin_info_for(&lp, true).unwrap().is_velocity());
     }
 
     #[test]

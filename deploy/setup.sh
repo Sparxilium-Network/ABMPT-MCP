@@ -469,9 +469,37 @@ fi
 bold "AI token"
 cat <<'EOF'
   One token per AI agent; all have the same permissions and each can be revoked on its own.
-  The token is shown only once: put it in the ABMPT_TOKEN environment variable on the
-  agent's machine. Do not paste it into a chat or commit it to git.
+  The token is shown only once, together with a ready-to-paste MCP client entry. Save it on
+  the agent's machine (in its MCP config or the ABMPT_TOKEN environment variable). Do not
+  paste it into a chat or commit it to git.
 EOF
+# mcp_url: the URL AI clients use. The host must be one of ABMPT_TLS_SANS (other Host headers
+# are refused), so take the first name that is not localhost; fall back to the bind address.
+mcp_url() {
+  local h=
+  for h in $(clean_users "$(get_env ABMPT_TLS_SANS)" | tr ',' ' '); do
+    case $h in localhost|127.0.0.1|::1) h= ;; *) break ;; esac
+  done
+  if [ -z "$h" ]; then
+    h=$(get_env ABMPT_BIND_IP)
+    case $h in ''|0.0.0.0) h=localhost ;; esac
+  fi
+  printf '%s://%s:%s/mcp' "$scheme" "$h" "$PORT"
+}
+
+# mcp_entry TOKEN: ready-to-paste MCP server entry
+mcp_entry() {
+  cat <<EOF
+"abmpt": {
+  "type": "http",
+  "url": "$(mcp_url)",
+  "headers": {
+    "Authorization": "Bearer $1"
+  }
+}
+EOF
+}
+
 existing=$(compose exec -T "$SERVICE" abmpt token list 2>/dev/null || true)
 if [ -n "$existing" ]; then
   echo
@@ -491,6 +519,13 @@ while ask_yes "Create a token for an AI agent now?" "$([ -z "$existing" ] && ech
     echo
     echo "      $token"
     echo
+    echo "  MCP client entry (e.g. under \"mcpServers\" in Claude Code's .mcp.json):"
+    echo
+    mcp_entry "$token" | sed 's/^/    /'
+    echo
+    echo "  A file holding this entry contains the token: keep it out of git."
+    tls_on && echo "  The client machine must trust ca.crt (see Next steps below)."
+    echo
     unset token
     read -rp "  Press Enter once you have saved it... " _
   else
@@ -507,7 +542,7 @@ if tls_on; then
   echo "    - On every AI client machine, fetch the CA certificate and trust it:"
   echo "        scp ${SUDO_USER:-user}@${server}:$PWD/ca.crt ."
 else
-  echo "    - AI clients connect to: http://<one of the host names above>:$PORT/mcp"
+  echo "    - AI clients connect to: $(mcp_url) (or another of the host names above)"
 fi
 echo "    - Configure the AI clients: ../docs/CLIENT-SETUP.md"
 echo "    - Add or revoke tokens later: docker exec $SERVICE abmpt token create|revoke <name>"

@@ -22,5 +22,9 @@
 ## Host access 之後的更新（2026-12-02）
 Host access 步驟（5269f21）多了 Readers、Writers 兩個提示，`.env` 升到第 3 版，舊的替身測試因輸入錯位而失敗（測試本身過時，不是腳本問題）。更新輸入順序與版本檢查，並在第 10 項檢查升級會補上 `ABMPT_HOST_READERS`／`ABMPT_HOST_WRITERS`：11 個情境全部通過（Debian trixie）。勾選清單本身的測試見 `decisions/host-access.md`。
 
+## 建立 token 時印出 MCP 設定（2026-12-02）
+使用者要求腳本最後直接給 `.mcp.json` 範例。使用者的範例中 `Authorization` 是 `abmpt_abmpt_...`，缺少 `Bearer ` 且前綴重複，服務只接受 `Bearer <token>`，因此輸出採 `"Authorization": "Bearer <token>"`。網址主機取 `ABMPT_TLS_SANS` 中第一個非 localhost／127.0.0.1／::1 的名稱（其他 Host 會被拒絕），沒有時用綁定位址，再不行用 localhost。HTTP 模式的 Next steps 也改顯示同一個網址。
+替身測試新增檢查：HTTPS 網址、Bearer 前綴、type、ca.crt 信任提示（只在 HTTPS）、HTTP 網址；token 在輸出中出現 2 次（token 本身與設定）。57 項全部通過。
+
 ## 英文化（2026-11-27）
 使用者要求 setup.sh 改為純英文。所有提示與訊息改為英文，替身測試的比對字串同步更新，並新增「輸出不含中文」檢查：50 項全部通過，`bash -n` 通過。

@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`00740dd`
+> 最後修改：2026-12-02 ｜ 基於 commit：`9f6fcab`
 
 ## 前置需求
 
@@ -27,7 +27,19 @@ sudo ./setup.sh
 4. **主機存取權限**：從清單勾選哪些主機使用者可以不用 root 開啟 `instances/`、`jars/`、`backups/`，分成唯讀與讀寫兩種，見下方[主機使用者存取](#主機使用者存取)。
 5. **擁有者與權限**：`data/` 改為 uid 10001 所有、權限 700，再依第 4 步設定 ACL。
 
-接著腳本會建置並啟動容器，等待 `/healthz` 就緒，把 CA 憑證複製到 `deploy/ca.crt`（只有 HTTPS 模式），最後可以直接為各個 AI 建立 token。
+接著腳本會建置並啟動容器，等待 `/healthz` 就緒，把 CA 憑證複製到 `deploy/ca.crt`（只有 HTTPS 模式），最後可以直接為各個 AI 建立 token。每建立一個 token，腳本會印出可以直接貼上的 MCP 設定，例如貼進 Claude Code `.mcp.json` 的 `mcpServers`：
+
+```json
+"abmpt": {
+  "type": "http",
+  "url": "https://192.168.75.206:3307/mcp",
+  "headers": {
+    "Authorization": "Bearer abmpt_…"
+  }
+}
+```
+
+網址依設定產生：HTTPS 或 HTTP 依連線方式，主機是主機名稱清單中第一個不是 `localhost`／`127.0.0.1` 的名稱。`Authorization` 的值必須以 `Bearer ` 開頭。這段設定含有 token 明文，存放的檔案不要加入版本控制；也可以改用環境變數，見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
 腳本可以重複執行：按 Enter 會保留原本的值，同時重新修正權限。
 

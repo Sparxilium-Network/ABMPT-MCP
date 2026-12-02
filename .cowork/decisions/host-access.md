@@ -15,6 +15,16 @@
 - 名單空的時候不需要 `setfacl`；有名單但主機沒有 `setfacl` 時直接停止，提示安裝 `acl` 套件。
 - 容器內不需要 `acl` 套件，服務本身不處理 ACL。
 
+## 勾選清單（2026-12-02）
+
+使用者問「能不能讓腳本用 * 的方式選擇使用者，或是自己額外輸入」。Host access 步驟改為勾選清單：
+
+- 候選帳號：`getent passwd` 中 UID 在 `login.defs` 的 `UID_MIN`～`UID_MAX`（預設 1000～60000）、shell 不是 nologin／false／sync、不是服務 uid 10001 的帳號，再加上目前名單中的帳號（即使不符合上述條件）。
+- 輸入：編號切換（空白或逗號分隔）、`*` 全選清單、`-` 清空、其他字詞當成使用者名稱加入（不存在或 root 會警告並略過），Enter 完成。stdin 結束（EOF）也視為完成。
+- 一次 Enter 完成，與舊版「Enter 保留原值」的行為一致，所以既有的輸入方式與替身測試不受影響。
+- 實作時發現：`for tok in ${line//,/ }` 會把 `*` 展開成目前資料夾的檔名，改用 `IFS=', ' read -ra` 切分。
+- 驗證：Debian bookworm 容器中建立 alice／bob／dave（bash）、carol（nologin）、系統帳號、uid 10001 帳號，抽出函式測試 17 種輸入，全部通過；清單只列 alice、bob、dave。
+
 ## 發現的問題與處理
 
 一開始測試時發現：`data/` 可以穿過之後，所有權限 755／644 的檔案，只要知道路徑都讀得到。例如測試中用 644 建立的 `tokens.json`、`meta/`，以及實際上的 `uploads/`、`downloads/`、`audit/`、`cache/`。處理方式：

@@ -19,5 +19,8 @@
 替身測試新增情境，總計 49 項全部通過：選 HTTP 並確認 → `ABMPT_TLS=off`、健康檢查走 http、不複製 ca.crt、顯示警告與 http 網址；再跑 Setup 切回 HTTPS → 選單顯示目前為 HTTP、改回 on、ca.crt 複製；選 HTTP 但不確認 → 維持 on；第 1 版 `.env` 執行 upgrade → 升到第 2 版並補上 `ABMPT_TLS=on`。
 實際容器（`ABMPT_TLS=off`）：`/healthz` 走 http 正常、https 連線被拒、無 token 回 401、MCP initialize 與 `server_info` 的上傳說明為 http 且沒有 `--cacert`、錯誤 Host 回 403、上傳端點可用、`abmpt ca` 回報錯誤、log 中沒有 token。預設模式重測：https 正常、純 http 被拒、沒有 HTTP 警告。Windows 的 curl（Schannel）對自簽 CA 會報撤銷狀態未知，需加 `--ssl-no-revoke`，已寫進 CLIENT-SETUP.md。
 
+## Host access 之後的更新（2026-12-02）
+Host access 步驟（5269f21）多了 Readers、Writers 兩個提示，`.env` 升到第 3 版，舊的替身測試因輸入錯位而失敗（測試本身過時，不是腳本問題）。更新輸入順序與版本檢查，並在第 10 項檢查升級會補上 `ABMPT_HOST_READERS`／`ABMPT_HOST_WRITERS`：11 個情境全部通過（Debian trixie）。勾選清單本身的測試見 `decisions/host-access.md`。
+
 ## 英文化（2026-11-27）
 使用者要求 setup.sh 改為純英文。所有提示與訊息改為英文，替身測試的比對字串同步更新，並新增「輸出不含中文」檢查：50 項全部通過，`bash -n` 通過。

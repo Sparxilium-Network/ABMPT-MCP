@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`ab2b8ad`
+> 最後修改：2026-12-02 ｜ 基於 commit：`00740dd`
 
 ## 前置需求
 
@@ -24,7 +24,7 @@ sudo ./setup.sh
    - 選擇連線方式：HTTPS（預設，自簽 CA）或純 HTTP（見下方[純 HTTP 模式](#純-http-模式)）。選純 HTTP 時要再確認一次。
    - 輸入主機名稱，也就是 AI 用戶端連線時使用的 IP 或主機名稱。用其他名稱連線會被拒絕；HTTPS 模式下也是憑證上的名稱。`localhost` 與 `127.0.0.1` 會自動加入。
 3. **開機自動啟動**：若 Docker 服務還沒有設為開機啟動，會詢問是否執行 `systemctl enable docker`。
-4. **主機存取權限**：輸入哪些主機使用者可以不用 root 開啟 `instances/`、`jars/`、`backups/`，分成唯讀與讀寫兩種，見下方[主機使用者存取](#主機使用者存取)。
+4. **主機存取權限**：從清單勾選哪些主機使用者可以不用 root 開啟 `instances/`、`jars/`、`backups/`，分成唯讀與讀寫兩種，見下方[主機使用者存取](#主機使用者存取)。
 5. **擁有者與權限**：`data/` 改為 uid 10001 所有、權限 700，再依第 4 步設定 ACL。
 
 接著腳本會建置並啟動容器，等待 `/healthz` 就緒，把 CA 憑證複製到 `deploy/ca.crt`（只有 HTTPS 模式），最後可以直接為各個 AI 建立 token。
@@ -142,7 +142,22 @@ docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 t
 
 ## 主機使用者存取
 
-`data/` 權限是 700，預設只有 root 和容器使用者（uid 10001）能開。要讓一般主機使用者直接瀏覽實例資料夾，在 `sudo ./setup.sh` 選 Setup，在 Host access 步驟輸入使用者名稱；或修改 `.env` 的 `ABMPT_HOST_READERS`、`ABMPT_HOST_WRITERS` 後執行 `sudo ./setup.sh upgrade`。輸入 `-` 代表清空名單。
+`data/` 權限是 700，預設只有 root 和容器使用者（uid 10001）能開。要讓一般主機使用者直接瀏覽實例資料夾，在 `sudo ./setup.sh` 選 Setup，在 Host access 步驟選擇；或修改 `.env` 的 `ABMPT_HOST_READERS`、`ABMPT_HOST_WRITERS`（逗號分隔）後執行 `sudo ./setup.sh upgrade`。
+
+Host access 步驟會分別列出唯讀與讀寫的勾選清單，`[*]` 表示已選：
+
+```
+  Readers:
+     1) [*] alice
+     2) [ ] bob
+  Numbers to toggle, * = all, - = none, or user names to add (Enter = done):
+```
+
+- 輸入編號切換勾選，可以一次輸入多個（例如 `1 3`）。
+- `*` 全選清單上的使用者，`-` 全部取消。
+- 輸入使用者名稱可以加入清單外的帳號，例如沒有登入 shell 的帳號。不存在的帳號和 root 會被拒絕。
+- 直接按 Enter 完成。
+- 清單列出主機上可以登入的一般帳號（UID 在 `/etc/login.defs` 的 `UID_MIN`～`UID_MAX` 之間、shell 不是 `nologin`／`false`），以及目前名單中的帳號。
 
 | 權限 | 可以做的事 |
 |---|---|

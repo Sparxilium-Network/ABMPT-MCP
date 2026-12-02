@@ -271,28 +271,76 @@ fi # MODE=setup
 # clean_users "a, b,,c" -> "a,b,c" (spaces and empty items removed)
 clean_users() { printf '%s' "$1" | tr -d '[:space:]' | tr -s ',' | sed 's/^,//; s/,$//'; }
 
-# ask_users KEY "Prompt": reads a comma separated list of existing host users into .env
+# host_login_users: regular host accounts that can log in (UID_MIN..UID_MAX, a real shell)
+host_login_users() {
+  local min max
+  min=$(awk '$1 == "UID_MIN" {print $2}' /etc/login.defs 2>/dev/null); min=${min:-1000}
+  max=$(awk '$1 == "UID_MAX" {print $2}' /etc/login.defs 2>/dev/null); max=${max:-60000}
+  getent passwd | awk -F: -v min="$min" -v max="$max" -v svc="$SERVICE_UID" \
+    '$3 >= min && $3 <= max && $3 != svc && $7 !~ /(nologin|false|sync)$/ {print $1}' | sort -u
+}
+
+# check_host_user NAME -> exit status 0 when NAME may be granted access (warns otherwise)
+check_host_user() {
+  if ! id -u "$1" >/dev/null 2>&1; then
+    warn "No host user named '$1'."
+    return 1
+  elif [ "$(id -u "$1")" = 0 ]; then
+    warn "root already has full access; leave it out."
+    return 1
+  fi
+}
+
+# ask_users KEY "Title": checkbox list of host users, saved comma separated into .env.
+# Numbers toggle users, * selects all listed, - clears, other words add those user names.
 ask_users() {
-  local cur list u bad
-  cur=$(get_env "$1")
+  local -a names=()
+  local -A sel=()
+  local -a toks=()
+  local u i line tok
+  for u in $(host_login_users) $(clean_users "$(get_env "$1")" | tr ',' ' '); do
+    [[ " ${names[*]} " == *" $u "* ]] || names+=("$u")
+  done
+  for u in $(clean_users "$(get_env "$1")" | tr ',' ' '); do sel[$u]=1; done
   while true; do
-    read -rp "  $2 [${cur:-none}] (- = none): " list
-    list=${list:-$cur}
-    [ "$list" = - ] && list=
-    list=$(clean_users "$list")
-    bad=
-    for u in ${list//,/ }; do
-      if ! id -u "$u" >/dev/null 2>&1; then
-        warn "No host user named '$u'."
-        bad=1
-      elif [ "$(id -u "$u")" = 0 ]; then
-        warn "root already has full access; leave it out."
-        bad=1
+    echo "  $2:"
+    if [ ${#names[@]} -eq 0 ]; then
+      echo "    (no login users found on this host; type user names)"
+    fi
+    for i in "${!names[@]}"; do
+      printf '    %2d) [%s] %s\n' $((i + 1)) "$([ -n "${sel[${names[$i]}]:-}" ] && echo '*' || echo ' ')" "${names[$i]}"
+    done
+    read -rp "  Numbers to toggle, * = all, - = none, or user names to add (Enter = done): " line || line=
+    [ -z "$line" ] && break
+    # read -a splits without pathname expansion, so a bare * stays literal
+    IFS=', ' read -ra toks <<< "$line"
+    for tok in "${toks[@]}"; do
+      if [ "$tok" = '*' ]; then
+        for u in "${names[@]}"; do sel[$u]=1; done
+      elif [ "$tok" = - ]; then
+        sel=()
+      elif [[ $tok =~ ^[0-9]+$ ]]; then
+        if [ "$tok" -ge 1 ] && [ "$tok" -le ${#names[@]} ]; then
+          u=${names[$((tok - 1))]}
+          if [ -n "${sel[$u]:-}" ]; then unset "sel[$u]"; else sel[$u]=1; fi
+        else
+          warn "No entry $tok."
+        fi
+      elif check_host_user "$tok"; then
+        [[ " ${names[*]} " == *" $tok "* ]] || names+=("$tok")
+        sel[$tok]=1
       fi
     done
-    [ -z "$bad" ] && break
+  done
+  local list=
+  for u in "${names[@]}"; do
+    if [ -n "${sel[$u]:-}" ]; then
+      check_host_user "$u" || continue
+      list=${list:+$list,}$u
+    fi
   done
   set_env "$1" "$list"
+  ok "$2: ${list:-(none)}"
 }
 
 if [ "$MODE" = setup ]; then
@@ -305,7 +353,8 @@ if [ "$MODE" = setup ]; then
              log: editing a running server's files can be overwritten or corrupt its world.
   Both can read every secret in those folders in clear text: rcon.password in
   server.properties, and passwords in plugin configs.
-  Host user names, comma separated. A user in both lists is a writer.
+  Pick users from the list ([*] = selected) or type other host user names.
+  A user in both lists is a writer.
 EOF
   ask_users ABMPT_HOST_READERS "Readers"
   ask_users ABMPT_HOST_WRITERS "Writers"

@@ -14,6 +14,12 @@
 #   ca.crt            copy of data/tls/ca.crt made by setup.sh, to hand out to AI clients
 #
 # Tokens:  docker exec abmpt abmpt token create <agent-name>
+
+# Fixed project name. Without it Compose uses the directory name ("deploy"), which other
+# projects with a deploy/ directory share: their `compose up` then reports this container as
+# an orphan (and --remove-orphans would delete it), and both share the deploy_default network.
+name: abmpt
+
 services:
   abmpt:
     image: abmpt:latest

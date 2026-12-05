@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`9f6fcab`
+> 最後修改：2026-12-06 ｜ 基於 commit：`5888fff`
 
 ## 前置需求
 
@@ -66,6 +66,8 @@ sudo ./setup.sh upgrade
 在已安裝的主機上直接執行 `sudo ./setup.sh` 時，第一個問題可以選 Upgrade 或 Setup（修改設定）。
 
 重啟容器時，所有伺服器會先正常存檔關機；設為自動啟動的實例之後會再依序開機。
+
+> **Compose 專案名稱：** `docker-compose.yml` 固定使用專案名稱 `abmpt`。舊版沒有指定，Compose 會用資料夾名稱 `deploy`；主機上其他同樣放在 `deploy/` 的專案（例如 GitStatus）就會被當成同一個專案，出現 `Found orphan containers (abmpt)` 警告，對方執行 `--remove-orphans` 時還會刪掉 ABMPT 的容器，兩邊也共用 `deploy_default` 網路。從舊版升級時，`setup.sh` 會先正常停止並移除舊容器（伺服器照常存檔，`data/` 不受影響），再以新的專案名稱建立；舊的 `deploy_default` 網路沒有其他容器使用時一併移除。如果主機上有別的資料夾建立的同名容器 `abmpt`，腳本會停止並說明，不會動它。
 
 ## 設定（`deploy/.env`）
 

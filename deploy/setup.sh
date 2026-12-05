@@ -17,6 +17,7 @@ set -euo pipefail
 SERVICE_UID=10001
 PORT=3307
 SERVICE=abmpt
+PROJECT=abmpt   # must match `name:` in docker-compose.yml
 SCRIPT=$(readlink -f "$0")
 cd "$(dirname "$SCRIPT")"
 
@@ -432,12 +433,34 @@ health() {
   fi
 }
 
+# migrate_project: installs before the compose file set `name: abmpt` belong to the Compose
+# project "deploy" (the directory name). Their container keeps the fixed name abmpt, so the
+# renamed project cannot create its own until the old one is gone. Stop it gracefully (every
+# server saves and shuts down; data/ is a bind mount and is kept) and remove it.
+migrate_project() {
+  local project dir
+  project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$SERVICE" 2>/dev/null) || return 0
+  if [ -z "$project" ] || [ "$project" = "$PROJECT" ]; then return 0; fi
+  dir=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$SERVICE" 2>/dev/null || true)
+  if [ "$(readlink -f "${dir:-/nonexistent}" 2>/dev/null)" != "$(pwd -P)" ]; then
+    fail "A container named $SERVICE from another Compose project ('$project' in ${dir:-unknown}) exists. Remove or rename it, then run again."
+  fi
+  echo "  Moving the service from Compose project '$project' to '$PROJECT':"
+  echo "  stopping the old container (servers save and stop; this can take a few minutes)..."
+  docker stop -t 180 "$SERVICE" >/dev/null
+  docker rm "$SERVICE" >/dev/null
+  ok "Old container removed (data/ is untouched)"
+  # The old project's default network is removed only when nothing else uses it.
+  docker network rm "${project}_default" >/dev/null 2>&1 || true
+}
+
 echo
 if [ "$MODE" = setup ] && ! ask_yes "Start (or restart) the service now?" Y; then
   echo
-  echo "  Later, run: docker compose up -d --build --force-recreate"
+  echo "  Later, run: sudo ./setup.sh upgrade"
   exit 0
 fi
+migrate_project
 compose up -d --build --force-recreate
 printf '  Waiting for %s://%s:%s/healthz ' "$scheme" "$health_host" "$PORT"
 healthy=

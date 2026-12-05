@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`ab2b8ad`
+> 最後修改：2026-12-06 ｜ 基於 commit：`5888fff`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -34,7 +34,7 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 |---|---|
 | `src/` | 服務程式碼（見下表） |
 | `Dockerfile` | 多階段建置：先用 Rust 編譯，再以 Temurin 25 JRE 作為執行映像，使用者 uid 10001 |
-| `deploy/docker-compose.yml` | 部署用 compose，build context 為 `..` |
+| `deploy/docker-compose.yml` | 部署用 compose，build context 為 `..`，專案名稱固定為 `abmpt`（與 `setup.sh` 的 `PROJECT` 一致） |
 | `deploy/setup.sh` | 互動式安裝與升級（`setup`／`upgrade` 模式），寫入 `deploy/.env` |
 | `deploy/.env.example` | `.env` 範本，帶 `ABMPT_CONFIG_VERSION` |
 

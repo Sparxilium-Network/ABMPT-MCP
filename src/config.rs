@@ -26,6 +26,9 @@ pub struct Config {
     /// are then created with `eula=true` automatically.
     pub eula_accepted: bool,
     pub eula_accepted_at: String,
+    /// SSH entry for the GUI (ABMPT_SSH=on); stays closed without admin keys.
+    pub ssh_enabled: bool,
+    pub ssh_listen: SocketAddr,
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -117,6 +120,14 @@ impl Config {
             max_upload_bytes: max_upload_mb * 1024 * 1024,
             eula_accepted: env_or("ABMPT_EULA_ACCEPTED", "false").eq_ignore_ascii_case("true"),
             eula_accepted_at: env_or("ABMPT_EULA_ACCEPTED_AT", "unknown time"),
+            ssh_enabled: match env_or("ABMPT_SSH", "off").trim().to_ascii_lowercase().as_str() {
+                "on" | "true" | "1" | "yes" => true,
+                "off" | "false" | "0" | "no" | "" => false,
+                other => bail!("ABMPT_SSH must be on or off, got '{other}'"),
+            },
+            ssh_listen: env_or("ABMPT_SSH_LISTEN", "0.0.0.0:3308")
+                .parse()
+                .context("ABMPT_SSH_LISTEN must be host:port")?,
         })
     }
 
@@ -166,10 +177,9 @@ impl DataPaths {
     pub fn backups_dir(&self, name: &str) -> PathBuf {
         self.root.join("backups").join(name)
     }
-    /// Unix socket used by `abmpt tui` (inside the container only).
-    #[cfg(unix)]
-    pub fn admin_socket(&self) -> PathBuf {
-        self.root.join("admin.sock")
+    /// SSH host key and admin keys (written by setup.sh).
+    pub fn ssh_dir(&self) -> PathBuf {
+        self.root.join("ssh")
     }
     pub fn audit_file(&self) -> PathBuf {
         self.root.join("audit").join("audit.jsonl")
@@ -186,9 +196,10 @@ impl DataPaths {
         [self.instances_dir(), self.jars_dir(), self.root.join("backups")]
     }
 
-    fn private_dirs(&self) -> [PathBuf; 6] {
+    fn private_dirs(&self) -> [PathBuf; 7] {
         [
             self.tls_dir(),
+            self.ssh_dir(),
             self.uploads_dir(),
             self.downloads_dir(),
             self.meta_dir(),

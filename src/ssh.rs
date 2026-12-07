@@ -1,0 +1,610 @@
+//! SSH entry point for the desktop GUI (abmpt-gui).
+//!
+//! Off unless `ABMPT_SSH=on` and `data/ssh/admin_keys` holds at least one supported key
+//! (both written by setup.sh). Only public-key login with Ed25519, ECDSA P-384 or P-521;
+//! key exchange is mlkem768x25519-sha256 only, ciphers chacha20-poly1305 / aes256-gcm.
+//! After login the client opens one session channel and the `abmpt-mcp` subsystem, which
+//! carries MCP (JSON-RPC, one message per line). That channel gets the same tools as the
+//! HTTPS endpoint plus token management (`token_*`), which the HTTPS endpoint never has.
+//! Shell, exec, pty and forwarding are refused.
+
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail};
+use http::request::Parts;
+use rand::RngCore;
+use rmcp::{
+    ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
+    model::{CallToolRequestParams, CallToolResponse, ListToolsResult, PaginatedRequestParams, ServerConfig},
+    service::RequestContext,
+};
+use russh::{
+    Channel, ChannelId, MethodKind, Preferred, cipher, compression, kex,
+    keys::{
+        Algorithm, EcdsaCurve, HashAlg, PrivateKey, PublicKey,
+        ssh_key::{LineEnding, private::Ed25519Keypair},
+    },
+    mac,
+    server::{self, Auth, ChannelOpenHandle, Msg, PublicKeyOffer, Session, VerifiedPublicKey},
+};
+use tokio::{net::TcpListener, sync::Semaphore};
+
+use crate::{audit::Audit, auth::{Agent, TokenStore}, instance::Manager, mcp::AbmptMcp};
+
+/// Subsystem name the GUI requests.
+pub const SUBSYSTEM: &str = "abmpt-mcp";
+const MAX_CONNECTIONS: usize = 8;
+const MAX_KEYS_FILE: u64 = 1024 * 1024;
+
+/// Algorithms offered: post-quantum hybrid key exchange only, AEAD ciphers only, no
+/// compression. Strict kex (Terrapin) and ext-info are protocol extensions, not algorithms.
+pub fn preferred() -> Preferred {
+    Preferred {
+        kex: Cow::Borrowed(&[
+            kex::MLKEM768X25519_SHA256,
+            kex::EXTENSION_SUPPORT_AS_SERVER,
+            kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+        ]),
+        host_key_certificates: Cow::Borrowed(&[]),
+        key: Cow::Borrowed(&[Algorithm::Ed25519]),
+        cipher: Cow::Borrowed(&[cipher::CHACHA20_POLY1305, cipher::AES_256_GCM]),
+        // Not used with the AEAD ciphers above; listed because the field must not be empty.
+        mac: Cow::Borrowed(&[mac::HMAC_SHA512_ETM, mac::HMAC_SHA256_ETM]),
+        compression: Cow::Borrowed(&[compression::NONE]),
+    }
+}
+
+/// Client keys accepted for login.
+pub fn is_supported(key: &PublicKey) -> bool {
+    matches!(
+        key.algorithm(),
+        Algorithm::Ed25519
+            | Algorithm::Ecdsa { curve: EcdsaCurve::NistP384 }
+            | Algorithm::Ecdsa { curve: EcdsaCurve::NistP521 }
+    )
+}
+
+pub fn fingerprint(key: &PublicKey) -> String {
+    key.fingerprint(HashAlg::Sha256).to_string()
+}
+
+/// One admin key from `admin_keys`.
+#[derive(Debug, Clone)]
+pub struct AdminKey {
+    pub key: PublicKey,
+    /// Audit identity: `ssh:<comment>`, or `ssh:<fingerprint prefix>` without a comment.
+    pub agent: String,
+}
+
+/// Parse a file in authorized_keys format. Options before the key type (from=, command=…)
+/// are ignored: setup.sh strips them and warns. Unsupported or broken lines are skipped.
+pub fn parse_admin_keys(text: &str) -> Vec<AdminKey> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|line| {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let start = tokens
+                .iter()
+                .position(|t| t.starts_with("ssh-") || t.starts_with("ecdsa-") || t.starts_with("sk-"))?;
+            let key = PublicKey::from_openssh(&tokens[start..].join(" ")).ok()?;
+            if !is_supported(&key) {
+                return None;
+            }
+            let comment: String = key
+                .comment()
+                .as_str_lossy()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(64)
+                .collect();
+            let agent = if comment.trim().is_empty() {
+                let fp = fingerprint(&key);
+                format!("ssh:{}", &fp[..fp.len().min(19)])
+            } else {
+                format!("ssh:{}", comment.trim())
+            };
+            Some(AdminKey { key, agent })
+        })
+        .collect()
+}
+
+fn read_admin_keys(path: &Path) -> Vec<AdminKey> {
+    let read = || -> Result<String> {
+        let len = std::fs::metadata(path)?.len();
+        if len > MAX_KEYS_FILE {
+            bail!("larger than 1 MB");
+        }
+        Ok(std::fs::read_to_string(path)?)
+    };
+    match read() {
+        Ok(t) => parse_admin_keys(&t),
+        Err(e) => {
+            if path.exists() {
+                tracing::error!("cannot read {}: {e:#}", path.display());
+            }
+            Vec::new()
+        }
+    }
+}
+
+/// The host key, created on first start (Ed25519, OpenSSH format, mode 0600).
+pub fn load_or_create_host_key(path: &Path) -> Result<PrivateKey> {
+    if !path.exists() {
+        let mut seed = [0u8; 32];
+        rand::rng().fill_bytes(&mut seed);
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
+        let text = key.to_openssh(LineEnding::LF).context("encode SSH host key")?;
+        crate::util::write_private(path, text.as_bytes())?;
+        tracing::info!("generated a new SSH host key at {}", path.display());
+    }
+    let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    let key = PrivateKey::from_openssh(text.as_bytes()).with_context(|| format!("parse {}", path.display()))?;
+    if key.is_encrypted() || key.algorithm() != Algorithm::Ed25519 {
+        bail!("{} must be an unencrypted Ed25519 key", path.display());
+    }
+    Ok(key)
+}
+
+pub struct SshService {
+    pub listen: SocketAddr,
+    pub keys_file: PathBuf,
+    pub host_key_file: PathBuf,
+    pub mgr: Arc<Manager>,
+    pub audit: Arc<Audit>,
+    pub tokens: Arc<TokenStore>,
+}
+
+impl SshService {
+    /// Start listening when admin keys exist (returns the bound address); otherwise log why not.
+    pub async fn spawn(self) -> Result<Option<SocketAddr>> {
+        let keys = read_admin_keys(&self.keys_file);
+        if keys.is_empty() {
+            tracing::warn!(
+                "ABMPT_SSH is on but {} has no supported admin key (Ed25519, ECDSA P-384/P-521): \
+                 the SSH port stays closed. Add a key with setup.sh.",
+                self.keys_file.display()
+            );
+            return Ok(None);
+        }
+        let host_key = load_or_create_host_key(&self.host_key_file)?;
+        let fp = fingerprint(host_key.public_key());
+        let config = Arc::new(server::Config {
+            methods: (&[MethodKind::PublicKey][..]).into(),
+            keys: vec![host_key],
+            preferred: preferred(),
+            auth_rejection_time: Duration::from_secs(1),
+            auth_rejection_time_initial: Some(Duration::from_millis(50)),
+            max_auth_attempts: 3,
+            inactivity_timeout: Some(Duration::from_secs(900)),
+            keepalive_interval: Some(Duration::from_secs(60)),
+            nodelay: true,
+            ..Default::default()
+        });
+        let listener = TcpListener::bind(self.listen)
+            .await
+            .with_context(|| format!("SSH: cannot listen on {}", self.listen))?;
+        let addr = listener.local_addr()?;
+        tracing::info!("SSH (GUI) listening on {addr} with {} admin key(s); host key {fp}", keys.len());
+        let svc = Arc::new(self);
+        tokio::spawn(async move { svc.accept_loop(listener, config).await });
+        Ok(Some(addr))
+    }
+
+    async fn accept_loop(self: Arc<Self>, listener: TcpListener, config: Arc<server::Config>) {
+        let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        loop {
+            let (socket, peer) = match listener.accept().await {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!("SSH accept failed: {e}");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
+            };
+            let Ok(permit) = slots.clone().try_acquire_owned() else {
+                tracing::warn!(%peer, "SSH: too many connections; refused");
+                continue;
+            };
+            let _ = socket.set_nodelay(true);
+            let handler = Conn {
+                svc: self.clone(),
+                peer,
+                agent: None,
+                pending: HashMap::new(),
+                started: false,
+            };
+            let config = config.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                match server::run_stream(config, socket, handler).await {
+                    Ok(running) => {
+                        if let Err(e) = running.await {
+                            tracing::debug!(%peer, "SSH connection ended: {e:#}");
+                        }
+                    }
+                    Err(e) => tracing::info!(%peer, "SSH handshake failed: {e:#}"),
+                }
+            });
+        }
+    }
+
+    /// The admin key matching `key`, read from the file on every login so setup.sh changes
+    /// apply without a restart.
+    fn find(&self, key: &PublicKey) -> Option<AdminKey> {
+        if !is_supported(key) {
+            return None;
+        }
+        read_admin_keys(&self.keys_file).into_iter().find(|a| a.key.key_data() == key.key_data())
+    }
+}
+
+struct Conn {
+    svc: Arc<SshService>,
+    peer: SocketAddr,
+    agent: Option<String>,
+    pending: HashMap<ChannelId, Channel<Msg>>,
+    started: bool,
+}
+
+impl Conn {
+    fn deny(&self, channel: ChannelId, session: &mut Session, what: &str) -> anyhow::Result<()> {
+        tracing::warn!(peer = %self.peer, "SSH: refused {what} request");
+        session.channel_failure(channel)?;
+        session.close(channel)?;
+        Ok(())
+    }
+}
+
+impl server::Handler for Conn {
+    type Error = anyhow::Error;
+
+    async fn auth_publickey_offered(&mut self, _user: &str, offer: PublicKeyOffer<'_>) -> Result<Auth, Self::Error> {
+        Ok(if self.svc.find(offer.public_key).is_some() { Auth::Accept } else { Auth::reject() })
+    }
+
+    async fn auth_publickey(&mut self, _user: &str, key: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
+        match self.svc.find(key.public_key) {
+            Some(a) => {
+                tracing::info!(peer = %self.peer, agent = %a.agent, "SSH login");
+                self.agent = Some(a.agent);
+                Ok(Auth::Accept)
+            }
+            None => {
+                tracing::warn!(peer = %self.peer, fp = %fingerprint(key.public_key), "SSH key rejected");
+                Ok(Auth::reject())
+            }
+        }
+    }
+
+    async fn channel_open_session(
+        &mut self,
+        channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        // One channel per connection.
+        if self.agent.is_none() || self.started || !self.pending.is_empty() {
+            drop(reply); // not answered = refused
+            return Ok(());
+        }
+        self.pending.insert(channel.id(), channel);
+        reply.accept().await;
+        Ok(())
+    }
+
+    async fn subsystem_request(&mut self, id: ChannelId, name: &str, session: &mut Session) -> Result<(), Self::Error> {
+        let (Some(agent), Some(channel)) = (self.agent.clone(), self.pending.remove(&id)) else {
+            return self.deny(id, session, "subsystem");
+        };
+        if name != SUBSYSTEM {
+            return self.deny(id, session, "unknown subsystem");
+        }
+        self.started = true;
+        session.channel_success(id)?;
+        let svc = self.svc.clone();
+        let peer = self.peer;
+        tokio::spawn(async move {
+            let mcp = SshMcp::new(
+                AbmptMcp::new_admin(svc.mgr.clone(), svc.audit.clone(), svc.tokens.clone()),
+                &agent,
+            );
+            match mcp.serve(channel.into_stream()).await {
+                Ok(running) => {
+                    let _ = running.waiting().await;
+                }
+                Err(e) => tracing::info!(%peer, "SSH MCP session failed to start: {e}"),
+            }
+            tracing::info!(%peer, %agent, "SSH session closed");
+        });
+        Ok(())
+    }
+
+    async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
+        self.deny(channel, session, "shell")
+    }
+
+    async fn exec_request(&mut self, channel: ChannelId, _data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
+        self.deny(channel, session, "exec")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn pty_request(
+        &mut self,
+        channel: ChannelId,
+        _term: &str,
+        _col_width: u32,
+        _row_height: u32,
+        _pix_width: u32,
+        _pix_height: u32,
+        _modes: &[(russh::Pty, u32)],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.deny(channel, session, "pty")
+    }
+
+    async fn tcpip_forward(&mut self, _address: &str, _port: &mut u32, _session: &mut Session) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+}
+
+/// The MCP tools read the caller from the HTTP request parts (`Extension<Parts>`). Over SSH
+/// there is no HTTP request, so this wrapper supplies parts that carry the SSH identity.
+#[derive(Clone)]
+struct SshMcp {
+    inner: AbmptMcp,
+    parts: Parts,
+}
+
+impl SshMcp {
+    fn new(inner: AbmptMcp, agent: &str) -> Self {
+        let (mut parts, ()) = http::Request::new(()).into_parts();
+        parts.extensions.insert(Agent(agent.to_string()));
+        Self { inner, parts }
+    }
+}
+
+impl ServerHandler for SshMcp {
+    fn get_info(&self) -> ServerConfig {
+        self.inner.get_info()
+    }
+
+    async fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        self.inner.list_tools(request, context).await
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        mut context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        context.extensions.insert(self.parts.clone());
+        self.inner.call_tool(request, context).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ED: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl paul@desk";
+
+    #[test]
+    fn admin_keys_parse_options_comments_and_types() {
+        let text = format!(
+            "# comment\n\nfrom=\"10.0.0.0/8\",no-pty {ED}\n\
+             ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQC0 rsa-key\nnot a key\n"
+        );
+        let keys = parse_admin_keys(&text);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].agent, "ssh:paul@desk");
+    }
+
+    #[test]
+    fn agent_without_comment_uses_fingerprint() {
+        let line = ED.rsplit_once(' ').unwrap().0;
+        let keys = parse_admin_keys(line);
+        assert!(keys[0].agent.starts_with("ssh:SHA256:"), "{}", keys[0].agent);
+        // Token names never contain ':', so an SSH identity can never be mistaken for a token.
+        assert!(crate::util::validate_name("token", "ssh:x").is_err());
+    }
+
+    #[test]
+    fn host_key_created_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("host_ed25519");
+        let a = load_or_create_host_key(&p).unwrap();
+        let b = load_or_create_host_key(&p).unwrap();
+        assert_eq!(fingerprint(a.public_key()), fingerprint(b.public_key()));
+    }
+
+    /// A config like the one setup.sh produces, rooted in `dir`.
+    fn test_config(dir: &Path) -> crate::config::Config {
+        // The Modrinth client (reqwest) needs a process-wide rustls provider, as in main.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::config::Config {
+            data_dir: dir.to_path_buf(),
+            listen: "127.0.0.1:3307".parse().unwrap(),
+            game_port_min: 65000,
+            game_port_max: 65010,
+            rcon_port_base: 35000,
+            tls_enabled: true,
+            tls_sans: vec!["localhost".into(), "192.168.1.10".into()],
+            javas: [("25".to_string(), PathBuf::from("java"))].into(),
+            default_java: "25".into(),
+            boot_timeout: Duration::from_secs(60),
+            stop_timeout: Duration::from_secs(10),
+            autostart_delay: Duration::from_secs(1),
+            max_upload_bytes: 1 << 20,
+            eula_accepted: true,
+            eula_accepted_at: "test".into(),
+            ssh_enabled: true,
+            ssh_listen: "127.0.0.1:0".parse().unwrap(),
+        }
+    }
+
+    struct Client {
+        seen: Arc<std::sync::Mutex<Option<String>>>,
+    }
+
+    impl russh::client::Handler for Client {
+        type Error = russh::Error;
+        async fn check_server_key(&mut self, key: &russh::keys::PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+            if let russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } = key {
+                *self.seen.lock().unwrap() = Some(fingerprint(key));
+            }
+            Ok(true)
+        }
+    }
+
+    fn client_config(kex: &'static [kex::Name]) -> Arc<russh::client::Config> {
+        Arc::new(russh::client::Config {
+            preferred: Preferred { kex: Cow::Borrowed(kex), ..Preferred::DEFAULT },
+            ..Default::default()
+        })
+    }
+
+    async fn start(dir: &Path, admin_line: &str) -> (SocketAddr, Arc<Audit>) {
+        let cfg = test_config(dir);
+        let paths = cfg.paths();
+        let mgr = Manager::new(cfg, crate::redact::Redactor::default()).unwrap();
+        std::fs::write(paths.ssh_dir().join("admin_keys"), admin_line).unwrap();
+        let audit = Arc::new(Audit::new(paths.audit_file(), crate::redact::Redactor::default()));
+        let addr = SshService {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            keys_file: paths.ssh_dir().join("admin_keys"),
+            host_key_file: paths.ssh_dir().join("host_ed25519"),
+            mgr,
+            audit: audit.clone(),
+            tokens: Arc::new(TokenStore::new(paths.tokens_file())),
+        }
+        .spawn()
+        .await
+        .unwrap()
+        .expect("listening");
+        (addr, audit)
+    }
+
+    fn new_key(comment: &str) -> PrivateKey {
+        let mut seed = [0u8; 32];
+        rand::rng().fill_bytes(&mut seed);
+        let mut k = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
+        k.set_comment(comment);
+        k
+    }
+
+    #[tokio::test]
+    async fn gui_session_over_ssh_gets_token_tools() {
+        use rmcp::ServiceExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let key = new_key("tester@pc");
+        let line = key.public_key().to_openssh().unwrap();
+        let (addr, _audit) = start(dir.path(), &line).await;
+
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let mut h = russh::client::connect(
+            client_config(&[kex::MLKEM768X25519_SHA256, kex::EXTENSION_SUPPORT_AS_CLIENT, kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT]),
+            addr,
+            Client { seen: seen.clone() },
+        )
+        .await
+        .unwrap();
+        assert!(seen.lock().unwrap().as_deref().unwrap().starts_with("SHA256:"));
+        let auth = h
+            .authenticate_publickey("abmpt", russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), None))
+            .await
+            .unwrap();
+        assert!(auth.success());
+        let ch = h.channel_open_session().await.unwrap();
+        ch.request_subsystem(true, SUBSYSTEM).await.unwrap();
+        let client = ().serve(ch.into_stream()).await.unwrap();
+
+        let tools = client.list_all_tools().await.unwrap();
+        let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+        for t in ["instance_list", "token_list", "token_create", "token_revoke"] {
+            assert!(names.iter().any(|n| n == t), "{t} missing from {names:?}");
+        }
+
+        let call = |name: &'static str, args: serde_json::Value| {
+            let mut p = rmcp::model::CallToolRequestParams::new(name);
+            p.arguments = args.as_object().cloned();
+            p
+        };
+        let r = client.call_tool(call("token_create", serde_json::json!({"name": "ai1"}))).await.unwrap();
+        let text = serde_json::to_string(&r).unwrap();
+        assert!(text.contains("abmpt_"), "{text}");
+        assert!(text.contains("https://192.168.1.10:3307/mcp"), "{text}");
+        let r = client.call_tool(call("token_list", serde_json::json!({}))).await.unwrap();
+        assert!(serde_json::to_string(&r).unwrap().contains("ai1"));
+        client.call_tool(call("instance_list", serde_json::json!({}))).await.unwrap();
+
+        let log = std::fs::read_to_string(dir.path().join("audit").join("audit.jsonl")).unwrap();
+        assert!(log.contains("\"agent\":\"ssh:tester@pc\"") && log.contains("token_create"), "{log}");
+        assert!(!log.contains("abmpt_"), "token leaked into the audit log");
+        assert!(!log.contains("instance_list"), "GUI polling must not be audited");
+        let _ = client.cancel().await;
+    }
+
+    #[tokio::test]
+    async fn https_tool_set_has_no_token_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = test_config(dir.path());
+        let paths = cfg.paths();
+        let mgr = Manager::new(cfg, crate::redact::Redactor::default()).unwrap();
+        let audit = Arc::new(Audit::new(paths.audit_file(), crate::redact::Redactor::default()));
+        let names = AbmptMcp::new(mgr, audit).tool_names();
+        assert!(names.iter().any(|n| n == "instance_list"));
+        assert!(!names.iter().any(|n| n.starts_with("token_")), "{names:?}");
+    }
+
+    #[tokio::test]
+    async fn rejects_unknown_key_and_classic_kex() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = new_key("admin");
+        let (addr, _) = start(dir.path(), &key.public_key().to_openssh().unwrap()).await;
+        let seen = Arc::new(std::sync::Mutex::new(None));
+
+        // Without ML-KEM the handshake fails.
+        let r = russh::client::connect(
+            client_config(&[kex::CURVE25519, kex::EXTENSION_SUPPORT_AS_CLIENT]),
+            addr,
+            Client { seen: seen.clone() },
+        )
+        .await;
+        assert!(r.is_err());
+
+        // A key that is not in admin_keys is refused.
+        let mut h = russh::client::connect(
+            client_config(&[kex::MLKEM768X25519_SHA256, kex::EXTENSION_SUPPORT_AS_CLIENT]),
+            addr,
+            Client { seen },
+        )
+        .await
+        .unwrap();
+        let other = new_key("intruder");
+        let auth = h
+            .authenticate_publickey("abmpt", russh::keys::PrivateKeyWithHashAlg::new(Arc::new(other), None))
+            .await
+            .unwrap();
+        assert!(!auth.success());
+    }
+
+    #[test]
+    fn only_pq_kex_and_aead() {
+        let p = preferred();
+        assert_eq!(p.kex[0], kex::MLKEM768X25519_SHA256);
+        assert!(!p.kex.contains(&kex::CURVE25519));
+        assert_eq!(&p.cipher[..], &[cipher::CHACHA20_POLY1305, cipher::AES_256_GCM]);
+    }
+}

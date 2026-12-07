@@ -189,6 +189,19 @@ pub async fn serve(cfg: Config) -> Result<()> {
     mgr.uploads.cleanup();
     mgr.downloads.cleanup();
 
+    if cfg.ssh_enabled {
+        crate::ssh::SshService {
+            listen: cfg.ssh_listen,
+            keys_file: paths.ssh_dir().join("admin_keys"),
+            host_key_file: paths.ssh_dir().join("host_ed25519"),
+            mgr: mgr.clone(),
+            audit: audit.clone(),
+            tokens: tokens.clone(),
+        }
+        .spawn()
+        .await?;
+    }
+
     let mcp_cfg = StreamableHttpServerConfig::default()
         .with_allowed_hosts(cfg.tls_sans.clone())
         .with_sse_keep_alive(Some(Duration::from_secs(15)));
@@ -198,9 +211,6 @@ pub async fn serve(cfg: Config) -> Result<()> {
         Arc::new(LocalSessionManager::default()),
         mcp_cfg,
     );
-
-    #[cfg(unix)]
-    spawn_admin_socket(paths.admin_socket(), mgr.clone(), audit.clone())?;
 
     let state = AppState {
         mgr: mgr.clone(),
@@ -276,43 +286,6 @@ pub async fn serve(cfg: Config) -> Result<()> {
     // In case the server ended for another reason, never leave servers running unsaved.
     mgr.shutdown_all().await;
     tracing::info!("bye");
-    Ok(())
-}
-
-/// MCP over a Unix socket inside the data directory, for `abmpt tui`. No token: only processes
-/// running as the service user in the container can open it (socket mode 0600, data dir 0700).
-/// Requests are attributed to agent `human:tui` (contains ':', so no token name can match).
-#[cfg(unix)]
-fn spawn_admin_socket(path: std::path::PathBuf, mgr: Arc<Manager>, audit: Arc<Audit>) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let _ = std::fs::remove_file(&path);
-    let listener = tokio::net::UnixListener::bind(&path)
-        .with_context(|| format!("bind admin socket {}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-
-    let cfg = StreamableHttpServerConfig::default()
-        .with_allowed_hosts(vec!["localhost".to_string()])
-        .with_sse_keep_alive(Some(Duration::from_secs(15)));
-    let mcp = StreamableHttpService::new(
-        move || Ok(AbmptMcp::new(mgr.clone(), audit.clone())),
-        Arc::new(LocalSessionManager::default()),
-        cfg,
-    );
-    let app = Router::new()
-        .nest_service("/mcp", mcp)
-        .layer(middleware::from_fn(
-            |mut req: axum::extract::Request, next: middleware::Next| async move {
-                req.extensions_mut().insert(Agent(crate::mcp::TUI_AGENT.to_string()));
-                next.run(req).await
-            },
-        ));
-    tracing::info!("admin socket for `abmpt tui`: {}", path.display());
-    tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, app).await {
-            tracing::error!("admin socket failed: {e}");
-        }
-    });
     Ok(())
 }
 

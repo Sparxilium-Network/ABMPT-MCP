@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::{
     audit::Audit,
-    auth::Agent,
+    auth::{Agent, TokenStore},
     instance::{Dimension, Instance, Manager},
     logs::Level,
 };
@@ -24,7 +24,8 @@ use crate::{
 pub struct AbmptMcp {
     mgr: Arc<Manager>,
     audit: Arc<Audit>,
-    #[allow(dead_code, reason = "used by the tool_handler macro")]
+    /// Set only for the SSH (GUI) channel, together with the token_* tools.
+    tokens: Option<Arc<TokenStore>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -219,32 +220,63 @@ pub struct FileEditArg {
 
 // ------------------------------------------------------------------ helpers
 
-/// Agent name of the TUI (admin socket); see server::spawn_admin_socket.
-pub const TUI_AGENT: &str = "human:tui";
-
-/// Request header the desktop GUI (abmpt-gui) sends on every call.
-pub const CLIENT_HEADER: &str = "x-abmpt-client";
-
-/// Read-only tools the TUI and the GUI call periodically; not written to the audit log for them.
+/// Read-only tools the GUI calls periodically; not written to the audit log for it.
 const POLL_UNAUDITED: &[&str] = &["instance_list", "instance_get", "logs_tail", "plugin_list", "instance_stats"];
 
-/// The TUI (admin socket) or the GUI (CLIENT_HEADER: gui). Only decides whether polling
-/// is audited; the GUI still needs a token like any other client.
-fn is_polling_client(agent: &str, parts: &Parts) -> bool {
-    agent == TUI_AGENT
-        || parts
-            .headers
-            .get(CLIENT_HEADER)
-            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"gui"))
+/// The GUI, which reaches the service only over SSH (agent `ssh:...`). Token names cannot
+/// contain ':', so no token holder matches.
+fn is_polling_client(agent: &str) -> bool {
+    agent.starts_with("ssh:")
 }
 
 impl AbmptMcp {
+    /// The HTTPS endpoint (AI agents with tokens).
     pub fn new(mgr: Arc<Manager>, audit: Arc<Audit>) -> Self {
         Self {
             mgr,
             audit,
+            tokens: None,
             tool_router: Self::tool_router(),
         }
+    }
+
+    /// The SSH channel (GUI with an admin key): every tool plus token management.
+    pub fn new_admin(mgr: Arc<Manager>, audit: Arc<Audit>, tokens: Arc<TokenStore>) -> Self {
+        Self {
+            mgr,
+            audit,
+            tokens: Some(tokens),
+            tool_router: Self::tool_router() + Self::admin_tool_router(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn tool_names(&self) -> Vec<String> {
+        self.tool_router.list_all().into_iter().map(|t| t.name.to_string()).collect()
+    }
+
+    fn token_store(&self) -> Result<&TokenStore, String> {
+        self.tokens.as_deref().ok_or_else(|| "token management is only available to the GUI over SSH".to_string())
+    }
+
+    /// MCP client entry for a new token, like the one setup.sh prints.
+    fn mcp_entry(&self, token: &str) -> Value {
+        let c = &self.mgr.cfg;
+        let host = c
+            .tls_sans
+            .iter()
+            .find(|h| !matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1"))
+            .cloned()
+            .unwrap_or_else(|| "localhost".into());
+        let scheme = if c.tls_enabled { "https" } else { "http" };
+        let host = if host.contains(':') { format!("[{host}]") } else { host };
+        json!({
+            "abmpt": {
+                "type": "http",
+                "url": format!("{scheme}://{host}:{}/mcp", c.listen.port()),
+                "headers": { "Authorization": format!("Bearer {token}") }
+            }
+        })
     }
 
     /// Run an operation: redact the output, record it in the audit log.
@@ -261,8 +293,8 @@ impl AbmptMcp {
             .await
             .map(|s| self.mgr.redactor.redact(&s))
             .map_err(|e| self.mgr.redactor.redact(&format!("{e:#}")));
-        // The TUI and GUI poll these every few seconds; recording them would bury real operations.
-        let poll = POLL_UNAUDITED.contains(&action) && is_polling_client(&agent, parts);
+        // The GUI polls these every few seconds; recording them would bury real operations.
+        let poll = POLL_UNAUDITED.contains(&action) && is_polling_client(&agent);
         if !poll {
             self.audit.record(&agent, instance, action, detail, &r);
         }
@@ -766,7 +798,62 @@ pub const WORKFLOW_HELP: &str = "1) upload Paper jar + core_jar_import  2) insta
 6) instance_start  7) console_command / logs_tail / plugin_deploy(restart=true) / plugin_rollback  \
 8) world_reset (instance stopped) for a fresh world  9) instance_delete when the user asks.  Velocity network: import a Velocity jar, instance_create the proxy, then instance_create each backend with proxy=<proxy>; start the backends, then the proxy; players join on the proxy game port.";
 
-#[tool_handler]
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TokenNameArg {
+    /// Token (agent) name: 1-32 chars of a-z, 0-9, '_' or '-'.
+    pub name: String,
+}
+
+/// Only on the SSH channel (see `new_admin`); the HTTPS endpoint never lists these.
+#[tool_router(router = admin_tool_router)]
+impl AbmptMcp {
+    #[tool(description = "List AI agent tokens (names and creation time; never the token itself).")]
+    async fn token_list(&self, Extension(parts): Extension<Parts>) -> Result<String, String> {
+        let store = self.token_store()?;
+        self.run(&parts, "token_list", None, json!({}), async |_| {
+            let list: Vec<Value> = store
+                .list()?
+                .into_iter()
+                .map(|t| json!({"name": t.name, "created": t.created}))
+                .collect();
+            js(&list)
+        })
+        .await
+    }
+
+    #[tool(description = "Create a token for an AI agent. The reply holds the token and a ready MCP client entry; it is shown only once and never stored in plain text.")]
+    async fn token_create(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<TokenNameArg>,
+    ) -> Result<String, String> {
+        let store = self.token_store()?;
+        let agent = agent_of(&parts);
+        let r = store.create(&a.name).map_err(|e| format!("{e:#}"));
+        // The audit log gets the outcome, never the token.
+        let logged = r.as_ref().map(|_| format!("created token '{}'", a.name)).map_err(Clone::clone);
+        self.audit.record(&agent, None, "token_create", json!({"name": a.name}), &logged);
+        let token = r?;
+        js(&json!({"name": a.name, "token": token, "mcp_entry": self.mcp_entry(&token)})).map_err(|e| e.to_string())
+    }
+
+    #[tool(description = "Revoke an AI agent's token; takes effect immediately.")]
+    async fn token_revoke(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<TokenNameArg>,
+    ) -> Result<String, String> {
+        let store = self.token_store()?;
+        self.run(&parts, "token_revoke", None, json!({"name": a.name}), async |_| {
+            store.revoke(&a.name)?;
+            Ok(format!("revoked token '{}'", a.name))
+        })
+        .await
+    }
+}
+
+// The instance's own router: the SSH channel adds the token_* tools (see new_admin).
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for AbmptMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(

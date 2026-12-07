@@ -222,8 +222,21 @@ pub struct FileEditArg {
 /// Agent name of the TUI (admin socket); see server::spawn_admin_socket.
 pub const TUI_AGENT: &str = "human:tui";
 
-/// Read-only tools the TUI calls periodically; not written to the audit log for the TUI.
-const TUI_UNAUDITED: &[&str] = &["instance_list", "instance_get", "logs_tail", "plugin_list"];
+/// Request header the desktop GUI (abmpt-gui) sends on every call.
+pub const CLIENT_HEADER: &str = "x-abmpt-client";
+
+/// Read-only tools the TUI and the GUI call periodically; not written to the audit log for them.
+const POLL_UNAUDITED: &[&str] = &["instance_list", "instance_get", "logs_tail", "plugin_list", "instance_stats"];
+
+/// The TUI (admin socket) or the GUI (CLIENT_HEADER: gui). Only decides whether polling
+/// is audited; the GUI still needs a token like any other client.
+fn is_polling_client(agent: &str, parts: &Parts) -> bool {
+    agent == TUI_AGENT
+        || parts
+            .headers
+            .get(CLIENT_HEADER)
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"gui"))
+}
 
 impl AbmptMcp {
     pub fn new(mgr: Arc<Manager>, audit: Arc<Audit>) -> Self {
@@ -248,9 +261,9 @@ impl AbmptMcp {
             .await
             .map(|s| self.mgr.redactor.redact(&s))
             .map_err(|e| self.mgr.redactor.redact(&format!("{e:#}")));
-        // The TUI polls these every few seconds; recording them would bury real operations.
-        let tui_poll = agent == TUI_AGENT && TUI_UNAUDITED.contains(&action);
-        if !tui_poll {
+        // The TUI and GUI poll these every few seconds; recording them would bury real operations.
+        let poll = POLL_UNAUDITED.contains(&action) && is_polling_client(&agent, parts);
+        if !poll {
             self.audit.record(&agent, instance, action, detail, &r);
         }
         r
@@ -363,7 +376,13 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Create a new instance. It is NOT started. A free game port is assigned automatically. The core jar decides the kind: Paper/Folia server or Velocity proxy. By default plugins are downloaded from Modrinth (version matching the core jar) into plugins/: FreedomChat + LuckPerms for Paper/Folia, Velocircon (RCON console) + LuckPerms for Velocity; pass default_plugins=[] to skip them or a subset to pick. A plugin that cannot be downloaded is reported in default_plugins[].error and the instance is still created. Paper/Folia: server.properties is created with online-mode=false, enforce-secure-profile=false and difficulty=peaceful (properties_set before first boot). Velocity: velocity.toml is created with online-mode=false; bind, modern forwarding and [servers] are managed by the service. Velocity network: create the proxy first, then each backend with proxy=<proxy name> (Paper/Folia jar); backends listen on 127.0.0.1 only, players join through the proxy game port, and the proxy picks up new or deleted backends on its next start. Start and stop each instance on its own (backends before the proxy). The Minecraft EULA is accepted automatically because the operator agreed to it when installing the service.")]
+    #[tool(description = "Resource usage: host CPU count, load average and memory, and per instance the java process CPU (% of one core since the previous call), resident memory, threads, uptime and, for running servers, TPS: tps = Paper 1/5/15-minute averages, region_tps = Folia lowest/median/highest region.")]
+    async fn instance_stats(&self, Extension(parts): Extension<Parts>) -> Result<String, String> {
+        self.run(&parts, "instance_stats", None, json!({}), async |_| js(&self.mgr.stats().await))
+            .await
+    }
+
+    #[tool(description = "Create a new instance. It is NOT started. A free game port is assigned automatically. The core jar decides the kind: Paper/Folia server or Velocity proxy. By default plugins are downloaded from Modrinth (version matching the core jar) into plugins/: FreedomChat + LuckPerms for Paper/Folia, Velocircon (RCON console) + ViaVersion + ViaBackwards + LuckPerms for Velocity; pass default_plugins=[] to skip them or a subset to pick. A plugin that cannot be downloaded is reported in default_plugins[].error and the instance is still created. Paper/Folia: server.properties is created with online-mode=false, enforce-secure-profile=false and difficulty=peaceful (properties_set before first boot). Velocity: velocity.toml is created with online-mode=false; bind, modern forwarding and [servers] are managed by the service. Velocity network: create the proxy first, then each backend with proxy=<proxy name> (Paper/Folia jar); backends listen on 127.0.0.1 only, players join through the proxy game port, and the proxy picks up new or deleted backends on its next start. Start and stop each instance on its own (backends before the proxy). The Minecraft EULA is accepted automatically because the operator agreed to it when installing the service.")]
     async fn instance_create(
         &self,
         Extension(parts): Extension<Parts>,

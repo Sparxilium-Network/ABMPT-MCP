@@ -36,6 +36,10 @@ pub struct ProcHandle {
     /// Ring buffer of the latest output lines.
     pub recent: Arc<Mutex<VecDeque<String>>>,
     pub started: Instant,
+    /// OS process id of the java process (for resource usage).
+    pub pid: Option<u32>,
+    /// Previous CPU-time sample (time taken, CPU ticks), for CPU usage between two reads.
+    pub cpu_prev: Mutex<Option<(Instant, u64)>>,
 }
 
 pub struct SpawnSpec<'a> {
@@ -119,6 +123,7 @@ impl ProcHandle {
             pump(err, ready_tx.clone(), boot_lines.clone(), recent.clone());
         }
         let stdin = child.stdin.take();
+        let pid = child.id();
 
         tokio::spawn(async move {
             let status = tokio::select! {
@@ -147,6 +152,8 @@ impl ProcHandle {
             boot_lines,
             recent,
             started: Instant::now(),
+            pid,
+            cpu_prev: Mutex::new(None),
         }))
     }
 

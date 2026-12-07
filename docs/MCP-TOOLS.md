@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`ab2b8ad`
+> 最後修改：2026-12-07 ｜ 基於 commit：`db56306`
 
 服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
@@ -77,6 +77,7 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 |---|---|---|
 | `instance_list` | — | 列出所有實例：類型（`kind`：`server` 是 Paper／Folia、`velocity` 是代理）、所屬代理（`proxy`，後端才有）或後端清單（`backends`，代理才有）、狀態、核心、遊戲埠、記憶體、是否自動啟動、線上玩家、已安裝的插件。 |
 | `instance_get` | `name` | 顯示單一實例，欄位同上。 |
+| `instance_stats` | — | 資源用量：主機的 CPU 數、負載、記憶體，以及每個實例 java 行程的 CPU（自上次呼叫以來，100% 為一個核心；開機後第一次為開機以來的平均）、常駐記憶體、執行緒數、執行時間；執行中的伺服器另有 TPS（以主控台 `tps` 取得）：Paper 為 `tps`（1／5／15 分鐘平均），Folia 為 `region_tps`（各區域 TPS 的最低／中位數／最高），Velocity 沒有。玩家數與 TPS 的 RCON 結果會保留 10 秒。 |
 | `instance_create` | `name`、`core_jar`、`memory`、`autostart`（選填，預設 false）、`default_plugins`（選填）、`proxy`（選填） | 建立實例，不會開機。核心 jar 決定類型：Paper／Folia 伺服器或 Velocity 代理。`proxy` 指定要建立在哪個代理後面，見 [Velocity 群組](#velocity-群組)。遊戲埠自動分配。預設會安裝插件並寫入預設設定，見下方說明。EULA 依安裝時操作者的同意自動接受。`memory` 例如 `2G`、`1536M`，最少 512M。 |
 | `instance_initialize` 🔒 | `name` | 開機一次再正常關機，讓伺服器與所有插件產生設定檔。期間綁定在 127.0.0.1，玩家連不進來。回傳產生的檔案與開機錯誤。部署新插件後可以再執行。實例必須是停止狀態。 |
 | `instance_update` 🔒 | `name`、`memory`、`autostart`、`core_jar`（皆選填） | 修改設定。`memory` 與 `core_jar` 需要實例停止，下次開機生效。 |

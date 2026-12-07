@@ -5,6 +5,7 @@ mod files;
 mod plugins;
 mod process;
 mod properties;
+mod stats;
 mod velocity;
 mod world;
 
@@ -12,10 +13,10 @@ pub use download::Downloads;
 pub use world::Dimension;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{Arc, LazyLock, Mutex, RwLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
@@ -284,7 +285,16 @@ pub struct Manager {
     boot_queue: tokio::sync::Mutex<()>,
     /// Serialises create/delete (name + port allocation).
     registry_lock: tokio::sync::Mutex<()>,
+    /// Recent replies of status commands (`list`, `glist`, `tps`), keyed by (instance, command).
+    status_cache: Mutex<HashMap<StatusKey, (Instant, String)>>,
 }
+
+/// (instance name, status command).
+type StatusKey = (String, &'static str);
+
+/// How long a status command reply is reused. Every RCON connection writes two lines to the
+/// server log, and the TUI and GUI poll every few seconds.
+const STATUS_CACHE_TTL: Duration = Duration::from_secs(10);
 
 static MEMORY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([1-9][0-9]{0,5})([MG])$").unwrap());
 
@@ -323,6 +333,7 @@ impl Manager {
             instances: RwLock::new(BTreeMap::new()),
             boot_queue: tokio::sync::Mutex::new(()),
             registry_lock: tokio::sync::Mutex::new(()),
+            status_cache: Mutex::new(HashMap::new()),
         };
         mgr.load()?;
         Ok(Arc::new(mgr))
@@ -430,14 +441,7 @@ impl Manager {
             Kind::Velocity if self.has_rcon_plugin(&m.name) => "glist",
             Kind::Velocity => return None,
         };
-        let out = tokio::time::timeout(
-            Duration::from_secs(3),
-            Self::rcon(&m, cmd),
-        )
-        .await
-        .ok()?
-        .ok()?;
-        let out = util::strip_colors(&out);
+        let out = self.status_rcon(&m, cmd).await?;
         let c = PLAYERS_RE.captures(&out)?;
         c.get(1).or(c.get(2)).or(c.get(3))?.as_str().parse().ok()
     }
@@ -793,6 +797,23 @@ impl Manager {
     }
 
     /// RCON command: Paper/Folia built-in RCON, or Velocircon on a proxy.
+    /// Output of a read-only status command (colors removed), reused for STATUS_CACHE_TTL.
+    /// None when RCON fails or takes longer than 3 seconds.
+    pub(super) async fn status_rcon(&self, m: &InstanceMeta, cmd: &'static str) -> Option<String> {
+        let key = (m.name.clone(), cmd);
+        if let Some((at, out)) = self.status_cache.lock().unwrap().get(&key)
+            && at.elapsed() < STATUS_CACHE_TTL
+        {
+            return Some(out.clone());
+        }
+        let out = tokio::time::timeout(Duration::from_secs(3), Self::rcon(m, cmd)).await.ok()?.ok()?;
+        let out = util::strip_colors(&out);
+        let mut c = self.status_cache.lock().unwrap();
+        c.retain(|_, (at, _)| at.elapsed() < STATUS_CACHE_TTL);
+        c.insert(key, (Instant::now(), out.clone()));
+        Some(out)
+    }
+
     async fn rcon(m: &InstanceMeta, cmd: &str) -> Result<String> {
         match m.kind {
             Kind::Server => crate::rcon::exec(m.rcon_port, &m.rcon_password, cmd).await,

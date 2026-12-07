@@ -8,7 +8,7 @@
 - **連線**：服務在 `data/admin.sock`（0600，data 為 700）開 Unix socket，掛獨立的 StreamableHttpService（allowed host 只有 localhost）。不需要 token：能 docker exec 進容器即代表已有主機權限。原本考慮的「本機 token 檔」做法因此不需要。
 - 用 rmcp 內建的 `transport-streamable-http-client-unix-socket`，當時是為了避免引入 reqwest（其預設 TLS 為 aws-lc-rs，建置較重）。之後預設插件功能仍加入了 reqwest 0.12，但只開 rustls、不帶 provider，沒有引入 aws-lc（見 `default-plugins.md`）。
 - 身分 `human:tui`（含冒號，不會與 token 名稱衝突）。
-- 稽核：實測兩分鐘輪詢就產生 93 筆唯讀紀錄，因此 TUI 的唯讀輪詢（instance_list、instance_get、logs_tail、plugin_list）不寫入稽核紀錄，其餘操作照常記錄。
+- 稽核：實測兩分鐘輪詢就產生 93 筆唯讀紀錄，因此 TUI 的唯讀輪詢（instance_list、instance_get、logs_tail、plugin_list）不寫入稽核紀錄，其餘操作照常記錄。2026-12-07 起清單改名 `POLL_UNAUDITED`，加入 `instance_stats`，也套用到桌面 GUI（見 `gui.md`）。
 - 第一版範圍：列表、開關機、重啟、初始化、log（等級篩選）、主控台、插件移除與退回、重設世界（只做完整重設）、刪除。不含上傳與設定檔編輯。重設世界與刪除需輸入實例名稱確認；插件移除／退回按 y 確認。
 
 ## 驗證（真實容器，tmux 模擬終端機）

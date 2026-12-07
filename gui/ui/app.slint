@@ -2,8 +2,13 @@ import { Button, LineEdit, CheckBox, ListView, TabWidget, HorizontalBox, Vertica
 
 export struct InstRow {
     name: string,
-    // "◆" proxy, "└" backend of a proxy, "" plain server
-    marker: string,
+    // 1 = backend shown under its proxy
+    depth: int,
+    proxy: bool,
+    // proxy with backends below it / last backend of its proxy / first row of a group (separator)
+    has-children: bool,
+    last-child: bool,
+    group-start: bool,
     status: string,
     status-color: color,
     players: string,
@@ -193,7 +198,7 @@ export component AppWindow inherits Window {
             vertical-stretch: 1;
             // ------------------------------------------------------ instance list
             Rectangle {
-                width: 380px;
+                width: 390px;
                 border-width: 1px;
                 border-color: Palette.border;
                 VerticalLayout {
@@ -202,7 +207,7 @@ export component AppWindow inherits Window {
                         padding-left: 8px;
                         padding-right: 8px;
                         height: 24px;
-                        Text { text: "Instance"; width: 150px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "Instance"; width: 160px; font-weight: 700; vertical-alignment: center; }
                         Text { text: "Players"; width: 52px; font-weight: 700; vertical-alignment: center; }
                         Text { text: "CPU"; width: 52px; font-weight: 700; vertical-alignment: center; }
                         Text { text: "Memory"; width: 60px; font-weight: 700; vertical-alignment: center; }
@@ -218,19 +223,33 @@ export component AppWindow inherits Window {
                                     root.select(inst.name);
                                 }
                             }
+                            // Separator between groups; tree lines from a proxy's dot to its backends' dots.
+                            if inst.group-start: Rectangle { x: 4px; y: 0; width: parent.width - 8px; height: 1px; background: Palette.border; }
+                            if inst.has-children: Rectangle { x: 13px; y: parent.height / 2 + 5px; width: 1px; height: parent.height / 2 - 5px; background: Palette.border; }
+                            if inst.depth > 0: Rectangle { x: 13px; y: 0; width: 1px; height: inst.last-child ? parent.height / 2 : parent.height; background: Palette.border; }
+                            if inst.depth > 0: Rectangle { x: 13px; y: parent.height / 2; width: 17px; height: 1px; background: Palette.border; }
                             HorizontalLayout {
                                 padding-left: 8px;
                                 padding-right: 8px;
                                 spacing: 0px;
                                 HorizontalLayout {
-                                    width: 150px;
+                                    width: 160px;
                                     spacing: 6px;
-                                    Text { text: inst.marker; width: 12px; vertical-alignment: center; }
+                                    padding-left: inst.depth * 22px;
                                     Dot { background: inst.status-color; y: (parent.height - self.height) / 2; }
                                     VerticalLayout {
                                         alignment: center;
-                                        Text { text: inst.name; overflow: elide; }
-                                        Text { text: inst.status; font-size: 10px; color: inst.status-color; overflow: elide; }
+                                        Text { text: inst.name; overflow: elide; font-weight: inst.proxy ? 700 : 400; }
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            if inst.proxy: Rectangle {
+                                                width: 36px;
+                                                border-radius: 3px;
+                                                background: #7a5cc0;
+                                                Text { text: "PROXY"; font-size: 9px; font-weight: 700; color: white; }
+                                            }
+                                            Text { text: inst.status; font-size: 10px; color: inst.status-color; overflow: elide; }
+                                        }
                                     }
                                 }
                                 Text { text: inst.players; width: 52px; vertical-alignment: center; }

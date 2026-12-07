@@ -50,26 +50,39 @@ fn fmt_uptime(secs: u64) -> String {
     }
 }
 
-/// Instances in list order: each proxy followed by its backends.
+/// Position of a row in the proxy tree.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Place {
+    Top { children: bool },
+    Child { last: bool },
+}
+
+/// Instances in list order: each proxy followed by its backends, indented under it.
 pub fn rows(list: &[Value], stats: &Value) -> Vec<InstRow> {
     let name = |i: &Value| i["name"].as_str().unwrap_or("").to_string();
     let has_proxy = |i: &Value| i["proxy"].as_str().is_some_and(|p| list.iter().any(|x| x["name"] == p));
-    let mut ordered: Vec<(&Value, bool)> = Vec::new();
+    let mut ordered: Vec<(&Value, Place)> = Vec::new();
     for top in list.iter().filter(|i| !has_proxy(i)) {
-        ordered.push((top, false));
-        for b in list.iter().filter(|i| i["proxy"] == top["name"]) {
-            ordered.push((b, true));
+        let kids: Vec<&Value> = list.iter().filter(|i| i["proxy"] == top["name"]).collect();
+        ordered.push((top, Place::Top { children: !kids.is_empty() }));
+        for (n, b) in kids.iter().enumerate() {
+            ordered.push((b, Place::Child { last: n + 1 == kids.len() }));
         }
     }
     ordered
         .into_iter()
-        .map(|(i, backend)| {
+        .enumerate()
+        .map(|(idx, (i, place))| {
             let n = name(i);
             let s = stats_of(stats, &n);
             let status = i["status"].as_str().unwrap_or("?").to_string();
             let busy = i["busy"].as_str().map(|b| format!(" · {b}")).unwrap_or_default();
             InstRow {
-                marker: if backend { "└" } else if i["kind"] == "velocity" { "◆" } else { "" }.into(),
+                depth: matches!(place, Place::Child { .. }) as i32,
+                proxy: i["kind"] == "velocity",
+                has_children: place == Place::Top { children: true },
+                last_child: place == Place::Child { last: true },
+                group_start: idx > 0 && matches!(place, Place::Top { .. }),
                 status_color: status_color(&status),
                 status: format!("{status}{busy}").into(),
                 players: i["online_players"].as_u64().map(|p| p.to_string()).unwrap_or("-".into()).into(),
@@ -315,11 +328,10 @@ mod tests {
             {"name": "proxy", "kind": "velocity", "status": "running"},
         ]);
         let r = rows(list.as_array().unwrap(), &Value::Null);
-        let names: Vec<_> = r.iter().map(|r| (r.marker.to_string(), r.name.to_string())).collect();
-        assert_eq!(
-            names,
-            [("".into(), "a".into()), ("◆".into(), "proxy".into()), ("└".into(), "lobby".into())]
-        );
+        let names: Vec<_> = r.iter().map(|r| (r.name.to_string(), r.depth, r.proxy)).collect();
+        assert_eq!(names, [("a".into(), 0, false), ("proxy".into(), 0, true), ("lobby".into(), 1, false)]);
+        assert!(r[1].has_children && r[1].group_start && !r[0].group_start);
+        assert!(r[2].last_child && !r[2].group_start);
     }
 
     #[test]

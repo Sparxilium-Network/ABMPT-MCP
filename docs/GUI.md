@@ -1,12 +1,12 @@
 # 桌面 GUI（abmpt-gui）
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`2f80e53`
+> 最後修改：2026-12-08 ｜ 基於 commit：`f95fe91`
 
 `gui/` 是獨立的桌面程式（Rust + [Slint](https://slint.dev)），用來即時查看各實例的狀態，並直接輸入主控台指令。它和 AI 一樣透過 `https://<主機>:3307/mcp` 連線、使用 token，所以可以在任何一台能連到服務的電腦上執行，不需要登入主機。
 
 ## 功能
 
-- **實例列表**：狀態燈號、線上玩家、CPU、記憶體、TPS。Velocity 代理標示 `◆`，後端以 `└` 排在代理下方。
+- **實例列表**：狀態燈號、線上玩家、CPU、記憶體、TPS。Velocity 代理以粗體和紫色 `PROXY` 標籤標示，後端縮排在代理下方並以樹狀線相連，各組之間有分隔線。
 - **主控台**：即時 log（警告黃色、錯誤紅色，可關閉自動捲動）、輸入主控台指令（Enter 送出），指令輸出另外顯示在下方的「Command results」。Paper 每次 RCON 連線都會寫兩行 `Thread RCON Client … started／shutting down`，服務讀取玩家數與 TPS 時也會產生，預設隱藏（取消勾選「Hide RCON connection lines」即可顯示）。指令透過 `console_command` 執行，限制與 AI 相同（不能用 `stop`／`restart`，Velocity 需要 Velocircon）。
 - **狀態**：CPU、記憶體（紅線為 `-Xmx`，java 行程的常駐記憶體通常會超過它）、TPS、線上玩家的趨勢圖（最近 6 分鐘，每 3 秒一點；Paper 為 1 分鐘平均，Folia 為各區域 TPS 的中位數，Velocity 沒有 TPS），以及核心 jar、埠、記憶體設定、Java、執行時間、PID、執行緒數、最後一次結束原因等資訊。
 - **插件**：已安裝插件的名稱、版本與檔名。

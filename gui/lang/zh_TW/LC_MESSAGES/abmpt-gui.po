@@ -256,3 +256,70 @@ msgstr "信任並連線"
 
 msgid "Trust the new key"
 msgstr "信任新金鑰"
+
+# ---------------------------------------------------------------- plugins and config files
+msgid "Uploading, removing and rolling back take effect at the next restart."
+msgstr "上傳、移除與退回都在下次重新啟動後生效。"
+
+msgid "Upload plugin…"
+msgstr "上傳插件…"
+
+msgid "Plugin"
+msgstr "插件"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "File"
+msgstr "檔案"
+
+msgid "Config"
+msgstr "設定檔"
+
+msgid "Roll back…"
+msgstr "退回…"
+
+msgid "Remove…"
+msgstr "移除…"
+
+msgid "No plugins installed."
+msgstr "沒有安裝任何插件。"
+
+msgid "Config files"
+msgstr "設定檔"
+
+msgid "Folder (empty = whole instance)"
+msgstr "資料夾（空白 = 整個實例）"
+
+msgid "List"
+msgstr "列出"
+
+msgid "Choose a file on the left."
+msgstr "請在左邊選擇檔案。"
+
+msgid "Reload"
+msgstr "重新讀取"
+
+msgid "Save"
+msgstr "儲存"
+
+msgid "Passwords and tokens show as __ABMPT_REDACTED__: leave those lines as they are to keep the stored value. The previous version is backed up on save."
+msgstr "密碼與 token 會顯示為 __ABMPT_REDACTED__：這些行保持原樣就會保留原本的值。儲存時會備份舊版。"
+
+msgid "Remove the plugin '{}' from '{}'? The jar is kept as a backup and its config folder stays. It unloads at the next restart."
+msgstr "要移除插件「{}」（實例「{}」）嗎？jar 會保留為備份，設定資料夾不動。下次重新啟動後才會卸載。"
+
+msgid "Roll '{}' back to its previous version? The current jar becomes the backup. It applies at the next restart."
+msgstr "要把「{}」退回上一版嗎？目前的 jar 會變成備份。下次重新啟動後生效。"
+
+msgid "Discard the unsaved changes to '{}'?"
+msgstr "要捨棄「{}」未儲存的變更嗎？"
+
+msgid "Remove"
+msgstr "移除"
+
+msgid "Roll back"
+msgstr "退回"
+
+msgid "Discard"
+msgstr "捨棄"

@@ -4,7 +4,7 @@ use serde_json::Value;
 use slint::Color;
 
 use crate::{
-    Chart, Fact, Hist, InstRow, LogLine,
+    Chart, Fact, FileRow, Hist, InstRow, LogLine, PluginRow,
     i18n::{tr, trf},
 };
 
@@ -148,21 +148,89 @@ pub fn facts(d: &Value, s: Option<&Value>) -> Vec<Fact> {
     f
 }
 
-pub fn plugins(d: &Value) -> Vec<Fact> {
-    d["plugins"]
+/// Rows of the Plugins tab from `plugin_list` (installed jars and their backups).
+pub fn plugin_rows(v: &Value) -> Vec<PluginRow> {
+    let backups = |name: &str| {
+        v["backups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|b| b["plugin"] == name)
+            .and_then(|b| b["backups"].as_array())
+            .map_or(0, Vec::len)
+    };
+    v["installed"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|p| Fact {
-            key: p["name"].as_str().unwrap_or("?").into(),
-            value: format!(
-                "{}   {}",
-                p["version"].as_str().unwrap_or(tr("(no version)")),
-                p["file"].as_str().unwrap_or("")
-            )
-            .into(),
+        .map(|p| {
+            let name = p["name"].as_str().unwrap_or("?");
+            PluginRow {
+                name: name.into(),
+                version: p["version"].as_str().unwrap_or(tr("(no version)")).into(),
+                file: p["file"].as_str().unwrap_or("").into(),
+                backups: backups(name) as i32,
+            }
         })
         .collect()
+}
+
+/// Status line after `plugin_deploy` (always without restart).
+pub fn deploy_summary(name: &str, v: &Value) -> String {
+    let plugin = v["plugin"].as_str().unwrap_or("?");
+    let version = v["version"].as_str().unwrap_or("");
+    let mut t = trf("Deployed {} {} to '{}'. It loads at the next restart.", &[&plugin, &version, &name]);
+    let replaced: Vec<&str> = v["replaced"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !replaced.is_empty() {
+        t.push(' ');
+        t.push_str(&trf("Replaced {} (kept as a backup).", &[&replaced.join(", ")]));
+    }
+    t
+}
+
+/// `file_read` puts a note above a file with masked values; the editor shows the file without
+/// it (the hint under the editor says the same). The service also drops it on write.
+pub fn strip_read_note(text: String) -> String {
+    match text.split_once('\n') {
+        Some((first, rest)) if first.starts_with("# [abmpt] ") && first.contains("__ABMPT_REDACTED__") => rest.to_string(),
+        _ => text,
+    }
+}
+
+/// Text files the service lets you edit (same list as the service's file_write).
+const CONFIG_EXTS: &[&str] = &[
+    "yml", "yaml", "json", "json5", "properties", "toml", "conf", "hocon", "cfg", "ini", "txt", "xml", "lang", "csv",
+];
+
+pub fn is_config_file(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, x)| CONFIG_EXTS.contains(&x.to_ascii_lowercase().as_str()))
+}
+
+fn fmt_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
+    }
+}
+
+/// Editable files from a `file_list` reply: entries look like `path  (123 bytes)` for files
+/// and `path/` for folders. Returns the rows and whether the listing was cut short.
+pub fn file_rows(v: &Value) -> (Vec<FileRow>, bool) {
+    let rows = v["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let (path, rest) = e.as_str()?.rsplit_once("  (")?;
+            let bytes: u64 = rest.strip_suffix(" bytes)")?.parse().ok()?;
+            is_config_file(path).then(|| FileRow { path: path.into(), size: fmt_size(bytes).into() })
+        })
+        .collect();
+    (rows, v["truncated"].as_bool().unwrap_or(false))
 }
 
 /// SVG path through `v` scaled to 0..max, newest point at the right edge of a 120 x 100 box.
@@ -324,6 +392,43 @@ pub fn action_summary(action: &str, name: &str, r: Result<String, String>) -> St
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn plugin_rows_count_backups() {
+        let v = json!({
+            "installed": [{"name": "LuckPerms", "version": "5.4", "file": "LuckPerms.jar"}, {"name": "X", "file": "x.jar"}],
+            "backups": [{"plugin": "LuckPerms", "backups": ["a.jar", "b.jar"]}, {"plugin": "X", "backups": []}],
+        });
+        let r = plugin_rows(&v);
+        assert_eq!((r[0].name.as_str(), r[0].backups), ("LuckPerms", 2));
+        assert_eq!(r[1].backups, 0);
+        assert_eq!(r[1].version.as_str(), "(no version)");
+    }
+
+    #[test]
+    fn read_note_stripped() {
+        let t = "# [abmpt] 1 sensitive value(s) shown as __ABMPT_REDACTED__. Leave ...\na: 1\n";
+        assert_eq!(strip_read_note(t.into()), "a: 1\n");
+        assert_eq!(strip_read_note("# [abmpt] mine\na: 1\n".into()), "# [abmpt] mine\na: 1\n");
+    }
+
+    #[test]
+    fn file_rows_keep_editable_files() {
+        let v = json!({"path": "", "truncated": true, "entries": [
+            "plugins/",
+            "plugins/LuckPerms/  ",
+            "plugins/LuckPerms/config.yml  (2048 bytes)",
+            "plugins/LuckPerms.jar  (100 bytes)",
+            "world/  (not expanded)",
+            "server.properties  (900 bytes)",
+            "weird name (1).yml  (5 bytes)",
+        ]});
+        let (rows, cut) = file_rows(&v);
+        let paths: Vec<_> = rows.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, ["plugins/LuckPerms/config.yml", "server.properties", "weird name (1).yml"]);
+        assert_eq!(rows[0].size.as_str(), "2.0 KB");
+        assert!(cut);
+    }
 
     #[test]
     fn memory_units() {

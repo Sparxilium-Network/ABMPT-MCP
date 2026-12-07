@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::i18n::tr;
 
 const SUBSYSTEM: &str = "abmpt-mcp";
+const UPLOAD_SUBSYSTEM: &str = "abmpt-upload";
 const SSH_USER: &str = "abmpt";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_PRIVATE_FILE: u64 = 64 * 1024;
@@ -187,7 +188,7 @@ impl client::Handler for Handler {
 
 /// A logged-in MCP session over SSH.
 pub struct Client {
-    ssh: client::Handle<Handler>,
+    ssh: Arc<client::Handle<Handler>>,
     // Keeps the MCP session alive; dropping it closes the channel.
     _svc: RunningService<RoleClient, ()>,
     peer: Peer<RoleClient>,
@@ -252,11 +253,11 @@ impl Client {
         } else {
             format!("ssh:{}", comment.chars().filter(|c| !c.is_control()).take(64).collect::<String>())
         };
-        Ok(Self { ssh, _svc: svc, peer, identity })
+        Ok(Self { ssh: Arc::new(ssh), _svc: svc, peer, identity })
     }
 
     pub fn handle(&self) -> Handle {
-        Handle { peer: self.peer.clone() }
+        Handle { peer: self.peer.clone(), ssh: self.ssh.clone() }
     }
 
     pub async fn close(self) {
@@ -286,6 +287,7 @@ fn explain(e: &str) -> String {
 #[derive(Clone)]
 pub struct Handle {
     peer: Peer<RoleClient>,
+    ssh: Arc<client::Handle<Handler>>,
 }
 
 impl Handle {
@@ -308,6 +310,40 @@ impl Handle {
     pub async fn call_json(&self, tool: &'static str, args: Value) -> Result<Value, String> {
         let t = self.call(tool, args).await?;
         serde_json::from_str(&t).map_err(|e| format!("unexpected reply from {tool}: {e}"))
+    }
+
+    /// Send a jar over its own `abmpt-upload` channel; returns the service's reply
+    /// (`upload_id`, `plugin`, ...). Header line `{"filename", "size"}`, the bytes, EOF.
+    pub async fn upload(&self, path: &Path) -> Result<Value, String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let filename = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| tr("bad file name").to_string())?;
+        let mut file = tokio::fs::File::open(path).await.map_err(|e| format!("{}: {e}", path.display()))?;
+        let size = file.metadata().await.map_err(|e| e.to_string())?.len();
+        let ch = self.ssh.channel_open_session().await.map_err(|e| e.to_string())?;
+        ch.request_subsystem(true, UPLOAD_SUBSYSTEM).await.map_err(|e| e.to_string())?;
+        let mut s = ch.into_stream();
+        let header = serde_json::json!({"filename": filename, "size": size}).to_string() + "\n";
+        // A refused upload (too large, bad name) answers before reading the body, so a failed
+        // write is not the error to show: the reply below is.
+        let sent = async {
+            s.write_all(header.as_bytes()).await?;
+            tokio::io::copy(&mut file, &mut s).await?;
+            s.shutdown().await
+        }
+        .await;
+        let mut out = String::new();
+        let read = (&mut s).take(64 * 1024).read_to_string(&mut out).await;
+        if out.trim().is_empty() {
+            return Err(match (sent, read) {
+                (Err(e), _) | (_, Err(e)) => e.to_string(),
+                _ => tr("no reply from the service").into(),
+            });
+        }
+        let v: Value = serde_json::from_str(out.trim()).map_err(|e| format!("{e}: {out}"))?;
+        match v["error"].as_str() {
+            Some(e) => Err(e.to_string()),
+            None => Ok(v),
+        }
     }
 
     pub fn is_closed(&self) -> bool {

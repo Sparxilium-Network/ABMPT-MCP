@@ -60,6 +60,16 @@ pub enum Cmd {
     TokenList,
     TokenCreate(String),
     TokenRevoke(String),
+    /// Upload a jar and deploy it to the instance (never restarts).
+    PluginUpload(String, PathBuf),
+    /// instance, "remove" | "rollback", plugin
+    PluginOp(String, String, String),
+    /// instance, folder
+    FilesLoad(String, String),
+    /// instance, path
+    FileOpen(String, String),
+    /// instance, path, content
+    FileSave(String, String, String),
 }
 
 enum Event {
@@ -69,6 +79,12 @@ enum Event {
     Tokens(Result<Value, String>),
     TokenCreated(String, Result<Value, String>),
     TokenRevoked(String, Result<String, String>),
+    PluginDone(Result<String, String>),
+    /// instance, folder, file_list reply
+    Files(String, String, Result<Value, String>),
+    /// instance, path, content
+    FileLoaded(String, String, Result<String, String>),
+    FileSaved(String, String, Result<String, String>),
 }
 
 #[derive(Default)]
@@ -129,6 +145,21 @@ struct Tokens {
     created: Option<(String, String, String)>,
 }
 
+/// The Files tab: the list and the open file. `Option` fields are pushed once, so the
+/// window keeps what the user typed until something new arrives.
+#[derive(Default)]
+struct Files {
+    /// instance, folder, rows, note
+    list: Option<(String, String, Vec<FileRow>, String)>,
+    /// path, content
+    open: Option<(String, String)>,
+    /// The editor content was saved.
+    saved: bool,
+    busy: bool,
+    note: String,
+    note_error: bool,
+}
+
 #[derive(Default)]
 struct State {
     client: Option<Client>,
@@ -147,6 +178,10 @@ struct State {
     message: String,
     show_rcon: bool,
     tokens: Tokens,
+    /// `plugin_list` of the selected instance.
+    plugins: Value,
+    plugin_busy: bool,
+    files: Files,
     /// Host key to confirm: (shown now, trusted before if it changed).
     trust: Option<(String, String)>,
     /// Bring the settings window up (connection failed).
@@ -214,6 +249,43 @@ fn main() -> anyhow::Result<()> {
         let mut s = p.borrow_mut();
         s.hide_rcon = hide;
         save_quietly(&s, &w.unwrap());
+    });
+    let (t, w) = (tx.clone(), ui.as_weak());
+    ui.on_upload_plugin(move || {
+        let ui = w.unwrap();
+        let name = ui.get_selected().to_string();
+        // The capture run picks its jar without a dialog.
+        #[cfg(feature = "capture")]
+        if let Some(jar) = std::env::var_os("ABMPT_GUI_CAPTURE_PLUGIN") {
+            let _ = t.send(Cmd::PluginUpload(name, jar.into()));
+            return;
+        }
+        let picked = rfd::FileDialog::new()
+            .set_title(trf("Upload a plugin to '{}'", &[&name]))
+            .add_filter("Plugin (.jar)", &["jar"])
+            .pick_file();
+        if let Some(path) = picked {
+            let _ = t.send(Cmd::PluginUpload(name, path));
+        }
+    });
+    let (t, w) = (tx.clone(), ui.as_weak());
+    ui.on_plugin_op(move |op, plugin| {
+        let name = w.unwrap().get_selected().to_string();
+        let _ = t.send(Cmd::PluginOp(name, op.to_string(), plugin.to_string()));
+    });
+    let (t, w) = (tx.clone(), ui.as_weak());
+    ui.on_load_files(move || {
+        let ui = w.unwrap();
+        let _ = t.send(Cmd::FilesLoad(ui.get_selected().to_string(), ui.get_files_dir().trim().trim_matches('/').to_string()));
+    });
+    let (t, w) = (tx.clone(), ui.as_weak());
+    ui.on_open_file(move |path| {
+        let _ = t.send(Cmd::FileOpen(w.unwrap().get_selected().to_string(), path.to_string()));
+    });
+    let (t, w) = (tx.clone(), ui.as_weak());
+    ui.on_save_file(move || {
+        let ui = w.unwrap();
+        let _ = t.send(Cmd::FileSave(ui.get_selected().to_string(), ui.get_edit_path().to_string(), ui.get_edit_text().to_string()));
     });
     let (t, w) = (tx.clone(), ui.as_weak());
     ui.on_clear_transcript(move || {
@@ -319,6 +391,13 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
             st.selected = Some(name);
             st.logs.clear();
             st.log_serial += 1;
+            st.plugins = Value::Null;
+            // An empty owner makes the Config files tab list again when it is shown.
+            st.files = Files {
+                list: Some(Default::default()),
+                open: Some(Default::default()),
+                ..Default::default()
+            };
         }
         Cmd::Action(name, action) => {
             let Some(h) = st.handle.clone() else { return };
@@ -366,6 +445,80 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
             tokio::spawn(async move {
                 let r = h.call_json("token_create", json!({"name": name})).await;
                 let _ = ev.send(Event::TokenCreated(name, r));
+            });
+        }
+        Cmd::PluginUpload(name, path) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.plugin_busy = true;
+            let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            st.message = trf("Uploading {}…", &[&file]);
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = async {
+                    let up = h.upload(&path).await?;
+                    if up["plugin"].is_null() {
+                        return Err(trf("{} is not a plugin (no plugin.yml or velocity-plugin.json).", &[&file]));
+                    }
+                    let id = up["upload_id"].as_str().unwrap_or_default();
+                    let v = h
+                        .call_json("plugin_deploy", json!({"name": name, "upload_id": id, "restart": false}))
+                        .await?;
+                    Ok(view::deploy_summary(&name, &v))
+                }
+                .await;
+                let _ = ev.send(Event::PluginDone(r));
+            });
+        }
+        Cmd::PluginOp(name, op, plugin) => {
+            let Some(h) = st.handle.clone() else { return };
+            let tool = match op.as_str() {
+                "remove" => "plugin_remove",
+                "rollback" => "plugin_rollback",
+                _ => return,
+            };
+            st.plugin_busy = true;
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let args = if op == "rollback" {
+                    json!({"name": name, "plugin": plugin, "restart": false})
+                } else {
+                    json!({"name": name, "plugin": plugin})
+                };
+                let r = h.call(tool, args).await.map(|_| {
+                    if op == "rollback" {
+                        trf("Rolled '{}' back to the previous version. It applies at the next restart.", &[&plugin])
+                    } else {
+                        trf("Removed '{}' (the jar is kept as a backup). It unloads at the next restart.", &[&plugin])
+                    }
+                });
+                let _ = ev.send(Event::PluginDone(r));
+            });
+        }
+        Cmd::FilesLoad(name, dir) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.files.busy = true;
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = h.call_json("file_list", json!({"name": name, "path": dir, "depth": 5})).await;
+                let _ = ev.send(Event::Files(name, dir, r));
+            });
+        }
+        Cmd::FileOpen(name, path) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.files.busy = true;
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = h.call("file_read", json!({"name": name, "path": path})).await;
+                let _ = ev.send(Event::FileLoaded(name, path, r));
+            });
+        }
+        Cmd::FileSave(name, path, content) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.files.busy = true;
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = h.call("file_write", json!({"name": name, "path": path, "content": content})).await;
+                let _ = ev.send(Event::FileSaved(name, path, r));
             });
         }
         Cmd::TokenRevoke(name) => {
@@ -491,7 +644,70 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
             }
             list_tokens(st, tx);
         }
+        Event::PluginDone(r) => {
+            st.plugin_busy = false;
+            st.message = match r {
+                Ok(t) => t,
+                Err(e) => trf("Plugin operation failed: {}", &[&e]),
+            };
+        }
+        Event::Files(name, dir, r) => {
+            st.files.busy = false;
+            if !is_selected(st, &name) {
+                return;
+            }
+            match r {
+                Ok(v) => {
+                    let (rows, cut) = view::file_rows(&v);
+                    let note = if cut {
+                        tr("More than 500 entries: some files are not listed. Enter a folder above to narrow it down.").to_string()
+                    } else if rows.is_empty() {
+                        tr("No editable text files here.").to_string()
+                    } else {
+                        String::new()
+                    };
+                    st.files.list = Some((name, dir, rows, note));
+                }
+                Err(e) => st.files.list = Some((name, dir, Vec::new(), e)),
+            }
+        }
+        Event::FileLoaded(name, path, r) => {
+            st.files.busy = false;
+            if !is_selected(st, &name) {
+                return;
+            }
+            match r {
+                Ok(text) => {
+                    st.files.open = Some((path, view::strip_read_note(text)));
+                    files_note(st, String::new(), false);
+                }
+                Err(e) => files_note(st, trf("Cannot open {}: {}", &[&path, &e]), true),
+            }
+        }
+        Event::FileSaved(name, path, r) => {
+            st.files.busy = false;
+            if !is_selected(st, &name) {
+                return;
+            }
+            match r {
+                Ok(_) => {
+                    st.files.saved = true;
+                    files_note(st, trf("Saved {} (the previous version was backed up). Restart or reload the plugin to apply it.", &[&path]), false);
+                }
+                Err(e) => files_note(st, trf("Not saved: {}", &[&e]), true),
+            }
+        }
     }
+}
+
+/// Results that belong to the instance shown now; a late reply for another one is dropped.
+fn is_selected(st: &State, name: &str) -> bool {
+    st.selected.as_deref() == Some(name)
+}
+
+fn files_note(st: &mut State, text: String, error: bool) {
+    st.files.note = text;
+    st.files.note_error = error;
 }
 
 fn token_message(st: &mut State, text: String, error: bool) {
@@ -518,6 +734,9 @@ fn disconnect(st: &mut State, message: String) {
     st.logs.clear();
     st.selected = None;
     st.action_running = false;
+    st.plugin_busy = false;
+    st.plugins = Value::Null;
+    st.files = Files { list: Some(Default::default()), open: Some(Default::default()), ..Default::default() };
     st.tokens = Tokens { rows: Some(Vec::new()), ..Default::default() };
     if !message.is_empty() {
         st.message = message;
@@ -563,7 +782,14 @@ async fn refresh(st: &mut State, sample: bool) {
             st.logs.clear();
             return;
         }
-        let r = h.call("logs_tail", json!({"name": name, "lines": LOG_LINES})).await;
+        // Polled like the log: plugin_list from the GUI is not audited.
+        let (r, plugins) = tokio::join!(
+            h.call("logs_tail", json!({"name": name, "lines": LOG_LINES})),
+            h.call_json("plugin_list", json!({"name": name}))
+        );
+        if let Ok(p) = plugins {
+            st.plugins = p;
+        }
         let lines = match r {
             Ok(t) => view::log_lines(&t, !st.show_rcon),
             Err(e) => vec![LogLine { text: e.into(), level: 1 }],
@@ -588,7 +814,12 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>, sw: &Weak<SettingsWindow>) {
     let sel = st.selected.clone().unwrap_or_default();
     let detail = st.list.iter().find(|i| i["name"] == sel.as_str()).cloned();
     let facts = detail.as_ref().map(|d| view::facts(d, view::stats_of(&st.stats, &sel))).unwrap_or_default();
-    let plugins = detail.as_ref().map(view::plugins).unwrap_or_default();
+    let plugins = view::plugin_rows(&st.plugins);
+    let plugin_busy = st.plugin_busy;
+    let files_list = st.files.list.take();
+    let files_open = st.files.open.take();
+    let files_saved = std::mem::take(&mut st.files.saved);
+    let (files_busy, files_note, files_err) = (st.files.busy, st.files.note.clone(), st.files.note_error);
     let charts = detail
         .as_ref()
         .map(|d| view::charts(d, st.hist.get(&sel), view::stats_of(&st.stats, &sel)))
@@ -615,6 +846,24 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>, sw: &Weak<SettingsWindow>) {
         ui.set_d_status_color(view::status_color(&status));
         ui.set_facts(model(facts));
         ui.set_plugins(model(plugins));
+        ui.set_plugin_busy(plugin_busy);
+        if let Some((name, dir, rows, note)) = files_list {
+            ui.set_files_for(name.into());
+            ui.set_files_dir(dir.into());
+            ui.set_files(model(rows));
+            ui.set_files_list_note(note.into());
+        }
+        if let Some((path, text)) = files_open {
+            ui.set_edit_path(path.into());
+            ui.set_edit_text(text.into());
+            ui.set_edit_dirty(false);
+        }
+        if files_saved {
+            ui.set_edit_dirty(false);
+        }
+        ui.set_files_busy(files_busy);
+        ui.set_files_note(files_note.into());
+        ui.set_files_note_error(files_err);
         ui.set_charts(model(charts));
         ui.set_log_lines(model(logs));
         ui.set_transcript(model(transcript));

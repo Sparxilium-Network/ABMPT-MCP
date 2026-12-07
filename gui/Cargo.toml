@@ -15,7 +15,7 @@ slint = { version = "1.19", default-features = false, features = ["std", "compat
 # MCP over the service's `abmpt-mcp` SSH subsystem (no HTTPS, no token).
 rmcp = { version = "3.11", default-features = false, features = ["client", "transport-async-rw"] }
 russh = { version = "0.65", default-features = false, features = ["ring"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"

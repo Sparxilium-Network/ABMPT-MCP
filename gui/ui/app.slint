@@ -1,6 +1,6 @@
 // Noto Sans TC (SIL OFL 1.1), compiled into the executable; see assets/README.md.
 import "../../assets/fonts/NotoSansTC-VariableFont_wght.ttf";
-import { Button, LineEdit, CheckBox, ListView, TabWidget, VerticalBox, ScrollView, Palette } from "std-widgets.slint";
+import { Button, LineEdit, CheckBox, ListView, TabWidget, VerticalBox, ScrollView, TextEdit, Palette } from "std-widgets.slint";
 import { Theme, AppearanceSync, WindowCtl } from "theme.slint";
 import { TitleBar } from "title_bar.slint";
 export { Theme, WindowCtl }
@@ -26,6 +26,19 @@ export struct InstRow {
 export struct Fact {
     key: string,
     value: string,
+}
+
+export struct PluginRow {
+    name: string,
+    version: string,
+    file: string,
+    // stored previous versions (rollback possible when > 0)
+    backups: int,
+}
+
+export struct FileRow {
+    path: string,
+    size: string,
 }
 
 export struct LogLine {
@@ -172,17 +185,41 @@ export component AppWindow inherits Window {
     in property <[Chart]> charts;
     in property <[LogLine]> log-lines;
     in property <[LogLine]> transcript;
-    in property <[Fact]> plugins;
+    in property <[PluginRow]> plugins;
+    in property <bool> plugin-busy;
     in property <bool> action-running;
     in-out property <bool> follow-log: true;
     in-out property <bool> hide-rcon: true;
     in property <string> message;
     in property <int> log-serial;
 
-    // confirmation of stop / restart
+    // Files tab: editable files of `files-for` below `files-dir`, and the open file
+    in property <string> files-for;
+    in-out property <string> files-dir;
+    in property <[FileRow]> files;
+    in property <string> files-list-note;
+    in property <bool> files-busy;
+    in-out property <string> edit-path;
+    in-out property <string> edit-text;
+    in-out property <bool> edit-dirty;
+    in property <string> files-note;
+    in property <bool> files-note-error;
+
+    // confirmation: stop / restart / plugin-remove / plugin-rollback / discard (unsaved edit)
     in-out property <string> confirm-action;
-    // Console / Status / Plugins tab of the detail view
+    in-out property <string> confirm-target;
+    // after "discard": the instance or the file to show instead
+    in-out property <string> pending-select;
+    in-out property <string> pending-open;
+    // Console / Status / Plugins / Config files tab of the detail view
     in-out property <int> detail-tab;
+    changed detail-tab => {
+        // Runs after the click that changed the tab: a plugin's Config button has already
+        // set its folder and listed it.
+        if (root.detail-tab == 3 && root.files-for != root.selected && root.files-dir == "") {
+            root.load-files();
+        }
+    }
 
     // follow-log changed (saved with the settings)
     callback prefs-changed();
@@ -191,6 +228,27 @@ export component AppWindow inherits Window {
     callback send-command(string);
     callback clear-transcript();
     callback hide-rcon-changed(bool);
+    callback upload-plugin();
+    // "remove" | "rollback", plugin
+    callback plugin-op(string, string);
+    callback load-files();
+    callback open-file(string);
+    callback save-file();
+
+    function do-select(name: string) {
+        root.selected = name;
+        root.files-dir = "";
+        root.select(name);
+        if (root.detail-tab == 3) {
+            root.load-files();
+        }
+    }
+    function ask-discard(select: string, open: string) {
+        root.pending-select = select;
+        root.pending-open = open;
+        root.confirm-target = root.edit-path;
+        root.confirm-action = "discard";
+    }
 
     AppearanceSync { }
 
@@ -222,8 +280,14 @@ export component AppWindow inherits Window {
                             background: inst.name == root.selected ? Palette.selection-background.transparentize(60%) : (ta.has-hover ? Palette.alternate-background : transparent);
                             ta := TouchArea {
                                 clicked => {
-                                    root.selected = inst.name;
-                                    root.select(inst.name);
+                                    if (inst.name == root.selected) {
+                                        return;
+                                    }
+                                    if (root.edit-dirty) {
+                                        root.ask-discard(inst.name, "");
+                                    } else {
+                                        root.do-select(inst.name);
+                                    }
                                 }
                             }
                             // Separator between groups; tree lines from a proxy's dot to its backends' dots.
@@ -379,12 +443,167 @@ export component AppWindow inherits Window {
                     }
                     Tab {
                         title: @tr("Plugins");
-                        ListView {
-                            for p in root.plugins: HorizontalLayout {
-                                padding: 4px;
+                        VerticalLayout {
+                            spacing: 6px;
+                            padding-top: 4px;
+                            HorizontalLayout {
                                 spacing: 8px;
-                                Text { text: p.key; width: 220px; }
-                                Text { text: p.value; color: Palette.foreground.transparentize(35%); }
+                                Text {
+                                    text: @tr("Uploading, removing and rolling back take effect at the next restart.");
+                                    color: Palette.foreground.transparentize(35%);
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    wrap: word-wrap;
+                                }
+                                Button { text: @tr("Upload plugin…"); enabled: !root.plugin-busy; clicked => { root.upload-plugin(); } }
+                            }
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                spacing: 8px;
+                                Text { text: @tr("Plugin"); width: 190px; font-weight: 700; }
+                                Text { text: @tr("Version"); width: 130px; font-weight: 700; }
+                                Text { text: @tr("File"); horizontal-stretch: 1; font-weight: 700; }
+                            }
+                            ListView {
+                                vertical-stretch: 1;
+                                for p in root.plugins: HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 8px;
+                                    Text { text: p.name; width: 190px; vertical-alignment: center; overflow: elide; }
+                                    Text { text: p.version; width: 130px; vertical-alignment: center; overflow: elide; }
+                                    Text { text: p.file; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; color: Palette.foreground.transparentize(35%); }
+                                    Button {
+                                        text: @tr("Config");
+                                        clicked => {
+                                            root.files-dir = "plugins/" + p.name;
+                                            root.detail-tab = 3;
+                                            root.load-files();
+                                        }
+                                    }
+                                    Button {
+                                        text: @tr("Roll back…");
+                                        enabled: !root.plugin-busy && p.backups > 0;
+                                        clicked => {
+                                            root.confirm-target = p.name;
+                                            root.confirm-action = "plugin-rollback";
+                                        }
+                                    }
+                                    Button {
+                                        text: @tr("Remove…");
+                                        enabled: !root.plugin-busy;
+                                        clicked => {
+                                            root.confirm-target = p.name;
+                                            root.confirm-action = "plugin-remove";
+                                        }
+                                    }
+                                }
+                            }
+                            if root.plugins.length == 0: Text {
+                                text: @tr("No plugins installed.");
+                                color: Palette.foreground.transparentize(35%);
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                    Tab {
+                        title: @tr("Config files");
+                        HorizontalLayout {
+                            spacing: 8px;
+                            padding-top: 4px;
+                            VerticalLayout {
+                                width: 320px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    LineEdit {
+                                        text <=> root.files-dir;
+                                        placeholder-text: @tr("Folder (empty = whole instance)");
+                                        accepted => { root.load-files(); }
+                                    }
+                                    Button { text: @tr("List"); enabled: !root.files-busy; clicked => { root.load-files(); } }
+                                }
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                    border-width: 1px;
+                                    border-color: Palette.border;
+                                    ListView {
+                                        for f in root.files: Rectangle {
+                                            height: 26px;
+                                            background: f.path == root.edit-path ? Palette.selection-background.transparentize(60%) : (fta.has-hover ? Palette.alternate-background : transparent);
+                                            fta := TouchArea {
+                                                clicked => {
+                                                    if (f.path == root.edit-path) {
+                                                        return;
+                                                    }
+                                                    if (root.edit-dirty) {
+                                                        root.ask-discard("", f.path);
+                                                    } else {
+                                                        root.open-file(f.path);
+                                                    }
+                                                }
+                                            }
+                                            HorizontalLayout {
+                                                padding-left: 6px;
+                                                padding-right: 6px;
+                                                spacing: 6px;
+                                                Text { text: f.path; font-size: 12px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                                                Text { text: f.size; font-size: 11px; color: Palette.foreground.transparentize(40%); vertical-alignment: center; }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.files-list-note != "": Text {
+                                    text: root.files-list-note;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                    color: Palette.foreground.transparentize(30%);
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.edit-path == "" ? @tr("Choose a file on the left.") : (root.edit-dirty ? root.edit-path + "  ●" : root.edit-path);
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    Button {
+                                        text: @tr("Reload");
+                                        enabled: root.edit-path != "" && !root.files-busy;
+                                        clicked => {
+                                            if (root.edit-dirty) {
+                                                root.ask-discard("", root.edit-path);
+                                            } else {
+                                                root.open-file(root.edit-path);
+                                            }
+                                        }
+                                    }
+                                    Button {
+                                        text: @tr("Save");
+                                        primary: true;
+                                        enabled: root.edit-path != "" && root.edit-dirty && !root.files-busy;
+                                        clicked => { root.save-file(); }
+                                    }
+                                }
+                                TextEdit {
+                                    vertical-stretch: 1;
+                                    text <=> root.edit-text;
+                                    enabled: root.edit-path != "";
+                                    wrap: no-wrap;
+                                    font-size: 12px;
+                                    edited => { root.edit-dirty = true; }
+                                }
+                                Text {
+                                    text: root.files-note != "" ? root.files-note : @tr("Passwords and tokens show as __ABMPT_REDACTED__: leave those lines as they are to keep the stored value. The previous version is backed up on save.");
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                    color: root.files-note-error ? #e05050 : Palette.foreground.transparentize(30%);
+                                }
                             }
                         }
                     }
@@ -411,15 +630,21 @@ export component AppWindow inherits Window {
         background: #00000080;
         TouchArea { }
         Rectangle {
-            width: 420px;
-            height: 150px;
+            width: 460px;
+            height: 170px;
             background: Palette.background;
             border-radius: 6px;
             VerticalBox {
                 Text {
                     text: root.confirm-action == "stop"
                         ? @tr("Stop '{}'? The server saves the world and players are disconnected.", root.selected)
-                        : @tr("Restart '{}'? The server saves the world and players are disconnected.", root.selected);
+                        : root.confirm-action == "restart"
+                        ? @tr("Restart '{}'? The server saves the world and players are disconnected.", root.selected)
+                        : root.confirm-action == "plugin-remove"
+                        ? @tr("Remove the plugin '{}' from '{}'? The jar is kept as a backup and its config folder stays. It unloads at the next restart.", root.confirm-target, root.selected)
+                        : root.confirm-action == "plugin-rollback"
+                        ? @tr("Roll '{}' back to its previous version? The current jar becomes the backup. It applies at the next restart.", root.confirm-target)
+                        : @tr("Discard the unsaved changes to '{}'?", root.confirm-target);
                     wrap: word-wrap;
                 }
                 Rectangle { vertical-stretch: 1; }
@@ -428,10 +653,29 @@ export component AppWindow inherits Window {
                     spacing: 8px;
                     Button { text: @tr("Cancel"); clicked => { root.confirm-action = ""; } }
                     Button {
-                        text: root.confirm-action == "stop" ? @tr("Stop") : @tr("Restart");
+                        text: root.confirm-action == "stop" ? @tr("Stop")
+                            : root.confirm-action == "restart" ? @tr("Restart")
+                            : root.confirm-action == "plugin-remove" ? @tr("Remove")
+                            : root.confirm-action == "plugin-rollback" ? @tr("Roll back")
+                            : @tr("Discard");
                         primary: true;
                         clicked => {
-                            root.action(root.confirm-action);
+                            if (root.confirm-action == "stop" || root.confirm-action == "restart") {
+                                root.action(root.confirm-action);
+                            } else if (root.confirm-action == "plugin-remove") {
+                                root.plugin-op("remove", root.confirm-target);
+                            } else if (root.confirm-action == "plugin-rollback") {
+                                root.plugin-op("rollback", root.confirm-target);
+                            } else if (root.confirm-action == "discard") {
+                                root.edit-dirty = false;
+                                if (root.pending-select != "") {
+                                    root.do-select(root.pending-select);
+                                } else {
+                                    root.open-file(root.pending-open);
+                                }
+                                root.pending-select = "";
+                                root.pending-open = "";
+                            }
                             root.confirm-action = "";
                         }
                     }

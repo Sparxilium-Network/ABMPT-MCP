@@ -162,6 +162,28 @@ const ZH_TW: &[(&str, &str)] = &[
     ("Token list failed: {}", "讀取 token 清單失敗：{}"),
     ("Token creation failed: {}", "建立 token 失敗：{}"),
     ("Token revoke failed: {}", "撤銷 token 失敗：{}"),
+    // plugins and config files
+    ("Uploading {}…", "正在上傳 {}…"),
+    ("{} is not a plugin (no plugin.yml or velocity-plugin.json).", "{} 不是插件（沒有 plugin.yml 或 velocity-plugin.json）。"),
+    ("Deployed {} {} to '{}'. It loads at the next restart.", "已部署 {} {} 到「{}」，下次重新啟動後載入。"),
+    ("Replaced {} (kept as a backup).", "已取代 {}（保留為備份）。"),
+    ("Rolled '{}' back to the previous version. It applies at the next restart.", "已把「{}」退回上一版，下次重新啟動後生效。"),
+    ("Removed '{}' (the jar is kept as a backup). It unloads at the next restart.", "已移除「{}」（jar 保留為備份），下次重新啟動後卸載。"),
+    ("Plugin operation failed: {}", "插件操作失敗：{}"),
+    ("Upload a plugin to '{}'", "上傳插件到「{}」"),
+    ("bad file name", "檔名不正確"),
+    ("no reply from the service", "服務沒有回應"),
+    (
+        "More than 500 entries: some files are not listed. Enter a folder above to narrow it down.",
+        "超過 500 項，有些檔案沒有列出。請在上方輸入資料夾縮小範圍。",
+    ),
+    ("No editable text files here.", "這裡沒有可編輯的文字檔。"),
+    ("Cannot open {}: {}", "無法開啟 {}：{}"),
+    (
+        "Saved {} (the previous version was backed up). Restart or reload the plugin to apply it.",
+        "已儲存 {}（舊版已備份）。重新啟動或重新載入插件後生效。",
+    ),
+    ("Not saved: {}", "未儲存：{}"),
 ];
 
 #[cfg(test)]

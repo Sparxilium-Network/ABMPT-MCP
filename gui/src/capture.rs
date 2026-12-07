@@ -42,6 +42,15 @@ fn steps(select: Option<String>) -> Vec<Step> {
         }));
         v.push(Step::SaveMain("main-confirm.png"));
         v.push(run(|ui, _| ui.set_confirm_action("".into())));
+        // ABMPT_GUI_CAPTURE_PLUGIN=<jar>: upload it twice (the second makes a backup), roll
+        // back, then remove it, through the same callbacks as the buttons.
+        if let Ok(jar) = std::env::var("ABMPT_GUI_CAPTURE_PLUGIN") {
+            v.extend(plugin_steps(&jar));
+        }
+        // ABMPT_GUI_CAPTURE_EDIT=<path>: list, open, change and save a config file.
+        if let Ok(path) = std::env::var("ABMPT_GUI_CAPTURE_EDIT") {
+            v.extend(edit_steps(path));
+        }
         // ABMPT_GUI_CAPTURE_ACTION=restart|stop|start: run it as the confirm button would.
         if let Ok(action) = std::env::var("ABMPT_GUI_CAPTURE_ACTION") {
             v.push(run(move |ui, _| ui.invoke_action(action.clone().into())));
@@ -78,6 +87,77 @@ fn steps(select: Option<String>) -> Vec<Step> {
     v.push(Step::SaveSettings("settings-preferences.png"));
     v.push(run(|_, sw| sw.set_page(3)));
     v.push(Step::SaveSettings("settings-about.png"));
+    v
+}
+
+/// Name of the plugin row whose file is `file` (the name comes from the jar's plugin.yml).
+fn plugin_named(ui: &AppWindow, file: &str) -> slint::SharedString {
+    use slint::Model;
+    ui.get_plugins().iter().find(|p| p.file == file).map(|p| p.name).unwrap_or_default()
+}
+
+fn plugin_steps(jar: &str) -> Vec<Step> {
+    let file = std::path::Path::new(jar).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let (f1, f2) = (file.clone(), file);
+    let mut v = vec![run(|ui, _| {
+        ui.set_detail_tab(2);
+        ui.invoke_upload_plugin();
+    })];
+    v.extend((0..4).map(|_| Step::Wait));
+    v.push(Step::SaveMain("main-plugin-uploaded.png"));
+    v.push(run(|ui, _| ui.invoke_upload_plugin()));
+    v.extend((0..4).map(|_| Step::Wait));
+    v.push(Step::SaveMain("main-plugin-redeployed.png"));
+    v.push(run(move |ui, _| {
+        ui.set_confirm_target(plugin_named(ui, &f1));
+        ui.set_confirm_action("plugin-rollback".into());
+    }));
+    v.push(Step::SaveMain("main-plugin-rollback-confirm.png"));
+    v.push(run(|ui, _| {
+        ui.invoke_plugin_op("rollback".into(), ui.get_confirm_target());
+        ui.set_confirm_action("".into());
+    }));
+    v.extend((0..3).map(|_| Step::Wait));
+    v.push(Step::SaveMain("main-plugin-rolled-back.png"));
+    v.push(run(move |ui, _| {
+        ui.set_confirm_target(plugin_named(ui, &f2));
+        ui.set_confirm_action("plugin-remove".into());
+    }));
+    v.push(Step::SaveMain("main-plugin-remove-confirm.png"));
+    v.push(run(|ui, _| {
+        ui.invoke_plugin_op("remove".into(), ui.get_confirm_target());
+        ui.set_confirm_action("".into());
+    }));
+    v.extend((0..3).map(|_| Step::Wait));
+    v.push(Step::SaveMain("main-plugin-removed.png"));
+    v
+}
+
+fn edit_steps(path: String) -> Vec<Step> {
+    let folder = path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+    let mut v = vec![run(|ui, _| ui.set_detail_tab(3)), Step::Wait, Step::Wait];
+    v.push(Step::SaveMain("main-files.png"));
+    v.push(run(move |ui, _| {
+        ui.set_files_dir(folder.clone().into());
+        ui.invoke_load_files();
+    }));
+    v.push(Step::Wait);
+    v.push(run(move |ui, _| ui.invoke_open_file(path.clone().into())));
+    v.push(Step::Wait);
+    v.push(Step::SaveMain("main-file-open.png"));
+    v.push(run(|ui, _| {
+        let text = format!("# edited in abmpt-gui\n{}", ui.get_edit_text());
+        ui.set_edit_text(text.into());
+        ui.set_edit_dirty(true);
+        ui.set_confirm_target(ui.get_edit_path());
+        ui.set_confirm_action("discard".into());
+    }));
+    v.push(Step::SaveMain("main-file-discard-confirm.png"));
+    v.push(run(|ui, _| ui.set_confirm_action("".into())));
+    v.push(Step::SaveMain("main-file-dirty.png"));
+    v.push(run(|ui, _| ui.invoke_save_file()));
+    v.push(Step::Wait);
+    v.push(Step::SaveMain("main-file-saved.png"));
     v
 }
 

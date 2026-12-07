@@ -1,4 +1,6 @@
-import { Button, LineEdit, CheckBox, ListView, TabWidget, HorizontalBox, VerticalBox, ScrollView, Palette } from "std-widgets.slint";
+// Noto Sans TC (SIL OFL 1.1), compiled into the executable; see assets/README.md.
+import "../../assets/fonts/NotoSansTC-VariableFont_wght.ttf";
+import { Button, LineEdit, CheckBox, ComboBox, ListView, TabWidget, HorizontalBox, VerticalBox, ScrollView, Palette } from "std-widgets.slint";
 
 export struct InstRow {
     name: string,
@@ -131,6 +133,8 @@ component ChartBox inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "ABMPT";
+    icon: @image-url("../../assets/icons/abmpt-256.png");
+    default-font-family: "Noto Sans TC";
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 900px;
@@ -168,6 +172,18 @@ export component AppWindow inherits Window {
     // confirmation of stop / restart
     in-out property <string> confirm-action;
 
+    // preferences: 0 system, 1 light, 2 dark
+    in-out property <int> appearance;
+    in property <string> config-path;
+    in-out property <bool> show-prefs;
+    callback prefs-changed();
+    function apply-appearance() {
+        Palette.color-scheme = root.appearance == 1 ? ColorScheme.light
+            : root.appearance == 2 ? ColorScheme.dark : ColorScheme.unknown;
+    }
+    init => { root.apply-appearance(); }
+    changed appearance => { root.apply-appearance(); }
+
     callback connect();
     callback disconnect();
     callback select(string);
@@ -185,6 +201,7 @@ export component AppWindow inherits Window {
                 Text { text: root.conn-text; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
                 Text { text: root.host-text; vertical-alignment: center; }
+                Button { text: "Preferences…"; clicked => { root.show-prefs = true; } }
                 Button {
                     text: root.connected ? "Disconnect" : "Connection…";
                     clicked => {
@@ -303,7 +320,7 @@ export component AppWindow inherits Window {
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                CheckBox { text: "Follow log"; checked <=> root.follow-log; }
+                                CheckBox { text: "Follow log"; checked <=> root.follow-log; toggled => { root.prefs-changed(); } }
                                 CheckBox {
                                     text: "Hide RCON connection lines";
                                     checked <=> root.hide-rcon;
@@ -433,6 +450,37 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---------------------------------------------------------- preferences dialog
+    if root.show-prefs: Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: 520px;
+            height: 230px;
+            background: Palette.background;
+            border-radius: 6px;
+            VerticalBox {
+                Text { text: "Preferences"; font-size: 18px; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "Appearance"; width: 110px; vertical-alignment: center; }
+                    ComboBox {
+                        model: ["Follow system", "Light", "Dark"];
+                        current-index <=> root.appearance;
+                        selected => { root.prefs-changed(); }
+                    }
+                }
+                Text { text: "Settings file (connection, appearance, window size, log options):"; color: Palette.foreground.transparentize(35%); }
+                Text { text: root.config-path; wrap: word-wrap; font-family: "Consolas"; font-size: 12px; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    Button { text: "Close"; primary: true; clicked => { root.show-prefs = false; } }
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------- connection dialog
     if root.show-settings && !root.connected: Rectangle {
         background: #00000080;
@@ -450,7 +498,7 @@ export component AppWindow inherits Window {
                 LineEdit { text <=> root.token; input-type: password; }
                 Text { text: "CA certificate (ca.crt from deploy/; empty for HTTP or a public certificate)"; }
                 LineEdit { text <=> root.ca-path; placeholder-text: "C:\\path\\to\\ca.crt"; }
-                CheckBox { text: "Remember the token on this computer (saved unencrypted in your profile)"; checked <=> root.remember-token; }
+                CheckBox { text: "Remember the token on this computer (encrypted for your Windows account)"; checked <=> root.remember-token; }
                 Text { text: root.settings-error; color: #d04040; wrap: word-wrap; }
                 Rectangle { vertical-stretch: 1; }
                 HorizontalLayout {

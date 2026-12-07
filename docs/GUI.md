@@ -1,6 +1,6 @@
 # 桌面 GUI（abmpt-gui）
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`f95fe91`
+> 最後修改：2026-12-08 ｜ 基於 commit：`0fb8b49`
 
 `gui/` 是獨立的桌面程式（Rust + [Slint](https://slint.dev)），用來即時查看各實例的狀態，並直接輸入主控台指令。它和 AI 一樣透過 `https://<主機>:3307/mcp` 連線、使用 token，所以可以在任何一台能連到服務的電腦上執行，不需要登入主機。
 
@@ -36,9 +36,25 @@ cargo build --release
 | MCP URL | 例如 `https://192.168.75.206:3307/mcp`。主機名稱必須在服務的 `ABMPT_TLS_SANS` 中（與 AI 相同）。純 HTTP 模式用 `http://`。 |
 | Token | 由 `docker exec abmpt abmpt token create <名稱>` 或 `setup.sh` 建立。建議給 GUI 一個獨立的 token（例如 `gui-paul`），稽核紀錄才分得出是誰。 |
 | CA certificate | 伺服器 `deploy/ca.crt` 的路徑。指定後**只信任這個 CA**，不使用系統的憑證儲存區；留空則使用系統儲存區（純 HTTP 或已把 CA 加入系統時）。 |
-| Remember the token | 勾選後 token 以明文存在 `%APPDATA%\abmpt-gui\config.json`（Linux：`~/.config/abmpt-gui/config.json`，權限 600），下次開啟自動連線。不勾選則每次都要重新輸入。 |
+| Remember the token | 預設勾選：連線時把 token 存進設定檔，下次開啟自動連線。Windows 上以 DPAPI 加密，只有同一個 Windows 使用者帳號能解開（檔案複製到別台電腦或別的帳號都無法使用）；其他系統以明文儲存，檔案權限 600。取消勾選則不儲存，每次都要重新輸入。 |
 
 也可以用環境變數 `ABMPT_TOKEN` 提供 token，這時不會寫進設定檔。
+
+## 偏好設定
+
+所有設定存在 `~/.config/abmpt-gui/config.json`（Windows：`%USERPROFILE%\.config\abmpt-gui\config.json`）；環境變數 `ABMPT_GUI_CONFIG` 可以指定其他檔案。內容包括連線設定、token（見上表）、外觀、視窗大小與是否最大化，以及「Follow log」與「Hide RCON connection lines」。
+
+- 上方的 **Preferences…** 可以切換外觀（跟隨系統／淺色／深色），並顯示設定檔位置。
+- 每次變更立即寫入。寫入時先寫暫存檔再改名，當機也不會留下寫一半的檔案。
+- 設定檔損毀時改名為 `config.json.corrupt` 保留，改用預設值啟動，狀態列會說明。
+- 舊版存在 `%APPDATA%\abmpt-gui\config.json`。新版第一次啟動時會自動搬到新位置並刪除舊檔（舊檔可能含 token 明文）。舊版的「Remember the token」設定不沿用：搬移後預設為儲存，下次連線時以加密方式寫入。
+
+## 外觀與建置
+
+- 以 Skia 渲染（Slint `renderer-skia`，文字比 femtovg 清楚），所有平台都使用 Fluent 樣式。
+- 介面字型為 Noto Sans TC 可變字重（`assets/fonts/`，SIL OFL 1.1），編譯時內嵌進執行檔；log 與主控台仍用系統的 Consolas。
+- 圖示：Windows 執行檔內嵌 `assets/icons/abmpt.ico`，視窗圖示使用 `abmpt-256.png`，執行時不需要另外讀取檔案。
+- release 版約 45 MB（字型約 12 MB，其餘多為 Skia）。第一次建置時 `skia-bindings` 會從 GitHub 下載預先編譯的 Skia。
 
 連線失敗時視窗會說明原因：token 被拒絕、憑證不受信任（沒選 `ca.crt`，或用的主機名稱不在 `ABMPT_TLS_SANS`）、連線被拒（服務沒開或埠沒有開放在這個位址）、找不到主機、沒有回應。連線中斷時會回到連線視窗。
 

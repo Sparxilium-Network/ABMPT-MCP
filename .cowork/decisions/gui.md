@@ -56,4 +56,12 @@
   - 沒有在 Linux／macOS 上建置 GUI。
 
 ## 列表改成樹狀（2026-12-08）
-使用者看到列表中 `└` 顯示成 `L`，要求排版更直觀（代理為一組，後端縮排在下）。改為：後端縮排 22px，由代理的燈號畫樹狀線連到各後端（最後一個後端線收在中間）；代理名稱粗體，狀態列前加紫色 `PROXY` 標籤；每組（頂層實例）之間加分隔線；不再使用 `◆`／`└` 字元，避開字型問題。名稱欄 150→160px，列表 380→390px。GUI 測試 6 項、clippy 通過；未截圖確認畫面（使用者的 exe 正在執行，release 無法覆寫）。
+使用者看到列表中 `└` 顯示成 `L`，要求排版更直觀（代理為一組，後端縮排在下）。改為：後端縮排 22px，由代理的燈號畫樹狀線連到各後端（最後一個後端線收在中間）；代理名稱粗體，狀態列前加紫色 `PROXY` 標籤；每組（頂層實例）之間加分隔線；不再使用 `◆`／`└` 字元，避開字型問題。名稱欄 150→160px，列表 380→390px。GUI 測試 6 項、clippy 通過；使用者關閉 GUI 後重建 release。
+
+## 偏好設定位置、token 儲存、Skia 與素材（2026-12-08）
+使用者指定「偏好設定儲存在 .config/abmpt-gui」，可參考 MISF-Management-Terminal 與 What-Have-I-Actually-Transacted-Plus，「認為適合的視窗也可以搬過來」；途中補充「TOKEN 也該儲存 不用每次輸入」、「assets 也放了 icon 和字體檔案 另外渲染用 SKIA 引擎」。
+- 位置：`{USERPROFILE|HOME}/.config/abmpt-gui/config.json`，`ABMPT_GUI_CONFIG` 可覆寫。舊的 `%APPDATA%\abmpt-gui\config.json` 在啟動時搬移後刪除，避免 token 留兩份。
+- 從參考專案採用：暫存檔加改名的原子寫入、損毀檔改名 `.corrupt`（WHATPlus）；記住視窗大小與最大化、外觀（系統／淺色／深色，`Palette.color-scheme`）、Skia renderer、Fluent 樣式、內嵌 Noto Sans TC、winresource 內嵌 ico（MISF）。視窗大小改在 close_requested 時讀取，不依賴 winit 事件。未搬：MISF 的多頁設定視窗、字型與語言選項等；ABMPT GUI 的項目少，一個 Preferences 對話框就夠。
+- token：欄位由 `remember_token`（預設關）改為 `save_token`（預設開），舊檔的 false 不沿用。Windows 以 DPAPI（`CryptProtectData`，CRYPTPROTECT_UI_FORBIDDEN）加密，以 hex 存在 `token_protected`，`token` 欄位留空；解不開時提示重新輸入。非 Windows 維持明文加 0600。`ABMPT_TOKEN` 提供的 token 不寫入。新增依賴 `windows-sys 0.61`（只在 Windows target）。儲存是使用者明確要求的；加密比原本的明文選項安全，所以沒有另外詢問。
+- 素材：使用者放入 `assets/ABMPT-MCP.png`（512 px）與 `Noto_Sans_TC.zip`（75 MB）。用 PowerShell System.Drawing 產生 `assets/icons/abmpt.ico`（16–256 px，PNG 壓縮項目）與 `abmpt-256.png`；從 zip 只取出可變字重檔與 OFL.txt 放進 `assets/fonts/`。zip 本身加入 .gitignore，不進版本控制。
+- 驗證：GUI 單元測試 11 項（含真實 DPAPI 往返、檔案中不含 token 明文、損毀檔、搬移、舊檔預設值），clippy 與 RustRover 檢查沒有問題，release 建置成功（約 45 MB，skia-safe 0.157）。未實際開啟視窗確認 Preferences 對話框、外觀切換、字型、圖示、視窗大小還原與舊檔搬移：自動模式禁止在測試中結束 GUI 行程。

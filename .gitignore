@@ -9,4 +9,5 @@
 /deploy/.env
 /deploy/ca.crt
 /*.jar
-
+.mcp.json
+/assets/*.zip

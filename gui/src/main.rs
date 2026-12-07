@@ -8,6 +8,7 @@ mod config;
 mod view;
 
 use std::{
+    cell::RefCell,
     collections::{HashMap, VecDeque},
     rc::Rc,
     time::Duration,
@@ -36,6 +37,7 @@ enum Cmd {
     Console(String, String),
     ClearTranscript(String),
     HideRcon(bool),
+    Notice(String),
 }
 
 enum Event {
@@ -82,24 +84,41 @@ fn main() -> anyhow::Result<()> {
     // ring, as in the service: builds without cmake/NASM (aws-lc) on Windows.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        // Skia draws text more sharply than femtovg's grayscale-only antialiasing.
+        .renderer_name("skia".into())
+        .select()?;
     let ui = AppWindow::new()?;
-    let s = config::load();
+    let (s, notice) = config::load();
     ui.set_url(s.url.clone().into());
     ui.set_token(s.token.clone().into());
     ui.set_ca_path(s.ca_path.clone().into());
-    ui.set_remember_token(s.remember_token);
+    ui.set_remember_token(s.save_token);
+    ui.set_appearance(config::appearance_index(&s.appearance));
+    ui.set_follow_log(s.follow_log);
+    ui.set_hide_rcon(s.hide_rcon);
+    ui.set_config_path(config::path().map(|p| p.display().to_string()).unwrap_or_default().into());
+    let window = s.window.and_then(config::WindowSize::usable);
+    // Settings as the user left them; every change is saved at once (the token only if remembered).
+    let prefs = Rc::new(RefCell::new(s.clone()));
 
     let (tx, rx) = mpsc::unbounded_channel::<Cmd>();
+    let _ = tx.send(Cmd::HideRcon(s.hide_rcon));
+    if let Some(n) = notice {
+        let _ = tx.send(Cmd::Notice(n));
+    }
 
-    let w = ui.as_weak();
-    let t = tx.clone();
+    let (w, t, p) = (ui.as_weak(), tx.clone(), prefs.clone());
     ui.on_connect(move || {
         let ui = w.unwrap();
-        let s = Settings {
-            url: ui.get_url().trim().to_string(),
-            token: ui.get_token().trim().to_string(),
-            remember_token: ui.get_remember_token(),
-            ca_path: ui.get_ca_path().trim().trim_matches('"').to_string(),
+        let s = {
+            let mut s = p.borrow_mut();
+            s.url = ui.get_url().trim().to_string();
+            s.token = ui.get_token().trim().to_string();
+            s.save_token = ui.get_remember_token();
+            s.ca_path = ui.get_ca_path().trim().trim_matches('"').to_string();
+            s.clone()
         };
         if let Err(e) = config::save(&s) {
             ui.set_settings_error(format!("Settings not saved: {e:#}").into());
@@ -107,6 +126,30 @@ fn main() -> anyhow::Result<()> {
             ui.set_settings_error("Connecting…".into());
         }
         let _ = t.send(Cmd::Connect(s));
+    });
+    let (w, p) = (ui.as_weak(), prefs.clone());
+    ui.on_prefs_changed(move || {
+        let ui = w.unwrap();
+        let mut s = p.borrow_mut();
+        s.appearance = config::appearance_code(ui.get_appearance()).into();
+        s.follow_log = ui.get_follow_log();
+        s.hide_rcon = ui.get_hide_rcon();
+        save_quietly(&s, &ui);
+    });
+    let (w, p) = (ui.as_weak(), prefs.clone());
+    ui.window().on_close_requested(move || {
+        let ui = w.unwrap();
+        let win = ui.window();
+        let mut s = p.borrow_mut();
+        let maximized = win.is_maximized();
+        // A maximized window keeps the size it had before, so restoring brings that back.
+        let size = win.size().to_logical(win.scale_factor());
+        s.window = Some(match (maximized, s.window) {
+            (true, Some(old)) => config::WindowSize { maximized: true, ..old },
+            _ => config::WindowSize { width: size.width.round(), height: size.height.round(), maximized },
+        });
+        let _ = config::save(&s);
+        slint::CloseRequestResponse::HideWindow
     });
     let t = tx.clone();
     ui.on_disconnect(move || {
@@ -126,9 +169,12 @@ fn main() -> anyhow::Result<()> {
         let name = w.unwrap().get_selected().to_string();
         let _ = t.send(Cmd::Console(name, c.trim().to_string()));
     });
-    let t = tx.clone();
+    let (t, w, p) = (tx.clone(), ui.as_weak(), prefs.clone());
     ui.on_hide_rcon_changed(move |hide| {
         let _ = t.send(Cmd::HideRcon(hide));
+        let mut s = p.borrow_mut();
+        s.hide_rcon = hide;
+        save_quietly(&s, &w.unwrap());
     });
     let (t, w) = (tx.clone(), ui.as_weak());
     ui.on_clear_transcript(move || {
@@ -151,8 +197,22 @@ fn main() -> anyhow::Result<()> {
             .expect("tokio runtime");
         rt.block_on(worker(rx, weak));
     });
-    ui.run()?;
+    if let Some(w) = window {
+        ui.window().set_size(slint::LogicalSize::new(w.width, w.height));
+    }
+    ui.show()?;
+    if window.is_some_and(|w| w.maximized) {
+        ui.window().set_maximized(true);
+    }
+    slint::run_event_loop()?;
     Ok(())
+}
+
+/// Save after a preference changed; a failure shows in the status bar instead of a dialog.
+fn save_quietly(s: &Settings, ui: &AppWindow) {
+    if let Err(e) = config::save(s) {
+        ui.set_message(format!("Settings not saved: {e:#}").into());
+    }
 }
 
 async fn worker(mut rx: mpsc::UnboundedReceiver<Cmd>, ui: Weak<AppWindow>) {
@@ -239,6 +299,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
             st.show_rcon = !hide;
             st.logs.clear();
         }
+        Cmd::Notice(n) => st.message = n,
     }
 }
 

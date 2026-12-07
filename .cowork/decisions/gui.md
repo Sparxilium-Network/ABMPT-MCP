@@ -1,6 +1,6 @@
 # 桌面 GUI（abmpt-gui）
 
-日期：2026-12-07，分支 `feat/gui-man`。使用者先要求可行性評估，比較原生程式（egui）、服務內建網頁、沿用 TUI 三案後，指示「做看看 1+2 階段」：第 1 階段為狀態儀表板，第 2 階段為 CPU／記憶體／TPS 工具與趨勢圖。指定使用 Slint（訊息寫成「silent」，確認後為 Slint），token 使用完整權限，重點是能在 GUI 直接輸入主控台指令。
+日期：2026-12-07，分支 `feat/gui-man`（2026-12-08 時尚未合併 main，也沒有 push）。使用者先要求可行性評估，比較原生程式（egui）、服務內建網頁、沿用 TUI 三案後，指示「做看看 1+2 階段」：第 1 階段為狀態儀表板，第 2 階段為 CPU／記憶體／TPS 工具與趨勢圖。指定使用 Slint（訊息寫成「silent」，確認後為 Slint），token 使用完整權限，重點是能在 GUI 直接輸入主控台指令。
 
 ## 決定
 - **框架**：Slint 1.19。授權為 GPLv3，可與本專案的 AGPLv3 一起使用。
@@ -21,6 +21,9 @@
   - Paper 的 `tps` 輸出為 1／5／15 分鐘平均，放在 `tps`。
   - Folia 的輸出是「Server Health Report」，只有各區域的 Lowest／Median／Highest Region TPS（實測得知），放在另一個欄位 `region_tps`，避免同一個欄位兩種意思。
   - GUI 的目前值：Paper 取 1 分鐘平均，Folia 取中位數。
+
+- **舊版服務**：沒有 `instance_stats` 時 GUI 仍可使用，只是數值與圖表空白（`refresh` 忽略 stats 失敗）。
+- **本機建置輸出**（2026-12-08，使用者要求降低 C 槽寫入）：以專案根目錄與 `gui/` 的 `.cargo/config.toml` 設定 `target-dir`，使用者電腦上分別為 `G:/code/ABMPT` 與 `G:/code/abmpt-gui`。`.cargo/` 列入 `.gitignore`（使用者選擇 .gitignore 而非 `.git/info/exclude`），屬個人設定不進 Git。兩個專案分開目錄，同時建置不會互相等鎖。
 
 ## 實測發現與修正
 - **RCON 洗版**：Paper 每次 RCON 連線會在 log 寫「Thread RCON Client … started」與「… shutting down」兩行。服務讀玩家數（`list`）時就會連線，TUI 原本每 2 秒觸發一次，GUI 再加上 `tps`，log 幾乎被這些行佔滿。修正如下：

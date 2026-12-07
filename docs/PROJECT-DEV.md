@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-07 ｜ 基於 commit：`db56306`
+> 最後修改：2026-12-08 ｜ 基於 commit：`2f80e53`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -103,7 +103,7 @@ abmpt-gui（桌面）──HTTPS:3307──► /mcp（和 AI 一樣用 token，�
 - 連線：rmcp 的 reqwest Streamable HTTP 用戶端，TLS 使用 rustls + ring（與服務相同，Windows 上不需要 cmake／NASM）。指定 CA 檔時以 `tls_certs_only` 只信任該 CA；留空時使用系統憑證儲存區。
 - `src/main.rs`：Slint 事件迴圈在主執行緒；另一個執行緒跑 tokio，`worker` 每 3 秒讀 `instance_list`、`instance_stats` 與選取實例的 `logs_tail`，結果整理成一般資料後以 `slint::invoke_from_event_loop` 寫進視窗（Model 只能在 UI 執行緒建立）。開關機與主控台指令以 tokio task 執行，完成後經 channel 回到 worker。
 - `src/view.rs`：JSON 轉成列表列、資訊欄、圖表路徑（120 × 100 的 SVG path，最新的點在右邊）；有單元測試。
-- `ui/app.slint`：畫面。`LogView` 在 `serial` 改變時捲到最底。
+- `ui/app.slint`：畫面。`LogView` 在 `serial`、`content-height`、`visible-height` 改變時捲到最底（只改 `serial` 時 ListView 的高度還沒更新，捲不到底）。圖表的 `Path` 要設 `fit: fill` 才會填滿。
 - 設定檔：`%APPDATA%\abmpt-gui\config.json`（其他平台為 `$XDG_CONFIG_HOME` 或 `~/.config`），只有勾選記住時才存 token。
 
 ## 敏感值遮蔽
@@ -116,7 +116,17 @@ abmpt-gui（桌面）──HTTPS:3307──► /mcp（和 AI 一樣用 token，�
 cargo test
 cargo clippy --all-targets
 docker compose build
+cd gui && cargo test && cargo clippy --all-targets
 ```
+
+建置輸出預設在 `target/` 與 `gui/target/`。想放到別的磁碟時，在專案根目錄與 `gui/` 各放一個 `.cargo/config.toml`：
+
+```toml
+[build]
+target-dir = "G:/code/ABMPT"   # gui/ 的設定用另一個目錄，兩邊才能同時建置
+```
+
+`.cargo/` 已列入 `.gitignore`，這是個人設定，不會進 Git。Docker 建置只複製 `Cargo.toml`、`Cargo.lock` 與 `src/`，不受影響。
 
 本機開發可以直接執行 `abmpt serve`，需要設定 `ABMPT_DATA_DIR`，並以 `ABMPT_JAVA_25` 指向 java 執行檔。
 

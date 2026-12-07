@@ -1,6 +1,6 @@
 # 桌面 GUI（abmpt-gui）
 
-> 最後修改：2026-12-07 ｜ 基於 commit：`db56306`
+> 最後修改：2026-12-08 ｜ 基於 commit：`2f80e53`
 
 `gui/` 是獨立的桌面程式（Rust + [Slint](https://slint.dev)），用來即時查看各實例的狀態，並直接輸入主控台指令。它和 AI 一樣透過 `https://<主機>:3307/mcp` 連線、使用 token，所以可以在任何一台能連到服務的電腦上執行，不需要登入主機。
 
@@ -14,6 +14,8 @@
 
 頂端列顯示主機的 CPU 數、負載與可用記憶體（容器內讀到的是主機的值）。
 
+CPU、記憶體、TPS 與主機資訊來自服務的 `instance_stats` 工具。服務是加入這個工具之前的版本時，GUI 仍可連線、看列表與 log、輸入指令，但這些數值與趨勢圖會是空的，請先升級服務（見 [DEPLOY.md](DEPLOY.md#升級)）。
+
 ## 建置
 
 需要 Rust（stable）。在 Windows 上不需要另外安裝 cmake 或 NASM。
@@ -23,7 +25,7 @@ cd gui
 cargo build --release
 ```
 
-產生的執行檔在 `gui/target/release/abmpt-gui.exe`（Linux／macOS 沒有 `.exe`），單一檔案，可以直接複製到其他電腦。`gui/` 是獨立的 Cargo 專案，服務的 Docker 映像不會編譯它。
+產生的執行檔在 `gui/target/release/abmpt-gui.exe`（Linux／macOS 沒有 `.exe`），單一檔案，可以直接複製到其他電腦。若有自訂 Cargo 輸出目錄（見 [PROJECT-DEV.md](PROJECT-DEV.md#開發)），執行檔會在該目錄的 `release/` 下。`gui/` 是獨立的 Cargo 專案，服務的 Docker 映像不會編譯它。
 
 ## 連線設定
 

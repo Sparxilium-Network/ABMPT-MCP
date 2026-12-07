@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-06 ｜ 基於 commit：`5888fff`
+> 最後修改：2026-12-08 ｜ 基於 commit：`2f80e53`
 
 ## 前置需求
 
@@ -104,6 +104,10 @@ docker exec -it abmpt abmpt tui
 - 建立實例、上傳插件、修改設定檔不在 TUI 裡，請透過 AI 或 curl。
 
 TUI 透過容器內的 `data/admin.sock`（權限 600）連線到服務，不需要 token：只有能 `docker exec` 進容器的人才能使用。它呼叫的是和 AI 相同的 MCP 工具，所以實例鎖、開機排隊、機密遮蔽都一樣適用；AI 正在操作某個實例時，TUI 的操作會收到「誰正在做什麼」的錯誤，反之亦然。TUI 的操作在稽核紀錄中的身分是 `human:tui`；它每 2 秒的唯讀查詢（實例列表、log、插件列表、資訊）不會寫入稽核紀錄。
+
+## 桌面 GUI
+
+除了主機上的 TUI，也可以在自己的電腦上執行桌面 GUI（`gui/`），透過 `https://<主機>:3307/mcp` 與 token 連線，查看狀態與趨勢圖、輸入主控台指令。建置與連線設定見 [GUI.md](GUI.md)。建議為 GUI 另外建立 token（例如 `abmpt token create gui-paul`）。GUI 的 CPU／記憶體／TPS 需要服務提供 `instance_stats` 工具，舊版服務請先依上方「升級」更新。
 
 ## token 管理
 

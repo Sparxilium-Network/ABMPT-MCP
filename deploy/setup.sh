@@ -5,19 +5,24 @@
 #   network: published host address, HTTPS or plain HTTP, accepted host names
 #   Docker started at boot, ownership and permissions of data/ (the container runs as uid 10001)
 #   host users allowed to read or write instances/, jars/ and backups/ without root (POSIX ACLs)
+#   desktop GUI access over SSH: admin keys picked from the host's authorized_keys (off by default)
 #   starts the service, waits for /healthz, copies the CA certificate, optionally creates tokens
 #
 # Usage, in the deploy directory:  sudo ./setup.sh
 #                                   sudo ./setup.sh upgrade   (after git pull: no questions)
-# Safe to re-run: press Enter to keep existing values (also fixes permissions).
+# Safe to re-run: existing values are offered as defaults (also fixes permissions).
 # On an existing installation the first question offers "Upgrade": keep every setting, fix
 # permissions and rebuild/restart the service. It does not run git pull.
+#
+# Screens use whiptail (arrow keys, Space to tick, Enter to confirm) when it is installed and
+# this runs in a terminal; otherwise, or with ABMPT_SETUP_PLAIN=1, plain text prompts.
 set -euo pipefail
 
 SERVICE_UID=10001
 PORT=3307
 SERVICE=abmpt
 PROJECT=abmpt   # must match `name:` in docker-compose.yml
+SSH_KEYS=data/ssh/admin_keys
 SCRIPT=$(readlink -f "$0")
 cd "$(dirname "$SCRIPT")"
 
@@ -29,7 +34,7 @@ fi
 ENV_FILE=.env
 ENV_EXAMPLE=.env.example
 # .env format version this script writes
-CONFIG_VERSION=3
+CONFIG_VERSION=4
 MODE=
 case ${1:-} in
   "") ;;
@@ -42,15 +47,169 @@ ok()   { printf '  \033[32mOK\033[0m  %s\n' "$*"; }
 warn() { printf '  \033[33m!!\033[0m  %s\n' "$*"; }
 fail() { printf '  \033[31mERROR\033[0m  %s\n' "$*" >&2; exit 1; }
 
-# ask_yes "Question" Y|N  -> exit status 0 for yes
+# ---- Screens: whiptail or plain text ------------------------------------------
+TUI=
+if [ -z "${ABMPT_SETUP_PLAIN:-}" ] && [ "$MODE" != upgrade ] && command -v whiptail >/dev/null \
+   && [ -t 0 ] && [ -t 1 ]; then
+  TUI=1
+fi
+BACKTITLE="ABMPT setup  (arrow keys move, Space ticks, Tab switches buttons, Enter confirms, Esc cancels)"
+
+# tui_size: TH/TW = dialog height/width for this terminal, TL = list height
+tui_size() {
+  local l c
+  l=$(tput lines 2>/dev/null || echo 24); c=$(tput cols 2>/dev/null || echo 80)
+  TH=$((l - 4)); [ "$TH" -gt 32 ] && TH=32; [ "$TH" -lt 14 ] && TH=14
+  TW=$((c - 4)); [ "$TW" -gt 96 ] && TW=96; [ "$TW" -lt 60 ] && TW=60
+  TL=$((TH - 10)); [ "$TL" -lt 3 ] && TL=3
+  return 0
+}
+
+# wt ARGS...: run whiptail, print its answer on stdout
+wt() { whiptail --backtitle "$BACKTITLE" "$@" 3>&1 1>&2 2>&3; }
+
+cancelled() {
+  [ -n "$TUI" ] && clear
+  fail "Setup cancelled; nothing after this point was changed."
+}
+
+# ask_yes "Question" Y|N ["Details" ["Title"]] -> exit status 0 for yes
 ask_yes() {
   local answer hint="[y/N]"
+  if [ -n "$TUI" ]; then
+    tui_size
+    local text=$1
+    [ -n "${3:-}" ] && text="$3"$'\n\n'"$1"
+    local def=(); [ "$2" = N ] && def=(--defaultno)
+    wt --title "${4:-ABMPT}" "${def[@]}" --yesno "$text" "$TH" "$TW"
+    return
+  fi
+  [ -n "${3:-}" ] && printf '%s\n' "$3" | sed 's/^/  /'
   [ "$2" = Y ] && hint="[Y/n]"
-  read -rp "  $1 $hint " answer
+  read -rp "  $1 $hint " answer || answer=
   answer=${answer:-$2}
   [[ $answer =~ ^[Yy] ]]
 }
 
+# ask_text "Prompt" DEFAULT ["Details" ["Title"]] -> prints the answer (DEFAULT on Enter)
+ask_text() {
+  local answer
+  if [ -n "$TUI" ]; then
+    tui_size
+    local text=$1
+    [ -n "${3:-}" ] && text="$3"$'\n\n'"$1"
+    answer=$(wt --title "${4:-ABMPT}" --inputbox "$text" "$TH" "$TW" "$2") || cancelled
+    printf '%s' "$answer"
+    return
+  fi
+  [ -n "${3:-}" ] && printf '%s\n' "$3" | sed 's/^/  /' >&2
+  if [ -n "$2" ]; then
+    read -rp "  $1 [$2]: " answer || answer=
+  else
+    read -rp "  $1: " answer || answer=
+  fi
+  printf '%s' "${answer:-$2}"
+}
+
+# choose "Title" "Text" DEFAULT_TAG TAG DESC [TAG DESC ...] -> prints the chosen tag
+choose() {
+  local title=$1 text=$2 def=$3 answer i
+  shift 3
+  local -a tags=() descs=()
+  while [ $# -gt 0 ]; do tags+=("$1"); descs+=("$2"); shift 2; done
+  if [ -n "$TUI" ]; then
+    tui_size
+    local -a items=()
+    for i in "${!tags[@]}"; do items+=("${tags[$i]}" "${descs[$i]}"); done
+    answer=$(wt --title "$title" --default-item "$def" --menu "$text" "$TH" "$TW" "$TL" "${items[@]}") || cancelled
+    printf '%s' "$answer"
+    return
+  fi
+  printf '%s\n' "$text" | sed 's/^/  /' >&2
+  local defn=1
+  for i in "${!tags[@]}"; do
+    printf '    %d) %s\n' $((i + 1)) "${descs[$i]}" >&2
+    [ "${tags[$i]}" = "$def" ] && defn=$((i + 1))
+  done
+  while true; do
+    read -rp "  Choose [$defn]: " answer || answer=
+    answer=${answer:-$defn}
+    if [[ $answer =~ ^[0-9]+$ ]] && [ "$answer" -ge 1 ] && [ "$answer" -le ${#tags[@]} ]; then
+      printf '%s' "${tags[$((answer - 1))]}"
+      return
+    fi
+    warn "Enter a number from 1 to ${#tags[@]}." >&2
+  done
+}
+
+# checklist "Title" "Text" TAGS_VAR DESCS_VAR SELECTED_VAR [ADD_FUNC]
+# TAGS_VAR/DESCS_VAR: arrays; SELECTED_VAR: associative array tag -> 1, updated in place.
+# Plain mode: numbers toggle, * = all, - = none; other words go to ADD_FUNC WORD, which may
+# append to the arrays and select the new tag (return 1 to reject).
+checklist() {
+  local title=$1 text=$2 add=${6:-}
+  local -n _tags=$3 _descs=$4 _sel=$5
+  local i line tok answer
+  if [ -n "$TUI" ]; then
+    tui_size
+    local -a items=()
+    for i in "${!_tags[@]}"; do
+      items+=("${_tags[$i]}" "${_descs[$i]}" "$([ -n "${_sel[${_tags[$i]}]:-}" ] && echo ON || echo OFF)")
+    done
+    if [ ${#items[@]} -eq 0 ]; then
+      return 0
+    fi
+    answer=$(wt --title "$title" --separate-output --checklist "$text" "$TH" "$TW" "$TL" "${items[@]}") || cancelled
+    _sel=()
+    while IFS= read -r tok; do [ -n "$tok" ] && _sel[$tok]=1; done <<< "$answer"
+    return 0
+  fi
+  while true; do
+    printf '%s\n' "$text" | sed 's/^/  /'
+    [ ${#_tags[@]} -eq 0 ] && echo "    (nothing to list)"
+    for i in "${!_tags[@]}"; do
+      printf '    %2d) [%s] %s\n' $((i + 1)) "$([ -n "${_sel[${_tags[$i]}]:-}" ] && echo '*' || echo ' ')" "${_descs[$i]}"
+    done
+    if [ -n "$add" ]; then
+      read -rp "  Numbers to toggle, * = all, - = none, or names to add (Enter = done): " line || line=
+    else
+      read -rp "  Numbers to toggle, * = all, - = none (Enter = done): " line || line=
+    fi
+    [ -z "$line" ] && break
+    # read -a splits without pathname expansion, so a bare * stays literal
+    IFS=', ' read -ra toks <<< "$line"
+    for tok in "${toks[@]}"; do
+      if [ "$tok" = '*' ]; then
+        for i in "${_tags[@]}"; do _sel[$i]=1; done
+      elif [ "$tok" = - ]; then
+        _sel=()
+      elif [[ $tok =~ ^[0-9]+$ ]]; then
+        if [ "$tok" -ge 1 ] && [ "$tok" -le ${#_tags[@]} ]; then
+          i=${_tags[$((tok - 1))]}
+          if [ -n "${_sel[$i]:-}" ]; then unset "_sel[$i]"; else _sel[$i]=1; fi
+        else
+          warn "No entry $tok."
+        fi
+      elif [ -n "$add" ]; then
+        "$add" "$tok" || true
+      else
+        warn "Enter numbers from the list."
+      fi
+    done
+  done
+}
+
+# show "Title" "Text": an informational screen (plain mode: printed)
+show() {
+  if [ -n "$TUI" ]; then
+    tui_size
+    wt --title "$1" --msgbox "$2" "$TH" "$TW" || true
+  else
+    printf '%s\n' "$2" | sed 's/^/  /'
+  fi
+}
+
+# ---- .env helpers ---------------------------------------------------------------
 # get_env KEY -> value of KEY in .env (last definition, surrounding quotes removed)
 get_env() {
   local v
@@ -106,6 +265,8 @@ while [ "$config_version" -lt "$CONFIG_VERSION" ]; do
   case $config_version in
     1) set_env ABMPT_TLS on ;;   # version 2: optional plain HTTP mode, existing installs keep TLS
     2) set_env ABMPT_HOST_READERS ""; set_env ABMPT_HOST_WRITERS "" ;;   # version 3: host access
+    3) set_env ABMPT_SSH off; set_env ABMPT_SSH_PORT 3308
+       set_env COMPOSE_PATH_SEPARATOR :; set_env COMPOSE_FILE docker-compose.yml ;;   # version 4: GUI over SSH, off
     *) fail "No upgrade step from ABMPT_CONFIG_VERSION=$config_version." ;;
   esac
   config_version=$((config_version + 1))
@@ -114,37 +275,44 @@ while [ "$config_version" -lt "$CONFIG_VERSION" ]; do
 done
 
 tls_on() { [ "$(get_env ABMPT_TLS)" != off ]; }
+ssh_on() { [ "$(get_env ABMPT_SSH)" = on ]; }
 
 # installed -> exit status 0 when EULA consent and network settings are in place
 installed() {
   [ "$(get_env ABMPT_EULA_ACCEPTED)" = true ] && [ -n "$(get_env ABMPT_TLS_SANS)" ] && [ -d data/tls ]
 }
 
+# admin_key_count: supported keys in the admin key file
+admin_key_count() {
+  if [ -f "$SSH_KEYS" ]; then
+    grep -cE '^(ssh-ed25519|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521) ' "$SSH_KEYS" || true
+  else
+    echo 0
+  fi
+}
+
+ssh_summary() {
+  if ssh_on; then
+    echo "on, port $(get_env ABMPT_SSH_PORT), $(admin_key_count) admin key(s)"
+  else
+    echo "off"
+  fi
+}
+
 # ---- Upgrade or setup --------------------------------------------------------
 if installed; then
   if [ -z "$MODE" ]; then
-    bold "Existing installation found"
-    echo "  Bind address: $(get_env ABMPT_BIND_IP)"
-    echo "  Protocol:     $(tls_on && echo 'HTTPS (self-signed CA)' || echo 'plain HTTP (unencrypted)')"
-    echo "  Host names:   $(get_env ABMPT_TLS_SANS)"
-    echo "  EULA:         accepted $(get_env ABMPT_EULA_ACCEPTED_AT)"
-    echo "  Host readers: $(get_env ABMPT_HOST_READERS | sed 's/^$/(none)/')"
-    echo "  Host writers: $(get_env ABMPT_HOST_WRITERS | sed 's/^$/(none)/')"
-    cat <<'EOF'
-
-    1) Upgrade  Keep all settings, fix permissions, rebuild and restart the service
-                (run git pull yourself first; this script does not)
-                Running servers are saved and stopped first; autostart instances boot again
-    2) Setup    Review or change settings, and create tokens
-EOF
-    while [ -z "$MODE" ]; do
-      read -rp "  Choose [1]: " choice
-      case ${choice:-1} in
-        1) MODE=upgrade ;;
-        2) MODE=setup ;;
-        *) warn "Enter 1 or 2." ;;
-      esac
-    done
+    summary="Bind address: $(get_env ABMPT_BIND_IP)
+Protocol:     $(tls_on && echo 'HTTPS (self-signed CA)' || echo 'plain HTTP (unencrypted)')
+Host names:   $(get_env ABMPT_TLS_SANS)
+EULA:         accepted $(get_env ABMPT_EULA_ACCEPTED_AT)
+Host readers: $(get_env ABMPT_HOST_READERS | sed 's/^$/(none)/')
+Host writers: $(get_env ABMPT_HOST_WRITERS | sed 's/^$/(none)/')
+GUI (SSH):    $(ssh_summary)"
+    [ -z "$TUI" ] && bold "Existing installation found"
+    MODE=$(choose "Existing installation found" "$summary" upgrade \
+      upgrade "Upgrade: keep all settings, fix permissions, rebuild and restart (git pull first; running servers are saved and stopped, autostart instances boot again)" \
+      setup "Setup: review or change settings, and create tokens")
   fi
 elif [ "$MODE" = upgrade ]; then
   fail "Not installed yet (EULA not accepted or network not set up), nothing to upgrade. Run sudo ./setup.sh without arguments."
@@ -154,90 +322,118 @@ fi
 
 if [ "$MODE" = setup ]; then
 # ---- 1. Minecraft EULA -------------------------------------------------------
-bold "1/5  Minecraft EULA"
+bold "1/6  Minecraft EULA"
 if [ "$(get_env ABMPT_EULA_ACCEPTED)" = true ]; then
   ok "EULA accepted $(get_env ABMPT_EULA_ACCEPTED_AT)"
 else
-  cat <<'EOF'
-  This service lets AI agents create and start Minecraft (Paper/Folia) servers.
-  Every server instance it creates AUTOMATICALLY ACCEPTS the
-  Minecraft End User License Agreement (EULA):
+  eula_text="This service lets AI agents create and start Minecraft (Paper/Folia) servers.
+Every server instance it creates AUTOMATICALLY ACCEPTS the
+Minecraft End User License Agreement (EULA):
 
-      https://aka.ms/MinecraftEULA
+    https://aka.ms/MinecraftEULA
 
-  You will not be asked again when an agent creates an instance. By continuing you
-  confirm that you have read and agree to the Minecraft EULA, and that this program
-  accepts it on your behalf for every instance it creates.
-EOF
-  echo
-  read -rp "  Type yes to agree: " answer
-  [ "$answer" = yes ] || fail "EULA not accepted; setup aborted."
+You will not be asked again when an agent creates an instance. By continuing you
+confirm that you have read and agree to the Minecraft EULA, and that this program
+accepts it on your behalf for every instance it creates."
+  if [ -n "$TUI" ]; then
+    tui_size
+    wt --title "1/6  Minecraft EULA" --defaultno --yes-button "I agree" --no-button "Cancel" \
+      --yesno "$eula_text" "$TH" "$TW" || fail "EULA not accepted; setup aborted."
+  else
+    printf '%s\n\n' "$eula_text" | sed 's/^/  /'
+    read -rp "  Type yes to agree: " answer || answer=
+    [ "$answer" = yes ] || fail "EULA not accepted; setup aborted."
+  fi
   set_env ABMPT_EULA_ACCEPTED true
   set_env ABMPT_EULA_ACCEPTED_AT "$(date -u +%Y-%m-%dT%H:%M:%SZ)/${SUDO_USER:-root}@$(hostname)"
   ok "Consent recorded in $ENV_FILE"
 fi
 
 # ---- 2. Network ---------------------------------------------------------------
-bold "2/5  Network"
+bold "2/6  Network"
 mapfile -t ips < <(lan_ips)
 default_ip=${ips[0]:-}
-cat <<EOF
-  Host address to publish the MCP port $PORT and the game ports 65000-65100 on.
-  Note: ports published by Docker bypass ufw/firewalld; prefer the LAN IP over 0.0.0.0.
-  IP addresses of this host: ${ips[*]:-(none detected)}
-EOF
 cur_bind=$(get_env ABMPT_BIND_IP)
 [ "$cur_bind" = 0.0.0.0 ] && [ -n "$default_ip" ] && cur_bind=$default_ip
-while true; do
-  read -rp "  Bind address [${cur_bind:-0.0.0.0}]: " bind
-  bind=${bind:-${cur_bind:-0.0.0.0}}
-  if [[ ! $bind =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    warn "Enter an IPv4 address, e.g. 192.168.75.206 or 0.0.0.0."
-  elif [ "$bind" != 0.0.0.0 ] && ! printf '%s\n' "${ips[@]}" | grep -qx "$bind"; then
-    warn "$bind is not an IP address of this host."
-    ask_yes "Use it anyway?" N && break
-  else
-    break
+bind_text="Host address to publish the MCP port $PORT and the game ports 65000-65100 on
+(and the GUI's SSH port, if enabled later).
+Ports published by Docker bypass ufw/firewalld: prefer the LAN IP over 0.0.0.0."
+if [ -n "$TUI" ]; then
+  bind_items=()
+  for ip in "${ips[@]}"; do bind_items+=("$ip" "IP address of this host"); done
+  bind_items+=(0.0.0.0 "Every interface" other "Another address...")
+  case " ${ips[*]} 0.0.0.0 " in
+    *" $cur_bind "*) bind_def=$cur_bind ;;
+    *) bind_def=other ;;
+  esac
+  bind=$(choose "2/6  Network: bind address" "$bind_text" "$bind_def" "${bind_items[@]}")
+  if [ "$bind" = other ]; then
+    while true; do
+      bind=$(ask_text "IPv4 address" "${cur_bind:-}" "" "2/6  Network: bind address")
+      if [[ $bind =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then break; fi
+      show "Bind address" "Enter an IPv4 address, e.g. 192.168.75.206."
+    done
   fi
-done
+else
+  printf '%s\n' "$bind_text" | sed 's/^/  /'
+  echo "  IP addresses of this host: ${ips[*]:-(none detected)}"
+  while true; do
+    read -rp "  Bind address [${cur_bind:-0.0.0.0}]: " bind || bind=
+    bind=${bind:-${cur_bind:-0.0.0.0}}
+    if [[ ! $bind =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      warn "Enter an IPv4 address, e.g. 192.168.75.206 or 0.0.0.0."
+    elif [ "$bind" != 0.0.0.0 ] && ! printf '%s\n' "${ips[@]}" | grep -qx "$bind"; then
+      warn "$bind is not an IP address of this host."
+      ask_yes "Use it anyway?" N && break
+    else
+      break
+    fi
+  done
+fi
+if [ "$bind" != 0.0.0.0 ] && [ -n "$TUI" ] && ! printf '%s\n' "${ips[@]}" | grep -qx "$bind"; then
+  ask_yes "Use it anyway?" N "$bind is not an IP address of this host." "2/6  Network" || cancelled
+fi
 set_env ABMPT_BIND_IP "$bind"
 ok "Bind address: $bind"
 
-echo
-cat <<'EOF'
-  Protocol:
-    HTTPS (recommended): the service creates its own CA; every AI client machine must
-                         install and trust ca.crt.
-    Plain HTTP: no certificates, but tokens, uploaded jars and config file contents
-                (including passwords written by the AI) travel unencrypted; anyone on the
-                network can capture a token and take control of the servers.
-EOF
-if ask_yes "Use HTTPS?" "$(tls_on && echo Y || echo N)"; then
+proto_text="HTTPS (recommended): the service creates its own CA; every AI client machine must
+                     install and trust ca.crt.
+Plain HTTP: no certificates, but tokens, uploaded jars and config file contents
+            (including passwords written by the AI) travel unencrypted; anyone on the
+            network can capture a token and take control of the servers."
+if [ -n "$TUI" ]; then
+  proto=$(choose "2/6  Network: protocol" "$proto_text" "$(tls_on && echo https || echo http)" \
+    https "HTTPS with a self-signed CA (recommended)" \
+    http "Plain HTTP (unencrypted)")
+else
+  echo
+  printf '%s\n' "Protocol:" "$proto_text" | sed 's/^/  /'
+  if ask_yes "Use HTTPS?" "$(tls_on && echo Y || echo N)"; then proto=https; else proto=http; fi
+fi
+if [ "$proto" = http ] && ! ask_yes "Really use unencrypted plain HTTP? Only on a trusted development network." N \
+     "" "2/6  Network: protocol"; then
+  proto=https
+fi
+if [ "$proto" = https ]; then
   set_env ABMPT_TLS on
   ok "Protocol: HTTPS (self-signed CA)"
-elif ask_yes "Really use unencrypted plain HTTP? Only on a trusted development network." N; then
+else
   set_env ABMPT_TLS off
   warn "Protocol: plain HTTP (unencrypted)"
-else
-  set_env ABMPT_TLS on
-  ok "Protocol: HTTPS (self-signed CA)"
 fi
 
-echo
-cat <<'EOF'
-  Host names: every IP address or host name AI clients use to connect, comma separated.
-  Connections using any other name are rejected (with HTTPS these are also the certificate
-  names). localhost and 127.0.0.1 are added automatically.
-EOF
+sans_text="Host names: every IP address or host name AI clients use to connect, comma separated.
+Connections using any other name are rejected (with HTTPS these are also the certificate
+names). localhost and 127.0.0.1 are added automatically."
 cur_sans=$(get_env ABMPT_TLS_SANS)
 if [ "$cur_sans" = "localhost,127.0.0.1" ] || [ -z "$cur_sans" ]; then
   suggest=$bind
   [ "$suggest" = 0.0.0.0 ] && suggest=$default_ip
   cur_sans=${suggest:+$suggest,}localhost,127.0.0.1
 fi
-read -rp "  Host names [$cur_sans]: " sans
-sans=${sans:-$cur_sans}
-sans=$(printf '%s' "$sans" | tr -d ' ')
+[ -z "$TUI" ] && echo
+sans=$(ask_text "Host names" "$cur_sans" "$sans_text" "2/6  Network: host names")
+sans=$(printf '%s' "${sans:-$cur_sans}" | tr -d ' ')
 for must in localhost 127.0.0.1; do
   printf '%s' ",$sans," | grep -q ",$must," || sans="$sans,$must"
 done
@@ -249,11 +445,11 @@ else
 fi
 
 # ---- 3. Docker at boot ---------------------------------------------------------
-bold "3/5  Start at boot"
+bold "3/6  Start at boot"
 if command -v systemctl >/dev/null && systemctl list-unit-files docker.service >/dev/null 2>&1; then
   if systemctl is-enabled --quiet docker; then
     ok "Docker starts at boot; the container (restart: always) starts with it"
-  elif ask_yes "Docker does not start at boot. Enable it now?" Y; then
+  elif ask_yes "Docker does not start at boot. Enable it now?" Y "" "3/6  Start at boot"; then
     systemctl enable docker >/dev/null 2>&1
     ok "Ran systemctl enable docker"
   else
@@ -267,7 +463,7 @@ fi # MODE=setup
 # ---- 4. Host access ----------------------------------------------------------
 # Host users listed here get POSIX ACL entries on data/instances, data/jars and data/backups,
 # so they can open those folders without root. data/ itself only gets traverse (x) for them:
-# they cannot list it or read tokens.json, tls/, meta/, uploads/ or audit/.
+# they cannot list it or read tokens.json, tls/, ssh/, meta/, uploads/ or audit/.
 
 # clean_users "a, b,,c" -> "a,b,c" (spaces and empty items removed)
 clean_users() { printf '%s' "$1" | tr -d '[:space:]' | tr -s ',' | sed 's/^,//; s/,$//'; }
@@ -292,50 +488,33 @@ check_host_user() {
   fi
 }
 
-# ask_users KEY "Title": checkbox list of host users, saved comma separated into .env.
-# Numbers toggle users, * selects all listed, - clears, other words add those user names.
+# add_user NAME: checklist callback; lists and selects another host user
+add_user() {
+  check_host_user "$1" || return 1
+  [[ " ${unames[*]} " == *" $1 "* ]] || { unames+=("$1"); udescs+=("$1"); }
+  usel[$1]=1
+}
+
+# ask_users KEY "Title": checklist of host users, saved comma separated into .env.
 ask_users() {
-  local -a names=()
-  local -A sel=()
-  local -a toks=()
-  local u i line tok
+  unames=(); udescs=()
+  declare -gA usel=()
+  local u extra list=
   for u in $(host_login_users) $(clean_users "$(get_env "$1")" | tr ',' ' '); do
-    [[ " ${names[*]} " == *" $u "* ]] || names+=("$u")
+    [[ " ${unames[*]} " == *" $u "* ]] || { unames+=("$u"); udescs+=("$u"); }
   done
-  for u in $(clean_users "$(get_env "$1")" | tr ',' ' '); do sel[$u]=1; done
-  while true; do
-    echo "  $2:"
-    if [ ${#names[@]} -eq 0 ]; then
-      echo "    (no login users found on this host; type user names)"
-    fi
-    for i in "${!names[@]}"; do
-      printf '    %2d) [%s] %s\n' $((i + 1)) "$([ -n "${sel[${names[$i]}]:-}" ] && echo '*' || echo ' ')" "${names[$i]}"
-    done
-    read -rp "  Numbers to toggle, * = all, - = none, or user names to add (Enter = done): " line || line=
-    [ -z "$line" ] && break
-    # read -a splits without pathname expansion, so a bare * stays literal
-    IFS=', ' read -ra toks <<< "$line"
-    for tok in "${toks[@]}"; do
-      if [ "$tok" = '*' ]; then
-        for u in "${names[@]}"; do sel[$u]=1; done
-      elif [ "$tok" = - ]; then
-        sel=()
-      elif [[ $tok =~ ^[0-9]+$ ]]; then
-        if [ "$tok" -ge 1 ] && [ "$tok" -le ${#names[@]} ]; then
-          u=${names[$((tok - 1))]}
-          if [ -n "${sel[$u]:-}" ]; then unset "sel[$u]"; else sel[$u]=1; fi
-        else
-          warn "No entry $tok."
-        fi
-      elif check_host_user "$tok"; then
-        [[ " ${names[*]} " == *" $tok "* ]] || names+=("$tok")
-        sel[$tok]=1
-      fi
-    done
-  done
-  local list=
-  for u in "${names[@]}"; do
-    if [ -n "${sel[$u]:-}" ]; then
+  for u in $(clean_users "$(get_env "$1")" | tr ',' ' '); do usel[$u]=1; done
+  if [ -n "$TUI" ]; then
+    checklist "4/6  Host access: $2" "$host_access_text
+
+$2: tick the users to allow." unames udescs usel
+    extra=$(ask_text "Other host users for $2 (comma separated, empty = none)" "" "" "4/6  Host access: $2")
+    for u in $(clean_users "$extra" | tr ',' ' '); do add_user "$u" || show "Host access" "No usable host user named '$u'; skipped."; done
+  else
+    checklist "$2" "$2:" unames udescs usel add_user
+  fi
+  for u in "${unames[@]}"; do
+    if [ -n "${usel[$u]:-}" ]; then
       check_host_user "$u" || continue
       list=${list:+$list,}$u
     fi
@@ -344,26 +523,174 @@ ask_users() {
   ok "$2: ${list:-(none)}"
 }
 
+host_access_text="data/ is readable only by the container user. Host users listed here can open
+data/instances, data/jars and data/backups without root (other files in data/ stay private).
+  Readers: browse and copy files.
+  Writers: also change, add and delete files. This bypasses the service's locks and audit
+           log: editing a running server's files can be overwritten or corrupt its world.
+Both can read every secret in those folders in clear text: rcon.password in
+server.properties, and passwords in plugin configs. A user in both lists is a writer."
+
 if [ "$MODE" = setup ]; then
-  bold "4/5  Host access"
-  cat <<'EOF'
-  data/ is readable only by the container user. Host users listed here can open
-  data/instances, data/jars and data/backups without root (other files in data/ stay private).
-    Readers: browse and copy files.
-    Writers: also change, add and delete files. This bypasses the service's locks and audit
-             log: editing a running server's files can be overwritten or corrupt its world.
-  Both can read every secret in those folders in clear text: rcon.password in
-  server.properties, and passwords in plugin configs.
-  Pick users from the list ([*] = selected) or type other host user names.
-  A user in both lists is a writer.
-EOF
+  bold "4/6  Host access"
+  if [ -z "$TUI" ]; then
+    printf '%s\n' "$host_access_text" "Pick users from the list ([*] = selected) or type other host user names." | sed 's/^/  /'
+  fi
   ask_users ABMPT_HOST_READERS "Readers"
   ask_users ABMPT_HOST_WRITERS "Writers"
 fi
 
-# ---- 5. Ownership and permissions ------------------------------------------
+# ---- 5. Desktop GUI over SSH ---------------------------------------------------
+# The GUI (abmpt-gui) manages the service over SSH with an admin key. Off by default: without
+# admin keys the service does not open the SSH port at all. Keys come from the authorized_keys
+# files of this host's users (or are pasted); options in front of a key (from=, command=, ...)
+# are not applied by ABMPT and are dropped.
+KEY_RE='(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa|ssh-dss|sk-[a-z0-9@.-]+) [A-Za-z0-9+/]+=*( .*)?$'
+
+key_supported() { case $1 in ssh-ed25519|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521) return 0 ;; esac; return 1; }
+
+# key_fp "type blob [comment]" -> SHA256 fingerprint (empty without ssh-keygen)
+key_fp() {
+  command -v ssh-keygen >/dev/null || return 0
+  printf '%s\n' "$1" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true
+}
+
+# collect_keys: fills kblobs/klines/kdescs (supported keys, deduplicated by key) and kskipped
+collect_keys() {
+  kblobs=(); klines=(); kdescs=(); kskipped=()
+  declare -gA ksel=()
+  local u home f raw key type blob comment fp opts src
+  add_key() {   # add_key SOURCE KEYLINE OPTIONS
+    type=${2%% *}; blob=${2#* }; blob=${blob%% *}
+    comment=${2#"$type $blob"}; comment=${comment# }
+    if ! key_supported "$type"; then
+      kskipped+=("$1: $type ${comment:-(no comment)}")
+      return 0
+    fi
+    [[ " ${kblobs[*]} " == *" $blob "* ]] && return 0
+    fp=$(key_fp "$2")
+    kblobs+=("$blob"); klines+=("$type $blob${comment:+ $comment}")
+    kdescs+=("$1: ${type#ecdsa-sha2-} ${comment:-(no comment)} ${fp:0:20}")
+    [ -n "$3" ] && kskipped+=("$1: options before the key are not applied by ABMPT: $3")
+    return 0
+  }
+  # Keys already allowed come first and stay selected.
+  if [ -f "$SSH_KEYS" ]; then
+    while IFS= read -r raw; do
+      key=$(printf '%s' "$raw" | grep -oE "$KEY_RE" || true)
+      [ -n "$key" ] || continue
+      add_key "current" "$key" ""
+      ksel[${kblobs[-1]}]=1
+    done < "$SSH_KEYS"
+  fi
+  for u in root $(host_login_users); do
+    home=$(getent passwd "$u" | cut -d: -f6)
+    for f in "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"; do
+      [ -r "$f" ] || continue
+      while IFS= read -r raw || [ -n "$raw" ]; do
+        case $raw in ''|'#'*) continue ;; esac
+        key=$(printf '%s' "$raw" | grep -oE "$KEY_RE" || true)
+        [ -n "$key" ] || continue
+        opts=${raw%"$key"}; opts=${opts%% }
+        src=$u; [ "$f" != "$home/.ssh/authorized_keys" ] && src="$u (authorized_keys2)"
+        add_key "$src" "$key" "$opts"
+      done < "$f"
+    done
+  done
+  return 0
+}
+
+write_admin_keys() {
+  local b i
+  mkdir -p data/ssh
+  {
+    echo "# Admin keys for the ABMPT desktop GUI (SSH). Managed by setup.sh; re-run it to change."
+    for i in "${!kblobs[@]}"; do
+      b=${kblobs[$i]}
+      [ -n "${ksel[$b]:-}" ] && printf '%s\n' "${klines[$i]}"
+    done
+  } > "$SSH_KEYS.tmp"
+  chmod 600 "$SSH_KEYS.tmp"
+  mv "$SSH_KEYS.tmp" "$SSH_KEYS"
+}
+
 if [ "$MODE" = setup ]; then
-  bold "5/5  Ownership and permissions (container user uid $SERVICE_UID)"
+  bold "5/6  Desktop GUI (SSH)"
+  gui_text="The desktop GUI (abmpt-gui) shows every instance, runs console commands and manages
+AI tokens. It connects over SSH with an admin key; whoever holds such a key has full control
+of the service, like a token, and can also create and revoke tokens.
+Without admin keys the SSH port stays closed. Admin keys can only be changed here.
+SSH uses ML-KEM key exchange; supported keys: Ed25519, ECDSA P-384 and P-521."
+  if ask_yes "Allow the desktop GUI to connect over SSH?" "$(ssh_on && echo Y || echo N)" "$gui_text" "5/6  Desktop GUI (SSH)"; then
+    cur_port=$(get_env ABMPT_SSH_PORT); cur_port=${cur_port:-3308}
+    while true; do
+      ssh_port=$(ask_text "SSH port for the GUI" "$cur_port" "" "5/6  Desktop GUI (SSH)")
+      if [[ $ssh_port =~ ^[0-9]+$ ]] && [ "$ssh_port" -ge 1 ] && [ "$ssh_port" -le 65535 ] \
+         && [ "$ssh_port" != "$PORT" ] && { [ "$ssh_port" -lt 65000 ] || [ "$ssh_port" -gt 65100 ]; }; then
+        break
+      fi
+      if [ -n "$TUI" ]; then
+        show "SSH port" "Enter a port from 1 to 65535, not $PORT and not in 65000-65100."
+      else
+        warn "Enter a port from 1 to 65535, not $PORT and not in 65000-65100."
+      fi
+    done
+    collect_keys
+    keys_text="Admin keys: public keys allowed to manage the service from the GUI.
+Listed: keys in the authorized_keys files of this host's users, and keys already allowed."
+    if [ ${#kskipped[@]} -gt 0 ]; then
+      keys_text+=$'\n\nNot listed or not applied:\n'$(printf '  %s\n' "${kskipped[@]}")
+    fi
+    if [ ${#kblobs[@]} -eq 0 ]; then
+      show "5/6  Admin keys" "$keys_text
+
+No supported key was found in authorized_keys."
+    elif [ -n "$TUI" ]; then
+      checklist "5/6  Admin keys" "$keys_text" kblobs kdescs ksel
+    else
+      checklist "Admin keys" "$keys_text" kblobs kdescs ksel
+    fi
+    while ask_yes "Add another public key by pasting it?" N "" "5/6  Admin keys"; do
+      pasted=$(ask_text "Public key (one line, e.g. ssh-ed25519 AAAA... name@pc)" "" "" "5/6  Admin keys")
+      key=$(printf '%s' "$pasted" | grep -oE "$KEY_RE" || true)
+      ptype=${key%% *}
+      if [ -z "$key" ]; then
+        show "Admin keys" "That is not a public key line."
+      elif ! key_supported "$ptype"; then
+        show "Admin keys" "$ptype is not supported. Use Ed25519, ECDSA P-384 or P-521."
+      else
+        n=${#kblobs[@]}
+        add_key "pasted" "$key" ""
+        if [ ${#kblobs[@]} -gt "$n" ]; then ksel[${kblobs[-1]}]=1; else
+          pblob=${key#* }; ksel[${pblob%% *}]=1; fi
+        ok "Added: ${kdescs[-1]}"
+      fi
+    done
+    write_admin_keys
+    nkeys=$(admin_key_count)
+    if [ "$nkeys" -gt 0 ]; then
+      set_env ABMPT_SSH on
+      set_env ABMPT_SSH_PORT "$ssh_port"
+      set_env COMPOSE_FILE docker-compose.yml:docker-compose.ssh.yml
+      ok "GUI over SSH: on, port $ssh_port, $nkeys admin key(s)"
+    else
+      set_env ABMPT_SSH off
+      set_env COMPOSE_FILE docker-compose.yml
+      warn "No admin key selected: GUI over SSH stays off and the port stays closed"
+    fi
+  else
+    set_env ABMPT_SSH off
+    set_env COMPOSE_FILE docker-compose.yml
+    ok "GUI over SSH: off (the SSH port is not opened)"
+  fi
+fi
+if ssh_on && [ "$(admin_key_count)" -eq 0 ]; then
+  warn "ABMPT_SSH is on but $SSH_KEYS has no admin key: the SSH port stays closed (run sudo ./setup.sh)"
+fi
+
+# ---- 6. Ownership and permissions ------------------------------------------
+if [ "$MODE" = setup ]; then
+  bold "6/6  Ownership and permissions (container user uid $SERVICE_UID)"
 else
   bold "Ownership and permissions (container user uid $SERVICE_UID)"
 fi
@@ -454,14 +781,16 @@ migrate_project() {
   docker network rm "${project}_default" >/dev/null 2>&1 || true
 }
 
-echo
-if [ "$MODE" = setup ] && ! ask_yes "Start (or restart) the service now?" Y; then
+if [ "$MODE" = setup ] && ! ask_yes "Start (or restart) the service now?" Y "" "Start"; then
+  [ -n "$TUI" ] && clear
   echo
   echo "  Later, run: sudo ./setup.sh upgrade"
   exit 0
 fi
+[ -n "$TUI" ] && clear
+echo
 migrate_project
-compose up -d --build --force-recreate
+compose up -d --build --force-recreate --remove-orphans
 printf '  Waiting for %s://%s:%s/healthz ' "$scheme" "$health_host" "$PORT"
 healthy=
 for _ in $(seq 1 45); do
@@ -486,9 +815,15 @@ else
   rm -f ca.crt
   warn "Plain HTTP: tokens and file contents are unencrypted; use only on a trusted development network"
 fi
+gui_fp=
+if ssh_on && [ "$(admin_key_count)" -gt 0 ] && [ -f data/ssh/host_ed25519 ] && command -v ssh-keygen >/dev/null; then
+  gui_fp=$(ssh-keygen -lf data/ssh/host_ed25519 2>/dev/null | awk '{print $2}' || true)
+  ok "GUI over SSH: port $(get_env ABMPT_SSH_PORT), server fingerprint ${gui_fp:-unknown}"
+fi
 [ "$MODE" = setup ] || exit 0
 
 # ---- Tokens ------------------------------------------------------------------
+# Tokens are printed as plain text (not in a dialog) so they can be copied.
 bold "AI token"
 cat <<'EOF'
   One token per AI agent; all have the same permissions and each can be revoked on its own.
@@ -530,8 +865,10 @@ if [ -n "$existing" ]; then
   printf '%s\n' "$existing" | sed 's/^/    /'
 fi
 echo
+saved_tui=$TUI
+TUI=   # plain prompts from here on, so the token stays on screen
 while ask_yes "Create a token for an AI agent now?" "$([ -z "$existing" ] && echo Y || echo N)"; do
-  read -rp "  Name (e.g. claude, codex, gemini): " name
+  read -rp "  Name (e.g. claude, codex, gemini): " name || name=
   if [[ ! $name =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; then
     warn "Use only a-z, 0-9, '_' and '-', at most 32 characters."
     continue
@@ -550,13 +887,14 @@ while ask_yes "Create a token for an AI agent now?" "$([ -z "$existing" ] && ech
     tls_on && echo "  The client machine must trust ca.crt (see Next steps below)."
     echo
     unset token
-    read -rp "  Press Enter once you have saved it... " _
+    read -rp "  Press Enter once you have saved it... " _ || true
   else
     warn "Failed (the name may already exist; to replace it, first run docker exec $SERVICE abmpt token revoke $name)."
   fi
   existing=1
   echo
 done
+TUI=$saved_tui
 
 server=${health_host/127.0.0.1/$(hostname)}
 echo
@@ -569,4 +907,10 @@ else
 fi
 echo "    - Configure the AI clients: ../docs/CLIENT-SETUP.md"
 echo "    - Add or revoke tokens later: docker exec $SERVICE abmpt token create|revoke <name>"
-echo "    - Manage instances in a terminal UI: docker exec -it $SERVICE abmpt tui"
+if ssh_on && [ "$(admin_key_count)" -gt 0 ]; then
+  echo "    - Desktop GUI: connect to ${server} port $(get_env ABMPT_SSH_PORT) with an admin key;"
+  echo "      check that it shows the server fingerprint ${gui_fp:-(see: sudo ssh-keygen -lf $PWD/data/ssh/host_ed25519)}"
+  echo "      (the GUI can also create and revoke tokens). See ../docs/GUI.md"
+else
+  echo "    - Desktop GUI: enable it with sudo ./setup.sh (step 5). See ../docs/GUI.md"
+fi

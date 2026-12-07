@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`3515e15`
+> 最後修改：2026-12-08 ｜ 基於 commit：`028e30a`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -15,6 +15,7 @@ AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
                            ├─ PUT /upload  jar 上傳                  │ Bearer token
                            └─ GET /download/{id}  下載暫存檔          ┘ 中介層驗證
 abmpt-gui（桌面）──SSH:3308──► russh，子系統 abmpt-mcp：MCP（同一組工具 + token_*，身分 ssh:<金鑰註解>）
+                                    子系統 abmpt-upload：jar 上傳（同 PUT /upload）
                                     │
                                Manager ──► java 子程序 × N（Paper／Folia／Velocity）
                                     │            ▲ stdin "stop"、stdout 解析
@@ -50,8 +51,9 @@ abmpt-gui（桌面）──SSH:3308──► russh，子系統 abmpt-mcp：MCP�
 | `src/main.rs` | CLI：`serve`、`token create/revoke/list`、`ca` |
 | `src/config.rs` | 環境變數設定與資料目錄配置 |
 | `src/server.rs` | axum 路由、TLS 或純 HTTP、上傳端點、優雅關機 |
+| `src/upload.rs` | 接收上傳的 jar（檢查、暫存、稽核），HTTP `PUT /upload` 與 SSH `abmpt-upload` 共用 |
 | `src/mcp.rs` | MCP 工具定義，以及稽核與鎖的包裝；`admin_tool_router` 是只給 SSH 的 token 工具 |
-| `src/ssh.rs` | GUI 用的 SSH 伺服器（russh）：演算法限制、管理金鑰、主機金鑰、`abmpt-mcp` 子系統 |
+| `src/ssh.rs` | GUI 用的 SSH 伺服器（russh）：演算法限制、管理金鑰、主機金鑰、`abmpt-mcp` 與 `abmpt-upload` 子系統 |
 | `src/auth.rs` | token 雜湊儲存、驗證中介層 |
 | `src/audit.rs` | JSONL 稽核紀錄 |
 | `src/tls.rs` | 本地 CA 與伺服器憑證產生 |
@@ -94,27 +96,29 @@ abmpt-gui（桌面）──SSH:3308──► russh，子系統 abmpt-mcp：MCP�
 
 - `src/ssh.rs`：russh 0.65（`ring`，不用 aws-lc）。`Preferred` 只列 `mlkem768x25519-sha256`（加上 ext-info 與 strict-kex 擴充）、`chacha20-poly1305`／`aes256-gcm`、Ed25519 主機金鑰、不壓縮。只接受公鑰登入，金鑰限 Ed25519、ECDSA P-384／P-521（`is_supported`）。
 - `admin_keys` 每次登入都重新讀取，setup.sh 改完不必重啟服務。身分為 `ssh:<註解>`（去掉控制字元、最多 64 字），沒有註解時用指紋前段。
-- 每條連線只開一個 channel，只接受 `abmpt-mcp` 子系統；shell、exec、pty、轉發都拒絕。子系統把 channel 轉成串流，交給 `SshMcp`（包住 `AbmptMcp::new_admin`）以 rmcp `transport-async-rw` 服務。`SshMcp` 在每個請求的 extensions 放入帶 `Agent` 的 `http::request::Parts`，因為工具以 `Extension<Parts>` 取得身分。
+- 每條連線最多一個 `abmpt-mcp` channel，另外可以同時開 2 個 `abmpt-upload` channel（尚未要求子系統的 channel 最多 2 個）；其他子系統、shell、exec、pty、轉發都拒絕。子系統把 channel 轉成串流，交給 `SshMcp`（包住 `AbmptMcp::new_admin`）以 rmcp `transport-async-rw` 服務。`SshMcp` 在每個請求的 extensions 放入帶 `Agent` 的 `http::request::Parts`，因為工具以 `Extension<Parts>` 取得身分。
+- `abmpt-upload`：用戶端先送一行 JSON `{"filename": "X.jar", "size": N}`（最多 1 KB，30 秒內），接著剛好 N 個位元組，再送 EOF；服務回一行 JSON（與 `PUT /upload` 相同的物件，或 `{"error": …}`）後關閉 channel。宣告的大小超過上限時不讀內容直接回錯誤；實際收到的位元組數與宣告不同視為中斷。檢查與稽核在 `upload::receive`，兩個入口共用；超過 2 分鐘沒有資料就中斷。
 - 工具組依通道決定：HTTPS 用 `AbmptMcp::new`（`tool_router`），SSH 用 `new_admin`（`tool_router + admin_tool_router`）。`#[tool_handler(router = self.tool_router)]` 必須指定，否則巨集會用 `Self::tool_router()`，SSH 上就看不到 token 工具。
 - 稽核：`mcp::POLL_UNAUDITED` 列出 GUI 輪詢的唯讀工具，身分以 `ssh:` 開頭時不寫入稽核（`is_polling_client`）。token 名稱不能含 `:`，所以 HTTPS 的 token 身分不會被誤判。新增會被輪詢的唯讀工具時要一併加入。`token_create` 自行寫稽核，內容不含 token。
-- 測試：`ssh::tests` 以 russh client 跑完整的 ML-KEM 交握與 MCP 呼叫，並確認傳統 kex 與未知金鑰被拒。
+- 測試：`ssh::tests` 以 russh client 跑完整的 ML-KEM 交握與 MCP 呼叫，並確認傳統 kex 與未知金鑰被拒；`upload_over_ssh_next_to_mcp` 在 MCP channel 開著時上傳，並測試位元組不足、檔名不合法、超過上限、標頭錯誤。
 
 ## GUI
 
 - `gui/` 有自己的 `Cargo.toml`（含空的 `[workspace]`）與 `Cargo.lock`，Dockerfile 只複製 `src/`，所以服務映像不會編譯 Slint。
-- `src/ssh.rs`：russh 用戶端，演算法與服務相同；`Handler::check_server_key` 記下指紋並與已信任的比對，`connect` 依結果回傳 `UnknownHost`／`HostKeyChanged`。之後開 `abmpt-mcp` 子系統，以 rmcp client（`transport-async-rw`）呼叫工具。`scan_keys`／`inspect_key` 不解密就讀出私鑰的公開資訊；加密的私鑰沒有註解，改讀同名 `.pub`。
-- `src/main.rs`：Slint 事件迴圈在主執行緒；另一個執行緒跑 tokio，`worker` 每 3 秒讀 `instance_list`、`instance_stats` 與選取實例的 `logs_tail`，結果整理成一般資料後以 `slint::invoke_from_event_loop` 寫進兩個視窗（Model 只能在 UI 執行緒建立）。連線以 `attempt` 編號，過期的結果丟棄。
+- `src/ssh.rs`：russh 用戶端，演算法與服務相同；`Handler::check_server_key` 記下指紋並與已信任的比對，`connect` 依結果回傳 `UnknownHost`／`HostKeyChanged`。之後開 `abmpt-mcp` 子系統，以 rmcp client（`transport-async-rw`）呼叫工具；`Handle::upload` 在同一條連線另開 `abmpt-upload` channel 傳送 jar。`scan_keys`／`inspect_key` 不解密就讀出私鑰的公開資訊；加密的私鑰沒有註解，改讀同名 `.pub`。
+- `src/main.rs`：Slint 事件迴圈在主執行緒；另一個執行緒跑 tokio，`worker` 每 3 秒讀 `instance_list`、`instance_stats` 與選取實例的 `logs_tail`、`plugin_list`，結果整理成一般資料後以 `slint::invoke_from_event_loop` 寫進兩個視窗（Model 只能在 UI 執行緒建立）。連線以 `attempt` 編號，過期的結果丟棄。
 - `src/settings_ui.rs`：設定視窗（連線、AI tokens、偏好設定、關於）的回呼，在 UI 執行緒；設定檔與已信任的指紋也只在 UI 執行緒修改。
 - `src/window.rs`：無邊框主視窗的拖曳、縮放、最大化與 Windows 11 圓角（`slint::winit_030`，做法同 WHAT Plus）。
 - `src/view.rs`：JSON 轉成列表列、資訊欄、圖表路徑（120 × 100 的 SVG path，最新的點在右邊）；有單元測試。
 - `src/i18n.rs` 與 `lang/zh_TW/LC_MESSAGES/abmpt-gui.po`：`.slint` 的文字用 `@tr`（bundled translations，不用 msgctxt），Rust 產生的文字用 `tr`／`trf` 查表。`i18n::apply` 必須在建立第一個視窗之後呼叫：建立視窗時 Slint 會依系統語言選一次翻譯，在那之前呼叫會失敗。新增文字時兩邊都要加翻譯，`i18n` 的測試會檢查表格的 `{}` 數量。
 - `ui/`：`app.slint`（主視窗）、`title_bar.slint`、`settings.slint`、`theme.slint`。Slint 的 global 每個視窗各一份，`Theme` 要在兩個視窗分別設定。`LogView` 在 `serial`、`content-height`、`visible-height` 改變時捲到最底；圖表的 `Path` 要設 `fit: fill`。
 - 設定檔：`~/.config/abmpt-gui/config.json`（`ABMPT_GUI_CONFIG` 可覆寫），不含任何秘密：私鑰只存路徑，密語不存。
-- 截圖：`cargo build --features capture` 後以 `ABMPT_GUI_CAPTURE=<資料夾>` 執行，會存下主視窗與設定視窗各頁的 PNG 後結束。對執行中的服務做端對端測試：`ABMPT_E2E_HOST`、`ABMPT_E2E_PORT`、`ABMPT_E2E_KEY` 後執行 `cargo test -- --ignored live_service`。
+- 插件與設定檔：上傳後呼叫 `plugin_deploy`（`restart=false`），移除與退回也不重啟。設定檔分頁用 `file_list`（depth 5，只留可編輯的副檔名）、`file_read`、`file_write`；載入時去掉 `file_read` 加在最上面的 `# [abmpt]` 說明行（`view::strip_read_note`），編輯器內容只在載入新檔時由 Rust 寫入，避免輪詢蓋掉使用者正在打的字。
+- 截圖：`cargo build --features capture` 後以 `ABMPT_GUI_CAPTURE=<資料夾>` 執行，會存下主視窗與設定視窗各頁的 PNG 後結束。另可加 `ABMPT_GUI_CAPTURE_SELECT=<實例>`（選取並截各分頁）、`_ACTION=restart|stop|start`、`_TOKEN=<名稱>`（建立再撤銷）、`_PLUGIN=<jar 路徑>`（上傳兩次、退回、移除）、`_EDIT=<檔案路徑>`（開啟、修改、儲存）。對執行中的服務做端對端測試：`ABMPT_E2E_HOST`、`ABMPT_E2E_PORT`、`ABMPT_E2E_KEY` 後執行 `cargo test -- --ignored live_service`。
 
 ## 敏感值遮蔽
 
-讀取設定檔時，鍵名符合 password／secret／token／api-key 等字樣的值，以及 URL 中的 `user:pass@`，都會顯示為 `__ABMPT_REDACTED__`。寫入時，仍含佔位字串的行必須與讀出時完全相同，服務才會換回原值；要設定新的密碼，就直接寫入真實值。
+讀取設定檔時，鍵名符合 password／secret／token／api-key 等字樣的值，以及 URL 中的 `user:pass@`，都會顯示為 `__ABMPT_REDACTED__`。寫入時，仍含佔位字串的行必須與讀出時完全相同，服務才會換回原值；要設定新的密碼，就直接寫入真實值。有遮蔽值時 `file_read` 會在最上面加一行 `# [abmpt] …` 說明；寫入時若第一行是這行（且含佔位字串）就先去掉（`files::strip_read_note`），讀出後原樣寫回不會失敗。
 
 ## 開發
 

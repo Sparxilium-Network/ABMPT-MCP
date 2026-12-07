@@ -51,3 +51,25 @@
 - GUI：單元測試 15 項、clippy（含 capture feature）無警告。在 Windows 本機直接執行服務（`ABMPT_TLS=off`、`ABMPT_SSH=on`、127.0.0.1:3399），ignored 測試 `live_service` 通過：第一次連線要求信任、錯誤指紋回報改變、`instance_list`、建立／列出／撤銷 token；稽核紀錄身分為 `ssh:tester@pc`，不含 token。以 `capture` feature 截圖檢查主視窗與設定視窗各頁（中英文、淺色／深色、新 token 方塊、金鑰改變警告）。
 - 本機 Docker 容器實測（2026-12-08，`ABMPT_SSH=on`、TLS 開啟）：沒有管理金鑰時 SSH port 不開並寫警告；加入金鑰重啟後載入 2 把（RSA 跳過）；`ssh-keygen -lf` 指紋與服務 log 相同；`live_service` 通過；OpenSSH 10.6 的 exec、RSA、傳統 kex、port forwarding 都被拒。建立 Velocity 代理 + Folia lobby + 獨立 Folia solo 後以 capture 截圖：中文淺色與英文深色的列表、CPU／記憶體／TPS、圖表、插件、確認視窗正常；GUI 重啟代理、關閉與啟動 solo、建立與撤銷 token 都成功；稽核身分 `ssh:gui-tester@pc`、不含 token、沒有輪詢紀錄。修正（1c5357f）：token 頁在新 token 方塊展開時清單被擠掉，改為可捲動頁面；Velocircon 的 INFO 行納入「隱藏 RCON 連線訊息」。capture 新增 `ABMPT_GUI_CAPTURE_SELECT`／`_ACTION`（restart|stop|start）／`_TOKEN`。
 - 未驗證：compose 疊加檔實際啟動、.206 主機、手動操作（拖曳、縮放、最大化、瀏覽對話框、複製到剪貼簿、密語輸入）、Linux／macOS 上建置 GUI。
+
+## 插件與設定檔管理（2026-12-08）
+使用者問「有沒有辦法做到可以在這個gui內改插件設定 上傳 刪除插件」。說明服務端已有 `plugin_remove`／`plugin_rollback`／`file_*`，缺的只有上傳（`PUT /upload` 需要 token，GUI 沒有）。問答結果：
+- 上傳方式：SSH 上傳子系統（另一選項是 MCP 工具帶 base64，大小受限）。
+- 編輯範圍：整個實例的文字設定檔，與 AI 的 `file_read`／`file_write` 相同（另一選項是只限 `plugins/`）。
+- 重啟：一律不重啟（部署、移除、退回都用 `restart=false`，使用者自己按重新啟動）。
+- 分支：直接接在 `feat/gui-ssh` 上。
+
+### 做法
+- 服務：新增 `src/upload.rs`，`PUT /upload` 與 SSH 共用接收邏輯（檔名、zip、大小上限、稽核）；另加 2 分鐘無資料就中斷。`abmpt-upload` 子系統：一行 JSON 標頭 `{"filename","size"}`、剛好 size 位元組、EOF；回一行 JSON。每條連線一個 MCP channel 加最多 2 個同時上傳。
+- GUI：插件分頁改用輪詢的 `plugin_list`（SSH 身分不稽核），每列有「設定檔」「退回…」「移除…」，上方「上傳插件…」（rfd 選檔）。新增「設定檔」分頁：資料夾欄位＋檔案清單（`file_list` depth 5，只留可編輯副檔名）＋ TextEdit；未儲存時切換會詢問捨棄。確認視窗改成通用（停止、重啟、移除、退回、捨棄）。
+
+### 實測發現與修正
+- `file_read` 在有遮蔽值的檔案最上面加 `# [abmpt] … __ABMPT_REDACTED__ …` 說明行；原樣寫回時這行含佔位字串卻對不到原檔的遮蔽行，`file_write` 拒絕（LuckPerms 的 config.yml 就會遇到）。**AI 讀了再原樣寫回也會失敗**，屬於既有問題。修正：服務寫入前去掉第一行的這個說明（`files::strip_read_note`，只認自己的格式）；GUI 載入時也先去掉，不顯示在編輯器。
+- Git Bash heredoc 吃掉 Python 補丁中的 `\n`（再次發生），含反斜線的補丁一律用 Write 寫成 .py。
+
+### 驗證（本機 Docker，Folia 實例 solo，TLS 與 SSH 開啟）
+- 服務 `cargo test` 53 項（含 `upload_over_ssh_next_to_mcp`：MCP 開著時上傳、位元組不足、檔名不合法、超過上限、標頭錯誤、第二個 MCP 子系統被拒；`read_note_is_dropped_on_write`），clippy 無警告。GUI 測試 19 項，clippy（含 capture）無警告。
+- capture（`ABMPT_GUI_CAPTURE_PLUGIN`、`_EDIT`）：上傳 ViaVersion 部署成功；再上傳一次顯示「已取代…（保留為備份）」且「退回…」變成可按；退回、移除成功並顯示確認視窗；FreedomChat 與 LuckPerms 設定檔開啟、修改（標題出現 ●）、捨棄確認、儲存成功。容器內檔案只多出新增的那行，LuckPerms 被遮蔽的值保持原值，備份在 `backups/solo/files/` 與 `backups/solo/plugins/ViaVersion/`。
+- 稽核：`upload`、`plugin_deploy`、`plugin_rollback`、`plugin_remove`、`file_list`、`file_read`、`file_write` 都記為 `ssh:gui-tester@pc`；輪詢的 `plugin_list` 沒有紀錄。
+- AI 端：以 HTTPS token 對 LuckPerms config.yml 做 `file_read` → 原樣 `file_write`，修正後回「unchanged」。
+- 未驗證：手動操作（真的按按鈕、檔案對話框、在 TextEdit 打字）、Velocity 代理上的插件上傳、大檔（接近 512 MB）上傳。

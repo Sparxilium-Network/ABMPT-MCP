@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`3515e15`
+> 最後修改：2026-12-08 ｜ 基於 commit：`028e30a`
 
 服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
@@ -43,7 +43,8 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
 
 - 回傳 `upload_id`、大小、SHA-256；如果是插件，也會附上 `plugin.yml`（或 `velocity-plugin.json`）裡的名稱與版本。
 - `upload_id` 24 小時內有效，之後交給 `core_jar_import` 或 `plugin_deploy`。
-- 檔名必須以 `.jar` 結尾，內容必須是 zip 格式；大小上限預設 512 MB。
+- 檔名必須以 `.jar` 結尾，內容必須是 zip 格式；大小上限預設 512 MB。超過 2 分鐘沒有收到資料就中斷。
+- 桌面 GUI 不用 token，改走 SSH 的 `abmpt-upload` 子系統上傳，見 [PROJECT-DEV.md](PROJECT-DEV.md)；結果與這裡相同。
 
 ## 下載檔案（`file_download` + `GET /download/<id>`）
 
@@ -225,7 +226,7 @@ instances/
 - **下載的範圍**：`file_download` 的每個路徑都經過同樣的檢查，絕對路徑（如 `/etc/passwd`、`/home/user/.ssh`）、`..`、指向資料夾外的符號連結都會被拒絕。打包資料夾時不跟隨任何符號連結，遇到的會列在 `skipped`。`""` 代表整個實例資料夾。服務自己的資料（token、RCON 密碼所在的 `meta/`、憑證）不在實例資料夾內，無法下載。
 - **下載的遮蔽**：文字檔（副檔名 `properties`、`yml`、`json`、`log`、`txt` 等）會和 `file_read` 一樣遮蔽密碼類的值，數量見 `masked_values`；超過 32 MB 的文字檔無法遮蔽，會直接拒絕而不是原樣送出。世界、jar 等二進位檔原樣打包。總量上限 2 GB（壓縮前）、5 萬個檔案、100 個路徑。
 - **執行中的實例**：可以下載，但世界檔可能寫到一半。需要一致的世界時先執行 `save-all flush` 或關機。
-- **遮蔽的值**：寫入時，仍含 `__ABMPT_REDACTED__` 且與讀出時完全相同的行，會保留原本的值；要設定新密碼，直接寫入真實的值。
+- **遮蔽的值**：寫入時，仍含 `__ABMPT_REDACTED__` 且與讀出時完全相同的行，會保留原本的值；要設定新密碼，直接寫入真實的值。`file_read` 在有遮蔽值的檔案最上面加的 `# [abmpt] …` 說明行，原樣寫回時會自動去掉，不會寫進檔案。
 - **受管理的設定**：`server.properties` 中的 `server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`、`enable-query`、`management-server-enabled` 由服務管理，無法修改。修改 `server.properties` 建議改用 `properties_set`，會先驗證。
 - 伺服器執行中修改的設定，通常要重啟（或插件自己的 reload 指令）才會生效。
 

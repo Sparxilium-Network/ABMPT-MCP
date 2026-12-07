@@ -181,6 +181,8 @@ export component AppWindow inherits Window {
 
     // confirmation of stop / restart
     in-out property <string> confirm-action;
+    // Console / Status / Plugins tab of the detail view
+    in-out property <int> detail-tab;
 
     // follow-log changed (saved with the settings)
     callback prefs-changed();
@@ -292,6 +294,7 @@ export component AppWindow inherits Window {
                 }
                 TabWidget {
                     vertical-stretch: 1;
+                    current-index <=> root.detail-tab;
                     Tab {
                         title: @tr("Console");
                         VerticalLayout {

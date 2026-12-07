@@ -253,8 +253,11 @@ pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
 }
 
 /// Paper logs two lines for every RCON connection, including the service's own status reads.
+/// Velocircon (RCON on a Velocity proxy) logs every connection, its login, the command and the
+/// command's output at INFO; the service's own status reads (`glist`) cause most of them.
 fn is_rcon_noise(l: &str) -> bool {
-    l.contains("Thread RCON Client") && (l.ends_with(" started") || l.ends_with(" shutting down"))
+    (l.contains("Thread RCON Client") && (l.ends_with(" started") || l.ends_with(" shutting down")))
+        || l.contains("/INFO] [velocircon]:")
 }
 
 /// Log text from logs_tail -> colored lines. A stack trace keeps the level of its entry.
@@ -354,6 +357,18 @@ mod tests {
         let l = log_lines("# logs/latest.log: showing 2 of 2\n[12:00:00 WARN]: w\n[12:00:01 ERROR]: e\n\tat x.y\n[12:00:02 INFO]: i", true);
         let lv: Vec<_> = l.iter().map(|l| l.level).collect();
         assert_eq!(lv, [1, 2, 2, 0]);
+    }
+
+    #[test]
+    fn velocircon_info_hidden_but_not_warnings() {
+        let t = "[23:02:04] [Netty epoll Worker #3/INFO] [velocircon]: New connection from /127.0.0.1:42850
+                 [23:02:04] [Velocity - Task Executor #2/INFO] [velocircon]: [/glist] 0 players are currently connected to the proxy.
+                 [23:02:05] [Netty epoll Worker #3/WARN] [velocircon]: something odd
+                 [23:02:06] [Velocity - Task Executor #2/INFO] [luckperms]: hello";
+        let lines = log_lines(t, true);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].text.contains("something odd") && lines[1].text.contains("luckperms"));
+        assert_eq!(log_lines(t, false).len(), 4);
     }
 
     #[test]

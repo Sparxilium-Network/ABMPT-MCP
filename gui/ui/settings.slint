@@ -1,6 +1,6 @@
 // Settings: a separate, resizable window with its own frame. Pages: Connection, Tokens,
 // Preferences, About.
-import { Button, LineEdit, TextEdit, ComboBox, ListView, ScrollView, Palette } from "std-widgets.slint";
+import { Button, LineEdit, TextEdit, ComboBox, ScrollView, Palette } from "std-widgets.slint";
 import { Theme, AppearanceSync } from "theme.slint";
 
 export struct TokenRow {
@@ -285,10 +285,13 @@ export component SettingsWindow inherits Window {
         }
 
         // ------------------------------------------------------------ tokens
-        if root.page == 1: VerticalLayout {
-            horizontal-stretch: 1;
+        // A scroll view: the new-token box and the list together can be taller than the window.
+        if root.page == 1: ScrollView {
+          horizontal-stretch: 1;
+          VerticalLayout {
             padding: 16px;
             spacing: 10px;
+            alignment: start;
             Heading { text: @tr("AI tokens"); }
             Hint { text: @tr("AI agents use the MCP endpoint over HTTPS with a token. Tokens are managed here or with abmpt token on the server; the token text is shown only once, when it is created."); }
             if !root.connected: Text {
@@ -381,36 +384,35 @@ export component SettingsWindow inherits Window {
                 text: @tr("No tokens yet.");
                 color: Theme.muted;
             }
-            ListView {
-                vertical-stretch: 1;
-                for t in root.tokens: HorizontalLayout {
-                    padding-top: 3px;
-                    padding-bottom: 3px;
-                    spacing: 8px;
-                    Text { text: t.name; width: 200px; vertical-alignment: center; overflow: elide; }
-                    Text { text: t.created; vertical-alignment: center; horizontal-stretch: 1; color: Theme.muted; overflow: elide; }
-                    if root.revoke-pending != t.name: Button {
-                        text: @tr("Revoke…");
-                        enabled: root.connected && !root.token-busy;
-                        clicked => { root.revoke-pending = t.name; }
-                    }
-                    if root.revoke-pending == t.name: Text {
-                        text: @tr("Agents using it stop working at once.");
-                        color: Theme.error;
-                        vertical-alignment: center;
-                    }
-                    if root.revoke-pending == t.name: Button {
-                        text: @tr("Cancel");
-                        clicked => { root.revoke-pending = ""; }
-                    }
-                    if root.revoke-pending == t.name: Button {
-                        text: @tr("Revoke");
-                        primary: true;
-                        enabled: !root.token-busy;
-                        clicked => {
-                            root.revoke-token(t.name);
-                            root.revoke-pending = "";
-                        }
+            for t in root.tokens: HorizontalLayout {
+                padding-top: 3px;
+                padding-bottom: 3px;
+                spacing: 8px;
+                Text { text: t.name; width: 200px; vertical-alignment: center; overflow: elide; }
+                if root.revoke-pending != t.name: Text { text: t.created; vertical-alignment: center; horizontal-stretch: 1; color: Theme.muted; overflow: elide; }
+                if root.revoke-pending != t.name: Button {
+                    text: @tr("Revoke…");
+                    enabled: root.connected && !root.token-busy;
+                    clicked => { root.revoke-pending = t.name; }
+                }
+                if root.revoke-pending == t.name: Text {
+                    text: @tr("Agents using it stop working at once.");
+                    color: Theme.error;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+                if root.revoke-pending == t.name: Button {
+                    text: @tr("Cancel");
+                    clicked => { root.revoke-pending = ""; }
+                }
+                if root.revoke-pending == t.name: Button {
+                    text: @tr("Revoke");
+                    primary: true;
+                    enabled: !root.token-busy;
+                    clicked => {
+                        root.revoke-token(t.name);
+                        root.revoke-pending = "";
                     }
                 }
             }
@@ -419,6 +421,7 @@ export component SettingsWindow inherits Window {
                 color: root.token-message-error ? Theme.error : Theme.muted;
                 wrap: word-wrap;
             }
+          }
         }
 
         // ------------------------------------------------------------ preferences

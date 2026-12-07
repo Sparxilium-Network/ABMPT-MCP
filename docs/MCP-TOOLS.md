@@ -1,10 +1,10 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`2f80e53`
+> 最後修改：2026-12-08 ｜ 基於 commit：`3515e15`
 
 服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
-相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。人用的終端機介面（`abmpt tui`）也是呼叫這些工具，見 [DEPLOY.md](DEPLOY.md#終端機介面tui)。
+相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。桌面 GUI 透過 SSH 呼叫同一組工具，另外多了 token 管理工具（見[最後一節](#token-管理只限桌面-gui)），見 [GUI.md](GUI.md)。
 
 ## 典型流程
 
@@ -228,3 +228,13 @@ instances/
 - **遮蔽的值**：寫入時，仍含 `__ABMPT_REDACTED__` 且與讀出時完全相同的行，會保留原本的值；要設定新密碼，直接寫入真實的值。
 - **受管理的設定**：`server.properties` 中的 `server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`、`enable-query`、`management-server-enabled` 由服務管理，無法修改。修改 `server.properties` 建議改用 `properties_set`，會先驗證。
 - 伺服器執行中修改的設定，通常要重啟（或插件自己的 reload 指令）才會生效。
+
+## token 管理（只限桌面 GUI）
+
+這三個工具只出現在桌面 GUI 的 SSH 連線上（以管理金鑰登入）。AI 透過 HTTPS 連線時，工具清單裡沒有它們，所以 AI 不能自己建立或撤銷 token。
+
+| 工具 | 參數 | 說明 |
+|---|---|---|
+| `token_list` | — | 列出 token 名稱與建立時間，不含 token 本身。 |
+| `token_create` | `name` | 建立 token，回傳 `token` 與可以直接貼上的 `mcp_entry`（和 setup.sh 印出的相同）。token 明文只出現在這次回覆，伺服器只存雜湊；稽核紀錄只寫「created token '名稱'」。名稱規則同實例名稱（1–32 個 `a-z`、`0-9`、`_`、`-`）。 |
+| `token_revoke` | `name` | 撤銷 token，立即生效。 |

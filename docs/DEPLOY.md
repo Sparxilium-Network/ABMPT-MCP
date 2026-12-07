@@ -1,11 +1,11 @@
 # 部署與維運
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`f95fe91`
+> 最後修改：2026-12-08 ｜ 基於 commit：`3515e15`
 
 ## 前置需求
 
 - Linux 主機，已安裝 Docker Engine 與 Compose plugin。
-- 防火牆對區網開放 TCP 3307（MCP）與 TCP 65000–65100（遊戲埠）。RCON 只在容器內使用，不需要也不應開放。
+- 防火牆對區網開放 TCP 3307（MCP）與 TCP 65000–65100（遊戲埠）。啟用桌面 GUI 時另外開放 TCP 3308（SSH，可在 setup.sh 改）。RCON 只在容器內使用，不需要也不應開放。
 - 容器需要能連外網：Paper／Folia 第一次開機時會下載 Mojang 伺服器檔。
 
 ## 安裝
@@ -16,7 +16,7 @@ cd abmpt/deploy
 sudo ./setup.sh
 ```
 
-腳本不是用 root 執行時，會自動改用 sudo 重新執行。腳本的提示與訊息都是英文。步驟如下：
+腳本不是用 root 執行時，會自動改用 sudo 重新執行。腳本的提示與訊息都是英文。主機有 `whiptail`（Debian／Ubuntu 預設就有）而且在終端機中執行時，每個問題都是全螢幕畫面：方向鍵移動、空白鍵勾選、Enter 確認、Esc 或 Cancel 中止；沒有 whiptail、輸入不是終端機，或設定 `ABMPT_SETUP_PLAIN=1` 時，改用逐行文字提問。步驟如下：
 
 1. **Minecraft EULA**：說明本程式建立的每一台實例都會**自動接受 [EULA](https://aka.ms/MinecraftEULA)**，必須輸入 `yes` 同意才會繼續。同意的時間與帳號會記錄在 `.env`。
 2. **網路**：
@@ -25,9 +25,10 @@ sudo ./setup.sh
    - 輸入主機名稱，也就是 AI 用戶端連線時使用的 IP 或主機名稱。用其他名稱連線會被拒絕；HTTPS 模式下也是憑證上的名稱。`localhost` 與 `127.0.0.1` 會自動加入。
 3. **開機自動啟動**：若 Docker 服務還沒有設為開機啟動，會詢問是否執行 `systemctl enable docker`。
 4. **主機存取權限**：從清單勾選哪些主機使用者可以不用 root 開啟 `instances/`、`jars/`、`backups/`，分成唯讀與讀寫兩種，見下方[主機使用者存取](#主機使用者存取)。
-5. **擁有者與權限**：`data/` 改為 uid 10001 所有、權限 700，再依第 4 步設定 ACL。
+5. **桌面 GUI（SSH）**：是否允許桌面 GUI 透過 SSH 連線（預設否）。選是時輸入 SSH 埠（預設 3308），再從清單勾選管理金鑰，見下方[桌面 GUI](#桌面-gui)。選否或沒有勾選任何金鑰時，這個功能不啟用，埠也不開。
+6. **擁有者與權限**：`data/` 改為 uid 10001 所有、權限 700，再依第 4 步設定 ACL。
 
-接著腳本會建置並啟動容器，等待 `/healthz` 就緒，把 CA 憑證複製到 `deploy/ca.crt`（只有 HTTPS 模式），最後可以直接為各個 AI 建立 token。每建立一個 token，腳本會印出可以直接貼上的 MCP 設定，例如貼進 Claude Code `.mcp.json` 的 `mcpServers`：
+接著腳本會建置並啟動容器，等待 `/healthz` 就緒，把 CA 憑證複製到 `deploy/ca.crt`（只有 HTTPS 模式），啟用 GUI 時印出 SSH 伺服器指紋（`server fingerprint SHA256:…`，GUI 第一次連線時要比對），最後可以直接為各個 AI 建立 token。每建立一個 token，腳本會印出可以直接貼上的 MCP 設定，例如貼進 Claude Code `.mcp.json` 的 `mcpServers`：
 
 ```json
 "abmpt": {
@@ -75,7 +76,7 @@ sudo ./setup.sh upgrade
 
 | 變數 | 預設 | 說明 |
 |---|---|---|
-| `ABMPT_CONFIG_VERSION` | `3` | 檔案格式版本，由 setup.sh 管理 |
+| `ABMPT_CONFIG_VERSION` | `4` | 檔案格式版本，由 setup.sh 管理 |
 | `ABMPT_BIND_IP` | `0.0.0.0` | 發佈 3307 與遊戲埠的主機位址 |
 | `ABMPT_TLS` | `on` | `on`＝HTTPS（自簽 CA）；`off`＝純 HTTP，未加密 |
 | `ABMPT_TLS_SANS` | `localhost,127.0.0.1` | 允許連線使用的 IP／主機名稱；HTTPS 模式下也寫進伺服器憑證 |
@@ -87,27 +88,24 @@ sudo ./setup.sh upgrade
 | `ABMPT_STOP_TIMEOUT_SECS` | `90` | 正常關機的等待秒數，逾時才強制結束。必須小於 compose 的 `stop_grace_period`（3 分鐘） |
 | `ABMPT_AUTOSTART_DELAY_SECS` | `5` | 自動啟動時，各實例之間的間隔 |
 | `ABMPT_MAX_UPLOAD_MB` | `512` | 單一上傳檔案的大小上限 |
+| `ABMPT_SSH` | `off` | `on`＝讓桌面 GUI 透過 SSH 連線。由 setup.sh 第 5 步設定 |
+| `ABMPT_SSH_PORT` | `3308` | GUI 的 SSH 埠，發佈在 `ABMPT_BIND_IP` 上 |
+| `COMPOSE_FILE` | `docker-compose.yml` | 啟用 GUI 時為 `docker-compose.yml:docker-compose.ssh.yml`，後者才會發佈 SSH 埠。由 setup.sh 管理 |
+| `COMPOSE_PATH_SEPARATOR` | `:` | `COMPOSE_FILE` 的分隔字元，固定為 `:` |
 
 遊戲埠範圍固定為 65000–65100（同時寫在 `docker-compose.yml` 與映像檔中）。
 
-## 終端機介面（TUI）
-
-```sh
-docker exec -it abmpt abmpt tui
-```
-
-在主機上執行，用終端機查看與操作實例（介面為英文）：
-
-- 左側是實例列表，每 2 秒更新狀態、線上人數與遊戲埠。Velocity 代理以粗體和紫色 `PROXY` 標籤標示，它的後端縮排在下方並以樹狀線連到代理，各組之間有分隔線。
-- 分頁：Log（可依等級篩選）、插件、主控台、資訊、最近一次操作的完整結果。
-- 操作：開機 `s`、關機 `x`、重啟 `r`、初始化 `i`、主控台指令 `c`、插件移除／退回（`X`／`R`，按 `y` 確認）、重設世界 `W`、刪除實例 `D`（後兩者要輸入實例名稱確認）。按 `?` 看完整按鍵說明。
-- 建立實例、上傳插件、修改設定檔不在 TUI 裡，請透過 AI 或 curl。
-
-TUI 透過容器內的 `data/admin.sock`（權限 600）連線到服務，不需要 token：只有能 `docker exec` 進容器的人才能使用。它呼叫的是和 AI 相同的 MCP 工具，所以實例鎖、開機排隊、機密遮蔽都一樣適用；AI 正在操作某個實例時，TUI 的操作會收到「誰正在做什麼」的錯誤，反之亦然。TUI 的操作在稽核紀錄中的身分是 `human:tui`；它每 2 秒的唯讀查詢（實例列表、log、插件列表、資訊）不會寫入稽核紀錄。
-
 ## 桌面 GUI
 
-除了主機上的 TUI，也可以在自己的電腦上執行桌面 GUI（`gui/`），透過 `https://<主機>:3307/mcp` 與 token 連線，查看狀態與趨勢圖、輸入主控台指令。建置與連線設定見 [GUI.md](GUI.md)。建議為 GUI 另外建立 token（例如 `abmpt token create gui-paul`）。GUI 的 CPU／記憶體／TPS 需要服務提供 `instance_stats` 工具，舊版服務請先依上方「升級」更新。
+桌面 GUI（`gui/`）在自己的電腦上執行，查看各實例的狀態與趨勢圖、log，輸入主控台指令，並管理 AI 的 token。它透過 SSH 連到服務（只用來傳送 MCP，不提供 shell），建置與使用方式見 [GUI.md](GUI.md)。
+
+- **啟用**：`sudo ./setup.sh` 選 Setup，在第 5 步選是。預設不啟用；不啟用時 SSH 埠不會開。
+- **管理金鑰**：清單列出主機上 root 與可登入使用者的 `~/.ssh/authorized_keys`（及 `authorized_keys2`）中支援的金鑰，以及目前已允許的金鑰（預設勾選），也可以貼上其他公鑰。勾選的金鑰寫入 `data/ssh/admin_keys`（600）。只接受 Ed25519 與 ECDSA P-384／P-521；RSA、DSA、P-256 會列在「Not listed」並說明原因。`authorized_keys` 裡金鑰前的選項（如 `from=`）不會套用，腳本會提醒。**管理金鑰只能在 setup.sh 修改**，GUI 不能新增或刪除。
+- **權限**：持有管理金鑰的人對服務有完全的權限（和 AI 的 token 相同），另外可以建立與撤銷 token。
+- **加密**：金鑰交換只用 ML-KEM 混合演算法（`mlkem768x25519-sha256`），加密只用 `chacha20-poly1305` 與 `aes256-gcm`，只接受公鑰登入，3 次失敗即斷線，最多 8 條連線，閒置 15 分鐘斷線。不支援這些演算法的 SSH 用戶端無法連線。
+- **主機金鑰**：服務第一次以 SSH 啟動時產生 `data/ssh/host_ed25519`。setup.sh 結束時印出它的指紋，GUI 第一次連線時顯示同一個指紋讓使用者比對（TOFU）；之後指紋改變，GUI 會警告並拒絕連線。刪除 `data/ssh/host_ed25519` 會產生新的主機金鑰，所有 GUI 都要重新信任。
+- **稽核**：GUI 的操作以 `ssh:<金鑰註解>` 記錄（沒有註解時用指紋前段）。每 3 秒的唯讀輪詢（實例列表、狀態、log）不記錄。
+- **埠**：SSH 埠發佈在 `ABMPT_BIND_IP` 上；Docker 發佈的埠同樣會略過 ufw／firewalld。
 
 ## token 管理
 
@@ -117,7 +115,7 @@ docker exec abmpt abmpt token list
 docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 token
 ```
 
-伺服器只保存 token 的 SHA-256 雜湊（`data/tokens.json`）。要換發 token 時，先 revoke 再 create。
+伺服器只保存 token 的 SHA-256 雜湊（`data/tokens.json`）。要換發 token 時，先 revoke 再 create。桌面 GUI 的設定視窗（AI tokens 頁）也可以列出、建立、撤銷 token；AI 透過 HTTPS 連線時沒有這些工具。
 
 ## TLS 憑證
 
@@ -156,13 +154,13 @@ docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 t
 | `cache/modrinth/` | 從 Modrinth 下載的預設插件快取（以 sha512 分資料夾），可以隨時刪除 |
 | `tokens.json` | token 的雜湊 |
 | `tls/` | CA 與伺服器憑證 |
-| `admin.sock` | TUI 使用的 Unix socket（服務執行時才存在） |
+| `ssh/` | 桌面 GUI 用：`admin_keys`（管理金鑰，setup.sh 寫入）與 `host_ed25519`（SSH 主機金鑰） |
 
 ## 主機使用者存取
 
 `data/` 權限是 700，預設只有 root 和容器使用者（uid 10001）能開。要讓一般主機使用者直接瀏覽實例資料夾，在 `sudo ./setup.sh` 選 Setup，在 Host access 步驟選擇；或修改 `.env` 的 `ABMPT_HOST_READERS`、`ABMPT_HOST_WRITERS`（逗號分隔）後執行 `sudo ./setup.sh upgrade`。
 
-Host access 步驟會分別列出唯讀與讀寫的勾選清單，`[*]` 表示已選：
+Host access 步驟會分別列出唯讀與讀寫的勾選清單。whiptail 畫面以方向鍵移動、空白鍵勾選，之後可以再輸入清單外的帳號（逗號分隔）。文字模式時清單如下，`[*]` 表示已選：
 
 ```
   Readers:

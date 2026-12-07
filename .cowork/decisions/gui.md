@@ -1,5 +1,7 @@
 # 桌面 GUI（abmpt-gui）
 
+> **連線方式已改變（2026-12-08，分支 `feat/gui-ssh`）**：GUI 改用 SSH 與管理金鑰連線，HTTPS + token、指定 CA、`X-Abmpt-Client` header 與 DPAPI 儲存 token 都已移除；新增設定視窗、無邊框主視窗與中英雙語。見 `gui-ssh.md`。以下為之前的紀錄。
+
 日期：2026-12-07，分支 `feat/gui-man`，2026-12-08 依使用者指示 fast-forward 合併 main（沒有 push）。使用者先要求可行性評估，比較原生程式（egui）、服務內建網頁、沿用 TUI 三案後，指示「做看看 1+2 階段」：第 1 階段為狀態儀表板，第 2 階段為 CPU／記憶體／TPS 工具與趨勢圖。指定使用 Slint（訊息寫成「silent」，確認後為 Slint），token 使用完整權限，重點是能在 GUI 直接輸入主控台指令。
 
 ## 決定
@@ -23,7 +25,7 @@
   - GUI 的目前值：Paper 取 1 分鐘平均，Folia 取中位數。
 
 - **舊版服務**：沒有 `instance_stats` 時 GUI 仍可使用，只是數值與圖表空白（`refresh` 忽略 stats 失敗）。
-- **本機建置輸出**（2026-12-08，使用者要求降低 C 槽寫入）：以專案根目錄與 `gui/` 的 `.cargo/config.toml` 設定 `target-dir`，使用者電腦上分別為 `G:/code/ABMPT` 與 `G:/code/abmpt-gui`。`.cargo/` 列入 `.gitignore`（使用者選擇 .gitignore 而非 `.git/info/exclude`），屬個人設定不進 Git。兩個專案分開目錄，同時建置不會互相等鎖。
+- **本機建置輸出**（2026-12-08，使用者要求降低 C 槽寫入）：以專案根目錄與 `gui/` 的 `.cargo/config.toml` 設定 `target-dir`，使用者電腦上原為 `G:/code/ABMPT` 與 `G:/code/abmpt-gui`；2026-12-08 使用者要求 GUI 也放 `G:\code\ABMPT`，`gui/.cargo/config.toml` 改為同一個目錄（同時建置時一邊會等鎖）。`.cargo/` 列入 `.gitignore`（使用者選擇 .gitignore 而非 `.git/info/exclude`），屬個人設定不進 Git。
 
 ## 實測發現與修正
 - **RCON 洗版**：Paper 每次 RCON 連線會在 log 寫「Thread RCON Client … started」與「… shutting down」兩行。服務讀玩家數（`list`）時就會連線，TUI 原本每 2 秒觸發一次，GUI 再加上 `tps`，log 幾乎被這些行佔滿。修正如下：

@@ -28,3 +28,6 @@
 - `ABMPT_TLS_SANS` 在 HTTP 模式下仍作為 MCP 的 Host 白名單（防 DNS rebinding），因此 setup.sh 把提示改稱「主機名稱」，變數名不改以免破壞既有 `.env`。
 - `.env` 格式升到第 2 版，升級步驟為補上 `ABMPT_TLS=on`，既有安裝維持 HTTPS。
 - setup.sh 選擇 HTTP 時需要再確認一次（預設 N）；HTTP 模式的健康檢查用 `curl -H "Host: localhost" http://<bind>:3307/healthz`，不複製 ca.crt，並移除舊的 `deploy/ca.crt`。
+
+## whiptail 畫面與 GUI（SSH）步驟（2026-12-08）
+使用者要求整個 setup.sh 改成方向鍵、空白鍵、Enter 操作的 console UI，並在最後詢問是否啟用桌面 GUI（SSH）。改用 whiptail（沒有時退回文字提問），步驟變成 6 步，`.env` 升到第 4 版，SSH port 以疊加檔 `docker-compose.ssh.yml` 經 `COMPOSE_FILE` 發佈。細節見 `gui-ssh.md`。

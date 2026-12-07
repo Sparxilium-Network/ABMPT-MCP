@@ -28,3 +28,8 @@ Host access 步驟（5269f21）多了 Readers、Writers 兩個提示，`.env` �
 
 ## 英文化（2026-11-27）
 使用者要求 setup.sh 改為純英文。所有提示與訊息改為英文，替身測試的比對字串同步更新，並新增「輸出不含中文」檢查：50 項全部通過，`bash -n` 通過。
+
+## whiptail 與 GUI（SSH）步驟（2026-12-08）
+替身測試（Debian bookworm，stub docker／curl／hostname／systemctl）新增 GUI 步驟的輸入並調整舊情境，另加 4 個情境：啟用 GUI 並只勾選 Ed25519（選項被丟棄並提醒、RSA 列為不支援、檔案 600 屬 10001、`ssh/` 700）、重跑 Setup 保留金鑰並貼上 P-384 且改 port、貼 RSA 被拒且全部取消後關閉、選否後關閉。`.env` 第 1 版升級到第 4 版會補上 SSH 相關設定。18 個情境 95 項全部通過。
+whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單一個字：whiptail 以游標移動畫空白），跑完金鑰寫入、`ABMPT_SSH=on`。`docker compose config` 確認疊加檔把 SSH port 發佈在 `ABMPT_BIND_IP`。
+未測：真實主機上的 whiptail 執行與實際啟動 SSH 的容器。

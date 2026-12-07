@@ -20,6 +20,16 @@ pub const CONFIG_EXTS: &[&str] = &[
 const MAX_READ: u64 = 512 * 1024;
 const MAX_WRITE: usize = 1024 * 1024;
 const MAX_LIST: usize = 500;
+/// Start of the note `file_read` puts above a file with masked values.
+const READ_NOTE: &str = "# [abmpt] ";
+
+/// Drop the note `file_read` added, when a caller writes back what it read.
+fn strip_read_note(s: &str) -> &str {
+    match s.split_once('\n') {
+        Some((first, rest)) if first.starts_with(READ_NOTE) && first.contains(mask::PLACEHOLDER) => rest,
+        _ => s,
+    }
+}
 
 fn is_heavy_dir(path: &Path) -> bool {
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -145,7 +155,7 @@ impl Manager {
         let n = masked.matches(mask::PLACEHOLDER).count();
         let header = if n > 0 {
             format!(
-                "# [abmpt] {n} sensitive value(s) shown as {}. Leave those lines unchanged when writing to keep the stored value, or replace them with a real new value.\n",
+                "{READ_NOTE}{n} sensitive value(s) shown as {}. Leave those lines unchanged when writing to keep the stored value, or replace them with a real new value.\n",
                 mask::PLACEHOLDER
             )
         } else {
@@ -211,7 +221,7 @@ impl Manager {
         }
         let rel_norm = fsguard::rel_display(&root, &p);
         let old = if p.exists() { Self::read_text(&p, rel)? } else { String::new() };
-        let new = mask::restore(masked_new, &old)?;
+        let new = mask::restore(strip_read_note(masked_new), &old)?;
         self.validate_managed(inst, &rel_norm, &old, &new)?;
         if new == old && p.exists() {
             return Ok(format!("'{rel_norm}' unchanged (content identical)"));
@@ -299,3 +309,19 @@ impl Manager {
         self.write_checked(inst, rel, &updated)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_note_is_dropped_on_write() {
+        let note = format!("{READ_NOTE}1 sensitive value(s) shown as {}. Leave ...\n", mask::PLACEHOLDER);
+        assert_eq!(strip_read_note(&format!("{note}a: 1\n")), "a: 1\n");
+        // Only the service's own note, and only on the first line.
+        assert_eq!(strip_read_note("# [abmpt] my comment\na: 1\n"), "# [abmpt] my comment\na: 1\n");
+        let later = format!("x: 1\n{note}");
+        assert_eq!(strip_read_note(&later), later);
+    }
+}
+

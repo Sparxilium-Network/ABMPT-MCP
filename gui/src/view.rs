@@ -1,0 +1,339 @@
+//! Turning the service's JSON replies into rows, facts and chart paths for the window.
+
+use serde_json::Value;
+use slint::Color;
+
+use crate::{Chart, Fact, Hist, InstRow, LogLine};
+
+pub fn status_color(status: &str) -> Color {
+    match status {
+        "running" => Color::from_rgb_u8(0x3c, 0xb3, 0x71),
+        "starting" | "stopping" | "initializing" => Color::from_rgb_u8(0xe0, 0xa0, 0x20),
+        "created" => Color::from_rgb_u8(0x50, 0x90, 0xe0),
+        _ => Color::from_rgb_u8(0x90, 0x90, 0x90),
+    }
+}
+
+/// Current TPS: Paper's 1-minute average, or Folia's median region.
+pub fn tps_now(s: &Value) -> Option<f64> {
+    s["tps"][0].as_f64().or_else(|| s["region_tps"][1].as_f64())
+}
+
+pub fn stats_of<'a>(stats: &'a Value, name: &str) -> Option<&'a Value> {
+    stats["instances"].as_array()?.iter().find(|s| s["name"] == name)
+}
+
+/// "2G" / "512M" -> MB.
+pub fn memory_mb(m: &str) -> Option<f64> {
+    let m = m.trim();
+    let (n, unit) = m.split_at(m.len().checked_sub(1)?);
+    let n: f64 = n.parse().ok()?;
+    match unit {
+        "G" | "g" => Some(n * 1024.0),
+        "M" | "m" => Some(n),
+        _ => None,
+    }
+}
+
+fn fmt_mb(mb: f64) -> String {
+    if mb >= 1024.0 { format!("{:.1} GB", mb / 1024.0) } else { format!("{mb:.0} MB") }
+}
+
+fn fmt_uptime(secs: u64) -> String {
+    let (d, h, m) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60);
+    if d > 0 {
+        format!("{d}d {h}h {m}m")
+    } else if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{m}m {}s", secs % 60)
+    }
+}
+
+/// Instances in list order: each proxy followed by its backends.
+pub fn rows(list: &[Value], stats: &Value) -> Vec<InstRow> {
+    let name = |i: &Value| i["name"].as_str().unwrap_or("").to_string();
+    let has_proxy = |i: &Value| i["proxy"].as_str().is_some_and(|p| list.iter().any(|x| x["name"] == p));
+    let mut ordered: Vec<(&Value, bool)> = Vec::new();
+    for top in list.iter().filter(|i| !has_proxy(i)) {
+        ordered.push((top, false));
+        for b in list.iter().filter(|i| i["proxy"] == top["name"]) {
+            ordered.push((b, true));
+        }
+    }
+    ordered
+        .into_iter()
+        .map(|(i, backend)| {
+            let n = name(i);
+            let s = stats_of(stats, &n);
+            let status = i["status"].as_str().unwrap_or("?").to_string();
+            let busy = i["busy"].as_str().map(|b| format!(" · {b}")).unwrap_or_default();
+            InstRow {
+                marker: if backend { "└" } else if i["kind"] == "velocity" { "◆" } else { "" }.into(),
+                status_color: status_color(&status),
+                status: format!("{status}{busy}").into(),
+                players: i["online_players"].as_u64().map(|p| p.to_string()).unwrap_or("-".into()).into(),
+                cpu: s.and_then(|s| s["cpu_percent"].as_f64()).map(|c| format!("{c:.0}%")).unwrap_or("-".into()).into(),
+                mem: s.and_then(|s| s["rss_mb"].as_f64()).map(fmt_mb).unwrap_or("-".into()).into(),
+                tps: s.and_then(tps_now).map(|t| format!("{t:.1}")).unwrap_or("-".into()).into(),
+                name: n.into(),
+            }
+        })
+        .collect()
+}
+
+pub fn host_text(stats: &Value) -> String {
+    let h = &stats["host"];
+    let mut parts = Vec::new();
+    if let Some(c) = h["cpus"].as_u64() {
+        parts.push(format!("{c} CPU"));
+    }
+    if let Some(l) = h["load_avg"][0].as_f64() {
+        parts.push(format!("load {l:.2}"));
+    }
+    if let (Some(t), Some(a)) = (h["mem_total_mb"].as_f64(), h["mem_available_mb"].as_f64()) {
+        parts.push(format!("memory {} free of {}", fmt_mb(a), fmt_mb(t)));
+    }
+    if parts.is_empty() { String::new() } else { format!("Host: {}", parts.join(" · ")) }
+}
+
+pub fn facts(d: &Value, s: Option<&Value>) -> Vec<Fact> {
+    let mut f = Vec::new();
+    let mut add = |k: &str, v: String| {
+        if !v.is_empty() {
+            f.push(Fact { key: k.into(), value: v.into() });
+        }
+    };
+    let str_of = |k: &str| d[k].as_str().unwrap_or("").to_string();
+    let kind = if d["kind"] == "velocity" { "Velocity proxy" } else { "Paper/Folia server" };
+    add("Kind", kind.into());
+    add("Proxy", str_of("proxy"));
+    let backends: Vec<_> = d["backends"].as_array().into_iter().flatten().filter_map(|b| b.as_str()).collect();
+    add("Backends", backends.join(", "));
+    add("Core jar", str_of("core_jar"));
+    add("Game port", d["game_port"].as_u64().map(|p| p.to_string()).unwrap_or_default());
+    add("Memory (-Xmx)", str_of("memory"));
+    add("Java", str_of("java"));
+    add("Autostart", if d["autostart"].as_bool() == Some(true) { "yes" } else { "no" }.into());
+    add("Online players", d["online_players"].as_u64().map(|p| p.to_string()).unwrap_or_default());
+    if let Some(s) = s {
+        add("Uptime", s["uptime_secs"].as_u64().map(fmt_uptime).unwrap_or_default());
+        add("Process id", s["pid"].as_u64().map(|p| p.to_string()).unwrap_or_default());
+        add("Threads", s["threads"].as_u64().map(|p| p.to_string()).unwrap_or_default());
+        let three = |k: &str| {
+            let t: Vec<_> = s[k].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| format!("{x:.2}")).collect();
+            t.join(" / ")
+        };
+        add("TPS 1m / 5m / 15m", three("tps"));
+        add("Region TPS low / median / high", three("region_tps"));
+    }
+    add("Busy", str_of("busy"));
+    add("Last exit", str_of("last_exit"));
+    f
+}
+
+pub fn plugins(d: &Value) -> Vec<Fact> {
+    d["plugins"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| Fact {
+            key: p["name"].as_str().unwrap_or("?").into(),
+            value: format!(
+                "{}   {}",
+                p["version"].as_str().unwrap_or("(no version)"),
+                p["file"].as_str().unwrap_or("")
+            )
+            .into(),
+        })
+        .collect()
+}
+
+/// SVG path through `v` scaled to 0..max, newest point at the right edge of a 120 x 100 box.
+pub fn path(v: &[f64], max: f64) -> String {
+    if v.len() < 2 || max <= 0.0 {
+        return String::new();
+    }
+    let x0 = 120.0 - (v.len() - 1) as f64;
+    v.iter()
+        .enumerate()
+        .map(|(i, y)| {
+            let y = 100.0 - (y / max).clamp(0.0, 1.0) * 100.0;
+            format!("{} {:.1} {:.1}", if i == 0 { "M" } else { "L" }, x0 + i as f64, y)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn nice_max(m: f64, step: f64) -> f64 {
+    ((m / step).ceil() * step).max(step)
+}
+
+pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
+    let empty = Hist::default();
+    let h = h.unwrap_or(&empty);
+    let v = |q: &std::collections::VecDeque<f64>| q.iter().copied().collect::<Vec<f64>>();
+    let peak = |q: &[f64]| q.iter().copied().fold(0.0, f64::max);
+    let (cpu, rss, tps, players) = (v(&h.cpu), v(&h.rss), v(&h.tps), v(&h.players));
+    let cur = |k: &str| s.and_then(|s| s[k].as_f64());
+
+    let cpu_max = nice_max(peak(&cpu).max(100.0), 100.0);
+    let limit = d["memory"].as_str().and_then(memory_mb).unwrap_or(0.0);
+    let mem_max = nice_max(peak(&rss).max(limit * 1.3), 512.0);
+    let limit_path = if limit > 0.0 {
+        let y = 100.0 - limit / mem_max * 100.0;
+        format!("M 0 {y:.1} L 120 {y:.1}")
+    } else {
+        String::new()
+    };
+    let players_max = nice_max(peak(&players), 5.0);
+    let is_proxy = d["kind"] == "velocity";
+
+    vec![
+        Chart {
+            title: "CPU (100% = one core)".into(),
+            now: cur("cpu_percent").map(|c| format!("{c:.1}%")).unwrap_or("-".into()).into(),
+            path: path(&cpu, cpu_max).into(),
+            limit_path: "".into(),
+            top: format!("{cpu_max:.0}%").into(),
+            bottom: "0".into(),
+            line_color: Color::from_rgb_u8(0x40, 0x90, 0xe0),
+        },
+        Chart {
+            title: "Memory (process; red = -Xmx)".into(),
+            now: cur("rss_mb").map(fmt_mb).unwrap_or("-".into()).into(),
+            path: path(&rss, mem_max).into(),
+            limit_path: limit_path.into(),
+            top: fmt_mb(mem_max).into(),
+            bottom: "0".into(),
+            line_color: Color::from_rgb_u8(0x9a, 0x60, 0xd0),
+        },
+        Chart {
+            title: if is_proxy {
+                "TPS (not available on a proxy)"
+            } else if s.is_some_and(|s| s["region_tps"].is_array()) {
+                "TPS (Folia: median region)"
+            } else {
+                "TPS (1-minute average)"
+            }
+            .into(),
+            now: s.and_then(tps_now).map(|t| format!("{t:.2}")).unwrap_or("-".into()).into(),
+            path: if is_proxy { String::new() } else { path(&tps, 20.0) }.into(),
+            limit_path: "".into(),
+            top: "20".into(),
+            bottom: "0".into(),
+            line_color: Color::from_rgb_u8(0x3c, 0xb3, 0x71),
+        },
+        Chart {
+            title: "Online players".into(),
+            now: d["online_players"].as_u64().map(|p| p.to_string()).unwrap_or("-".into()).into(),
+            path: path(&players, players_max).into(),
+            limit_path: "".into(),
+            top: format!("{players_max:.0}").into(),
+            bottom: "0".into(),
+            line_color: Color::from_rgb_u8(0xe0, 0x90, 0x30),
+        },
+    ]
+}
+
+/// Paper logs two lines for every RCON connection, including the service's own status reads.
+fn is_rcon_noise(l: &str) -> bool {
+    l.contains("Thread RCON Client") && (l.ends_with(" started") || l.ends_with(" shutting down"))
+}
+
+/// Log text from logs_tail -> colored lines. A stack trace keeps the level of its entry.
+pub fn log_lines(text: &str, hide_rcon: bool) -> Vec<LogLine> {
+    let mut level = 0;
+    text.lines()
+        .filter(|l| !l.starts_with("# logs/latest.log:"))
+        .filter(|l| !(hide_rcon && is_rcon_noise(l)))
+        .map(|l| {
+            if l.starts_with('[') {
+                level = if l.contains("ERROR]") || l.contains("FATAL]") {
+                    2
+                } else if l.contains("WARN]") {
+                    1
+                } else {
+                    0
+                };
+            }
+            LogLine { text: l.into(), level }
+        })
+        .collect()
+}
+
+pub fn action_summary(action: &str, name: &str, r: Result<String, String>) -> String {
+    let t = match r {
+        Err(e) => return format!("{action} '{name}' failed: {}", e.lines().next().unwrap_or("")),
+        Ok(t) => t,
+    };
+    let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+    let boot = if action == "restart" { &v["boot"] } else { &v };
+    match action {
+        "stop" => format!(
+            "Stopped '{name}' in {:.1} s{}.",
+            v["seconds"].as_f64().unwrap_or(0.0),
+            if v["forced_kill"] == true { " (forced kill)" } else { "" }
+        ),
+        _ if boot["ok"] == true => format!(
+            "{} '{name}': booted in {:.1} s, {} errors, {} warnings.",
+            if action == "restart" { "Restarted" } else { "Started" },
+            boot["seconds"].as_f64().unwrap_or(0.0),
+            boot["error_count"].as_u64().unwrap_or(0),
+            boot["warning_count"].as_u64().unwrap_or(0)
+        ),
+        _ => format!(
+            "{action} '{name}' failed: {}",
+            boot["failure"].as_str().unwrap_or("see the log")
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn memory_units() {
+        assert_eq!(memory_mb("2G"), Some(2048.0));
+        assert_eq!(memory_mb("512M"), Some(512.0));
+        assert_eq!(memory_mb(""), None);
+    }
+
+    #[test]
+    fn path_scales_and_right_aligns() {
+        assert_eq!(path(&[0.0], 10.0), "");
+        assert_eq!(path(&[0.0, 10.0], 10.0), "M 119.0 100.0 L 120.0 0.0");
+    }
+
+    #[test]
+    fn rows_put_backends_under_their_proxy() {
+        let list = json!([
+            {"name": "a", "kind": "server", "status": "stopped"},
+            {"name": "lobby", "kind": "server", "proxy": "proxy", "status": "running"},
+            {"name": "proxy", "kind": "velocity", "status": "running"},
+        ]);
+        let r = rows(list.as_array().unwrap(), &Value::Null);
+        let names: Vec<_> = r.iter().map(|r| (r.marker.to_string(), r.name.to_string())).collect();
+        assert_eq!(
+            names,
+            [("".into(), "a".into()), ("◆".into(), "proxy".into()), ("└".into(), "lobby".into())]
+        );
+    }
+
+    #[test]
+    fn log_levels_carry_to_stack_lines() {
+        let l = log_lines("# logs/latest.log: showing 2 of 2\n[12:00:00 WARN]: w\n[12:00:01 ERROR]: e\n\tat x.y\n[12:00:02 INFO]: i", true);
+        let lv: Vec<_> = l.iter().map(|l| l.level).collect();
+        assert_eq!(lv, [1, 2, 2, 0]);
+    }
+
+    #[test]
+    fn rcon_noise_hidden_on_request() {
+        let t = "[12:58:26 INFO]: Thread RCON Client /127.0.0.1 started\n\
+                 [12:58:26 INFO]: Thread RCON Client /127.0.0.1 shutting down\n[12:58:27 INFO]: hello";
+        assert_eq!(log_lines(t, true).len(), 1);
+        assert_eq!(log_lines(t, false).len(), 3);
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "abmpt-gui"
+version = "0.1.0"
+edition = "2024"
+description = "Desktop status view and console for an ABMPT service"
+license = "AGPL-3.0-only"
+publish = false
+
+# Separate from the service crate: the container build never compiles the GUI.
+[workspace]
+
+[dependencies]
+slint = "1.19"
+rmcp = { version = "3.11", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+strip = true

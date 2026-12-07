@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-06 ｜ 基於 commit：`5888fff`
+> 最後修改：2026-12-07 ｜ 基於 commit：`db56306`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -15,6 +15,7 @@ AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
                            ├─ PUT /upload  jar 上傳                  │ Bearer token
                            └─ GET /download/{id}  下載暫存檔          ┘ 中介層驗證
 abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，身分 human:tui，不需 token）
+abmpt-gui（桌面）──HTTPS:3307──► /mcp（和 AI 一樣用 token，另帶 X-Abmpt-Client: gui）
                                     │
                                Manager ──► java 子程序 × N（Paper／Folia／Velocity）
                                     │            ▲ stdin "stop"、stdout 解析
@@ -33,6 +34,7 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 | 路徑 | 內容 |
 |---|---|
 | `src/` | 服務程式碼（見下表） |
+| `gui/` | 桌面 GUI（Slint），獨立的 Cargo 專案，見 [GUI](#gui) |
 | `Dockerfile` | 多階段建置：先用 Rust 編譯，再以 Temurin 25 JRE 作為執行映像，使用者 uid 10001 |
 | `deploy/docker-compose.yml` | 部署用 compose，build context 為 `..`，專案名稱固定為 `abmpt`（與 `setup.sh` 的 `PROJECT` 一致） |
 | `deploy/setup.sh` | 互動式安裝與升級（`setup`／`upgrade` 模式），寫入 `deploy/.env` |
@@ -58,6 +60,7 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 | `src/instance/properties.rs` | `server.properties` 參數清單（型別、範圍、生效時機）、驗證、Java properties 轉義 |
 | `src/instance/download.rs` | `file_download`：路徑檢查、不跟隨符號連結的資料夾走訪、文字檔遮蔽、zip 打包、下載暫存與 24 小時清除 |
 | `src/instance/velocity.rs` | Velocity：`velocity.toml` 的服務管理欄位（toml_edit，保留註解）、後端 `paper-global.yml` 的 modern 轉發設定 |
+| `src/instance/stats.rs` | `instance_stats`：讀 `/proc/<pid>` 的 CPU 時間、RSS、執行緒數，以 RCON `tps` 取得 Paper（`tps`）與 Folia（`region_tps`）的 TPS |
 | `src/instance/world.rs` | 世界重設（26.x `dimensions/` 格式與舊版三資料夾格式） |
 | `src/store.rs` | 上傳暫存區、伺服器核心 jar 庫 |
 | `src/mask.rs` | 敏感值遮蔽與寫回時還原 |
@@ -84,14 +87,24 @@ abmpt tui ──Unix socket──► data/admin.sock：/mcp（同一組工具，
 
 - 同一個實例上會改變狀態的操作（初始化、開關機、重啟、部署、退回、移除插件、寫檔、修改設定、重設世界、刪除），都要先取得 `Instance::acquire` 鎖。後到的請求會直接收到錯誤，內容說明是誰在進行什麼操作，不會排隊等待。
 - 不同實例的開機由 `boot_queue` 依序執行，後到的請求會等待。
+- 讀取狀態用的 RCON 指令（`list`、`glist`、`tps`）經過 `Manager::status_rcon`，結果依（實例、指令）保留 10 秒（`STATUS_CACHE_TTL`）。Paper 每次 RCON 連線會在 log 寫兩行，TUI 與 GUI 又每幾秒輪詢一次，不快取的話 log 會被洗掉。
 - 建立與刪除實例由 `registry_lock` 序列化，避免名稱或遊戲埠衝突。
 
 ## TUI
 
 - `abmpt tui` 只在 Unix 編譯（`#[cfg(unix)]`），在容器內執行。服務啟動時建立 `data/admin.sock`（0600），上面掛另一個 `StreamableHttpService`，允許的 Host 只有 `localhost`，中介層把每個請求標記為 `Agent("human:tui")`。
 - 畫面迴圈在 `spawn_blocking` 執行緒中等待鍵盤輸入；工具呼叫以 tokio task 執行，結果經 mpsc channel 回到畫面迴圈。輪詢（每 2 秒）以 `inflight` 避免重複呼叫。
-- `mcp::TUI_UNAUDITED` 列出 TUI 輪詢用的唯讀工具，這些呼叫不寫入稽核紀錄。新增會被 TUI 輪詢的唯讀工具時要一併加入。
+- `mcp::POLL_UNAUDITED` 列出 TUI 與 GUI 輪詢用的唯讀工具，這些呼叫不寫入稽核紀錄（`is_polling_client`：身分是 `human:tui`，或請求帶 `X-Abmpt-Client: gui`）。新增會被輪詢的唯讀工具時要一併加入。
 - 測試方式：在容器內安裝 tmux，以 `tmux new-session -d 'abmpt tui'`、`send-keys`、`capture-pane -p` 操作與擷取畫面。
+
+## GUI
+
+- `gui/` 有自己的 `Cargo.toml`（含空的 `[workspace]`）與 `Cargo.lock`，Dockerfile 只複製 `src/`，所以服務映像不會編譯 Slint。
+- 連線：rmcp 的 reqwest Streamable HTTP 用戶端，TLS 使用 rustls + ring（與服務相同，Windows 上不需要 cmake／NASM）。指定 CA 檔時以 `tls_certs_only` 只信任該 CA；留空時使用系統憑證儲存區。
+- `src/main.rs`：Slint 事件迴圈在主執行緒；另一個執行緒跑 tokio，`worker` 每 3 秒讀 `instance_list`、`instance_stats` 與選取實例的 `logs_tail`，結果整理成一般資料後以 `slint::invoke_from_event_loop` 寫進視窗（Model 只能在 UI 執行緒建立）。開關機與主控台指令以 tokio task 執行，完成後經 channel 回到 worker。
+- `src/view.rs`：JSON 轉成列表列、資訊欄、圖表路徑（120 × 100 的 SVG path，最新的點在右邊）；有單元測試。
+- `ui/app.slint`：畫面。`LogView` 在 `serial` 改變時捲到最底。
+- 設定檔：`%APPDATA%\abmpt-gui\config.json`（其他平台為 `$XDG_CONFIG_HOME` 或 `~/.config`），只有勾選記住時才存 token。
 
 ## 敏感值遮蔽
 

@@ -1,6 +1,6 @@
 # Agent Based Minecraft Plugin Test（ABMPT）
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`ab2b8ad`
+> 最後修改：2026-12-07 ｜ 基於 commit：`db56306`
 
 > [!WARNING]
 > **請勿用於生產環境。** 本專案的定位類似 XAMPP，是方便在開發時使用的工具，安全性不足以對外提供服務。例如：使用自簽憑證（也可以選擇完全不加密的純 HTTP）、token 權限沒有分級、AI 可以執行任意主控台指令並修改設定檔，而且伺服器會自動接受 EULA。請只在受信任的開發用區網中使用，不要把埠開放到網際網路，也不要拿來運行正式的遊戲伺服器。
@@ -36,6 +36,7 @@ sudo ./setup.sh
 - [部署與維運](docs/DEPLOY.md)
 - [設定 AI 用戶端](docs/CLIENT-SETUP.md)
 - [MCP 工具一覽](docs/MCP-TOOLS.md)
+- [桌面 GUI](docs/GUI.md)
 
 ## 使用
 
@@ -46,3 +47,5 @@ AI 連上 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）後，呼
 ```sh
 docker exec -it abmpt abmpt tui
 ```
+
+或在自己的電腦上用桌面 GUI 即時查看各實例的狀態、CPU／記憶體／TPS 趨勢與 log，並直接輸入主控台指令，見 [桌面 GUI](docs/GUI.md)。

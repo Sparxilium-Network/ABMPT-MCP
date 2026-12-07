@@ -1,0 +1,446 @@
+import { Button, LineEdit, CheckBox, ListView, TabWidget, HorizontalBox, VerticalBox, ScrollView, Palette } from "std-widgets.slint";
+
+export struct InstRow {
+    name: string,
+    // "◆" proxy, "└" backend of a proxy, "" plain server
+    marker: string,
+    status: string,
+    status-color: color,
+    players: string,
+    cpu: string,
+    mem: string,
+    tps: string,
+}
+
+export struct Fact {
+    key: string,
+    value: string,
+}
+
+export struct LogLine {
+    text: string,
+    // 0 normal, 1 warning, 2 error, 3 command echo
+    level: int,
+}
+
+global LogColors {
+    public pure function of(level: int) -> color {
+        if (level == 1) { return #d09020; }
+        if (level == 2) { return #e05050; }
+        if (level == 3) { return #4090e0; }
+        return Palette.foreground;
+    }
+}
+
+export struct Chart {
+    title: string,
+    now: string,
+    // SVG path commands in a 120 x 100 box (y = 0 is the top)
+    path: string,
+    // optional second line (e.g. the -Xmx limit)
+    limit-path: string,
+    top: string,
+    bottom: string,
+    line-color: color,
+}
+
+// Lines with colors; keeps the end in view while `follow` is set.
+component LogView inherits Rectangle {
+    in property <[LogLine]> lines;
+    in property <int> serial;
+    in property <bool> follow: true;
+    function to-end() {
+        if (root.follow) {
+            lv.content-y = min(0px, lv.visible-height - lv.content-height);
+        }
+    }
+    changed serial => { root.to-end(); }
+    changed follow => { root.to-end(); }
+    lv := ListView {
+        // The new height is known only after the lines are laid out.
+        changed content-height => { root.to-end(); }
+        changed visible-height => { root.to-end(); }
+        for l in root.lines: Text {
+            text: l.text;
+            color: LogColors.of(l.level);
+            font-family: "Consolas";
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component Dot inherits Rectangle {
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+}
+
+component ChartBox inherits Rectangle {
+    in property <Chart> chart;
+    border-width: 1px;
+    border-color: Palette.border;
+    border-radius: 4px;
+    min-height: 140px;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        HorizontalLayout {
+            Text { text: chart.title; font-weight: 700; }
+            Text { text: chart.now; horizontal-alignment: right; }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            VerticalLayout {
+                width: 44px;
+                Text { text: chart.top; font-size: 10px; color: Palette.foreground.transparentize(40%); horizontal-alignment: right; }
+                Rectangle { }
+                Text { text: chart.bottom; font-size: 10px; color: Palette.foreground.transparentize(40%); horizontal-alignment: right; }
+            }
+            Rectangle {
+                background: Palette.alternate-background;
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: 120;
+                    viewbox-height: 100;
+                    fit: fill;
+                    commands: chart.limit-path;
+                    stroke: #d0505080;
+                    stroke-width: 1px;
+                }
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: 120;
+                    viewbox-height: 100;
+                    fit: fill;
+                    commands: chart.path;
+                    stroke: chart.line-color;
+                    stroke-width: 2px;
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "ABMPT";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 900px;
+    min-height: 560px;
+
+    // connection settings
+    in-out property <string> url;
+    in-out property <string> token;
+    in-out property <string> ca-path;
+    in-out property <bool> remember-token;
+    in-out property <bool> show-settings: true;
+    in property <bool> connected;
+    in property <string> conn-text: "Not connected";
+    in property <string> settings-error;
+    in property <string> host-text;
+
+    // list and selection
+    in property <[InstRow]> instances;
+    in-out property <string> selected;
+
+    // detail of the selected instance
+    in property <string> d-status;
+    in property <color> d-status-color;
+    in property <[Fact]> facts;
+    in property <[Chart]> charts;
+    in property <[LogLine]> log-lines;
+    in property <[LogLine]> transcript;
+    in property <[Fact]> plugins;
+    in property <bool> action-running;
+    in-out property <bool> follow-log: true;
+    in-out property <bool> hide-rcon: true;
+    in property <string> message;
+    in property <int> log-serial;
+
+    // confirmation of stop / restart
+    in-out property <string> confirm-action;
+
+    callback connect();
+    callback disconnect();
+    callback select(string);
+    callback action(string);
+    callback send-command(string);
+    callback clear-transcript();
+    callback hide-rcon-changed(bool);
+
+    VerticalLayout {
+        // ---------------------------------------------------------- top bar
+        Rectangle {
+            background: Palette.alternate-background;
+            HorizontalBox {
+                Dot { background: root.connected ? #3cb371 : #b0b0b0; y: (parent.height - self.height) / 2; }
+                Text { text: root.conn-text; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: root.host-text; vertical-alignment: center; }
+                Button {
+                    text: root.connected ? "Disconnect" : "Connection…";
+                    clicked => {
+                        if (root.connected) { root.disconnect(); } else { root.show-settings = true; }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // ------------------------------------------------------ instance list
+            Rectangle {
+                width: 380px;
+                border-width: 1px;
+                border-color: Palette.border;
+                VerticalLayout {
+                    padding: 4px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        height: 24px;
+                        Text { text: "Instance"; width: 150px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "Players"; width: 52px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "CPU"; width: 52px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "Memory"; width: 60px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "TPS"; font-weight: 700; vertical-alignment: center; }
+                    }
+                    ListView {
+                        for inst in root.instances: Rectangle {
+                            height: 44px;
+                            background: inst.name == root.selected ? Palette.selection-background.transparentize(60%) : (ta.has-hover ? Palette.alternate-background : transparent);
+                            ta := TouchArea {
+                                clicked => {
+                                    root.selected = inst.name;
+                                    root.select(inst.name);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 0px;
+                                HorizontalLayout {
+                                    width: 150px;
+                                    spacing: 6px;
+                                    Text { text: inst.marker; width: 12px; vertical-alignment: center; }
+                                    Dot { background: inst.status-color; y: (parent.height - self.height) / 2; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text { text: inst.name; overflow: elide; }
+                                        Text { text: inst.status; font-size: 10px; color: inst.status-color; overflow: elide; }
+                                    }
+                                }
+                                Text { text: inst.players; width: 52px; vertical-alignment: center; }
+                                Text { text: inst.cpu; width: 52px; vertical-alignment: center; }
+                                Text { text: inst.mem; width: 60px; vertical-alignment: center; }
+                                Text { text: inst.tps; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                    if root.instances.length == 0: Text {
+                        text: root.connected ? "No instances yet." : "Not connected.";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        vertical-stretch: 1;
+                    }
+                }
+            }
+
+            // ------------------------------------------------------ detail
+            if root.selected == "": Text {
+                horizontal-stretch: 1;
+                text: "Select an instance.";
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.selected != "": VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 8px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: root.selected; font-size: 20px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: root.d-status; color: root.d-status-color; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "Start"; enabled: !root.action-running && (root.d-status == "stopped" || root.d-status == "created"); clicked => { root.action("start"); } }
+                    Button { text: "Restart"; enabled: !root.action-running && root.d-status == "running"; clicked => { root.confirm-action = "restart"; } }
+                    Button { text: "Stop"; enabled: !root.action-running && (root.d-status == "running" || root.d-status == "starting"); clicked => { root.confirm-action = "stop"; } }
+                }
+                TabWidget {
+                    vertical-stretch: 1;
+                    Tab {
+                        title: "Console";
+                        VerticalLayout {
+                            spacing: 4px;
+                            padding-top: 4px;
+                            LogView {
+                                vertical-stretch: 3;
+                                lines: root.log-lines;
+                                serial: root.log-serial;
+                                follow: root.follow-log;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                CheckBox { text: "Follow log"; checked <=> root.follow-log; }
+                                CheckBox {
+                                    text: "Hide RCON connection lines";
+                                    checked <=> root.hide-rcon;
+                                    toggled => { root.hide-rcon-changed(self.checked); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text { text: "Command results (RCON):"; vertical-alignment: center; }
+                                Button { text: "Clear"; clicked => { root.clear-transcript(); } }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                                min-height: 90px;
+                                border-width: 1px;
+                                border-color: Palette.border;
+                                LogView {
+                                    lines: root.transcript;
+                                    serial: root.transcript.length;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: ">"; font-family: "Consolas"; vertical-alignment: center; }
+                                cmd := LineEdit {
+                                    placeholder-text: root.d-status == "running" ? "Console command, e.g. list (Enter to send)" : "The instance must be running";
+                                    enabled: root.d-status == "running";
+                                    accepted(text) => {
+                                        if (text != "") {
+                                            root.send-command(text);
+                                            self.text = "";
+                                        }
+                                    }
+                                }
+                                Button {
+                                    text: "Send";
+                                    enabled: root.d-status == "running" && cmd.text != "";
+                                    clicked => {
+                                        root.send-command(cmd.text);
+                                        cmd.text = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Tab {
+                        title: "Status";
+                        ScrollView {
+                            VerticalLayout {
+                                padding: 4px;
+                                spacing: 8px;
+                                GridLayout {
+                                    spacing: 8px;
+                                    Row {
+                                        ChartBox { chart: root.charts[0]; }
+                                        ChartBox { chart: root.charts[1]; }
+                                    }
+                                    Row {
+                                        ChartBox { chart: root.charts[2]; }
+                                        ChartBox { chart: root.charts[3]; }
+                                    }
+                                }
+                                for f in root.facts: HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: f.key; width: 210px; color: Palette.foreground.transparentize(35%); }
+                                    Text { text: f.value; wrap: word-wrap; horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                    }
+                    Tab {
+                        title: "Plugins";
+                        ListView {
+                            for p in root.plugins: HorizontalLayout {
+                                padding: 4px;
+                                spacing: 8px;
+                                Text { text: p.key; width: 220px; }
+                                Text { text: p.value; color: Palette.foreground.transparentize(35%); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------- status bar
+        Rectangle {
+            background: Palette.alternate-background;
+            height: 26px;
+            Text {
+                x: 8px;
+                text: root.message;
+                vertical-alignment: center;
+                overflow: elide;
+                width: parent.width - 16px;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- confirm dialog
+    if root.confirm-action != "": Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: 420px;
+            height: 150px;
+            background: Palette.background;
+            border-radius: 6px;
+            VerticalBox {
+                Text {
+                    text: (root.confirm-action == "stop" ? "Stop" : "Restart") + " '" + root.selected + "'? The server saves the world and players are disconnected.";
+                    wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Cancel"; clicked => { root.confirm-action = ""; } }
+                    Button {
+                        text: root.confirm-action == "stop" ? "Stop" : "Restart";
+                        primary: true;
+                        clicked => {
+                            root.action(root.confirm-action);
+                            root.confirm-action = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- connection dialog
+    if root.show-settings && !root.connected: Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: 560px;
+            height: 400px;
+            background: Palette.background;
+            border-radius: 6px;
+            VerticalBox {
+                Text { text: "Connect to ABMPT"; font-size: 18px; font-weight: 700; }
+                Text { text: "MCP URL (e.g. https://192.168.1.10:3307/mcp)"; }
+                LineEdit { text <=> root.url; }
+                Text { text: "Token (abmpt token create <name>)"; }
+                LineEdit { text <=> root.token; input-type: password; }
+                Text { text: "CA certificate (ca.crt from deploy/; empty for HTTP or a public certificate)"; }
+                LineEdit { text <=> root.ca-path; placeholder-text: "C:\\path\\to\\ca.crt"; }
+                CheckBox { text: "Remember the token on this computer (saved unencrypted in your profile)"; checked <=> root.remember-token; }
+                Text { text: root.settings-error; color: #d04040; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Close"; clicked => { root.show-settings = false; } }
+                    Button { text: "Connect"; primary: true; clicked => { root.connect(); } }
+                }
+            }
+        }
+    }
+}

@@ -7,6 +7,7 @@
 | `verification/e2e-local-docker.md` | 本機 Docker 依需求書 11 項驗收的結果、修正的問題、尚未驗證的項目 | e2e, acceptance, docker, folia, luckperms, test |
 | `verification/setup-script.md` | setup.sh 替身測試（含純 HTTP 情境共 49 項）與 HTTP 模式的實際容器測試 | setup.sh, test, install, upgrade, http |
 | `verification/world-reset.md` | world_reset 實作時發現的 26.x 世界格式與真實容器測試結果 | world, reset, folia, dimensions, test |
+| `decisions/gui.md` | 桌面 GUI（Slint，獨立 Cargo 專案）：HTTPS + token 連線、只信任指定 CA、instance_stats、GUI 輪詢不寫稽核（X-Abmpt-Client header）、RCON 狀態快取 10 秒、Folia 區域 TPS、實測結果 | gui, slint, desktop, stats, tps, audit, rcon cache |
 | `decisions/tui.md` | TUI 的連線方式（admin Unix socket、不需 token）、身分 human:tui、輪詢不寫稽核、範圍與實測結果 | tui, ratatui, admin socket, audit |
 | `decisions/file-download.md` | file_download：路徑限制與符號連結處理、單檔原樣／多檔 zip、文字檔遮蔽、24 小時暫存，以及越權實測 | download, zip, fsguard, symlink, mask |
 | `decisions/default-plugins.md` | 建立實例時從 Modrinth 安裝 FreedomChat／LuckPerms、預設 server.properties（離線、和平）、下載失敗照常建立、enforce-secure-profile 鍵名實測 | modrinth, default plugins, freedomchat, luckperms, online-mode, difficulty |

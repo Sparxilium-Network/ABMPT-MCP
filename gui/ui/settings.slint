@@ -1,0 +1,530 @@
+// Settings: a separate, resizable window with its own frame. Pages: Connection, Tokens,
+// Preferences, About.
+import { Button, LineEdit, TextEdit, ComboBox, ListView, ScrollView, Palette } from "std-widgets.slint";
+import { Theme, AppearanceSync } from "theme.slint";
+
+export struct TokenRow {
+    name: string,
+    created: string,
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 34px;
+    border-radius: 5px;
+    background: root.selected ? Palette.selection-background.transparentize(55%) : ta.has-hover ? Palette.foreground.transparentize(90%) : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Text {
+        x: 12px;
+        text: root.text;
+        vertical-alignment: center;
+        font-weight: root.selected ? 700 : Theme.font-weight;
+    }
+}
+
+component Heading inherits Text {
+    font-size: 18px;
+    font-weight: 700;
+}
+
+component Label inherits Text {
+    width: 120px;
+    vertical-alignment: center;
+}
+
+component Hint inherits Text {
+    color: Theme.muted;
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
+component Mono inherits Text {
+    font-family: "Consolas";
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
+component Dot inherits Rectangle {
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+}
+
+export component SettingsWindow inherits Window {
+    title: @tr("ABMPT Settings");
+    icon: @image-url("../../assets/icons/abmpt-256.png");
+    default-font-family: Theme.font-family;
+    default-font-weight: Theme.font-weight;
+    preferred-width: 800px;
+    preferred-height: 580px;
+    min-width: 640px;
+    min-height: 460px;
+
+    // 0 Connection, 1 Tokens, 2 Preferences, 3 About
+    in-out property <int> page;
+
+    // ------------------------------------------------------------ connection
+    in-out property <string> host;
+    in-out property <string> port;
+    in-out property <string> key-path;
+    in-out property <string> passphrase;
+    in property <[string]> key-labels;
+    in property <[string]> key-paths;
+    in-out property <int> key-index: -1;
+    // Text of the key list; set with key-index (the list keeps its own copy otherwise).
+    in-out property <string> key-label;
+    in property <string> key-info;
+    in property <bool> key-info-error;
+    in property <bool> key-encrypted;
+    in property <string> known-fingerprint;
+    // 0 not connected, 1 connecting, 2 connected, 3 failed
+    in property <int> conn-state;
+    in property <string> conn-text;
+    // Trust prompt: shown while trust-fingerprint is set; trust-old is set when the key changed.
+    in-out property <string> trust-fingerprint;
+    in property <string> trust-old;
+    callback connect();
+    callback disconnect();
+    callback browse-key();
+    callback rescan-keys();
+    callback key-path-edited();
+    // address or port typed: the trusted fingerprint shown belongs to the new pair
+    callback address-edited();
+    callback trust();
+    callback forget-fingerprint();
+
+    // ------------------------------------------------------------ tokens
+    in property <[TokenRow]> tokens;
+    in property <string> token-message;
+    in property <bool> token-message-error;
+    in property <bool> token-busy;
+    in-out property <string> new-token-name;
+    in-out property <string> created-name;
+    in-out property <string> created-token;
+    in-out property <string> created-entry;
+    in-out property <string> revoke-pending;
+    callback refresh-tokens();
+    callback create-token(string);
+    callback revoke-token(string);
+
+    // ------------------------------------------------------------ preferences / about
+    in-out property <int> appearance;
+    in-out property <int> font;
+    in-out property <int> language;
+    callback prefs-changed();
+    in property <string> version;
+    in property <string> config-path;
+
+    property <bool> connected: root.conn-state == 2;
+    property <bool> connecting: root.conn-state == 1;
+
+    AppearanceSync { }
+
+    HorizontalLayout {
+        // ------------------------------------------------------------ page list
+        Rectangle {
+            width: 180px;
+            background: Palette.alternate-background;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+                alignment: start;
+                NavItem { text: @tr("Connection"); selected: root.page == 0; clicked => { root.page = 0; } }
+                NavItem {
+                    text: @tr("AI tokens");
+                    selected: root.page == 1;
+                    clicked => {
+                        root.page = 1;
+                        if (root.connected) { root.refresh-tokens(); }
+                    }
+                }
+                NavItem { text: @tr("Preferences"); selected: root.page == 2; clicked => { root.page = 2; } }
+                NavItem { text: @tr("About"); selected: root.page == 3; clicked => { root.page = 3; } }
+            }
+        }
+
+        // ------------------------------------------------------------ connection
+        if root.page == 0: ScrollView {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                alignment: start;
+                Heading { text: @tr("Connection"); }
+                Hint { text: @tr("The GUI logs in to the service over SSH with a key that setup.sh (step 5) put on the server. Only Ed25519 and ECDSA P-384 / P-521 keys work; the key exchange is ML-KEM hybrid only."); }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("Address"); }
+                    LineEdit {
+                        text <=> root.host;
+                        placeholder-text: "192.168.1.10";
+                        enabled: !root.connected && !root.connecting;
+                        accepted => { root.connect(); }
+                        edited => { root.address-edited(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("SSH port"); }
+                    LineEdit {
+                        width: 110px;
+                        text <=> root.port;
+                        placeholder-text: "3308";
+                        input-type: number;
+                        enabled: !root.connected && !root.connecting;
+                        edited => { root.address-edited(); }
+                    }
+                    Rectangle { }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("Private key"); }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: root.key-labels;
+                        current-index <=> root.key-index;
+                        current-value <=> root.key-label;
+                        enabled: !root.connected && !root.connecting && root.key-labels.length > 0;
+                        selected => {
+                            root.key-path = root.key-paths[self.current-index];
+                            root.passphrase = "";
+                            root.key-path-edited();
+                        }
+                    }
+                    Button {
+                        text: @tr("Browse…");
+                        enabled: !root.connected && !root.connecting;
+                        clicked => { root.browse-key(); }
+                    }
+                    Button {
+                        text: @tr("Rescan");
+                        enabled: !root.connected && !root.connecting;
+                        clicked => { root.rescan-keys(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: ""; }
+                    LineEdit {
+                        text <=> root.key-path;
+                        placeholder-text: @tr("Path of an OpenSSH private key");
+                        font-family: "Consolas";
+                        enabled: !root.connected && !root.connecting;
+                        edited => {
+                            root.passphrase = "";
+                            root.key-path-edited();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: ""; }
+                    Hint {
+                        text: root.key-info;
+                        color: root.key-info-error ? Theme.error : Theme.muted;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("Passphrase"); }
+                    LineEdit {
+                        text <=> root.passphrase;
+                        input-type: password;
+                        enabled: root.key-encrypted && !root.connected && !root.connecting;
+                        placeholder-text: root.key-encrypted ? @tr("Needed for this key; never saved") : @tr("Not needed for this key");
+                        accepted => { root.connect(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("Host key"); }
+                    Mono {
+                        text: root.known-fingerprint != "" ? root.known-fingerprint : @tr("not trusted yet (asked on the first connection)");
+                        color: root.known-fingerprint != "" ? Palette.foreground : Theme.muted;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: @tr("Forget");
+                        enabled: root.known-fingerprint != "" && !root.connected && !root.connecting;
+                        clicked => { root.forget-fingerprint(); }
+                    }
+                }
+                Rectangle { height: 1px; background: Palette.border; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Dot {
+                        y: (parent.height - self.height) / 2;
+                        background: root.connected ? Theme.ok : root.connecting ? Theme.warn : root.conn-state == 3 ? Theme.error : #b0b0b0;
+                    }
+                    Text {
+                        text: root.conn-text;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        color: root.conn-state == 3 ? Theme.error : Palette.foreground;
+                    }
+                    if !root.connected: Button {
+                        text: @tr("Connect");
+                        primary: true;
+                        enabled: !root.connecting;
+                        clicked => { root.connect(); }
+                    }
+                    if root.connected: Button {
+                        text: @tr("Disconnect");
+                        clicked => { root.disconnect(); }
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ tokens
+        if root.page == 1: VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 16px;
+            spacing: 10px;
+            Heading { text: @tr("AI tokens"); }
+            Hint { text: @tr("AI agents use the MCP endpoint over HTTPS with a token. Tokens are managed here or with abmpt token on the server; the token text is shown only once, when it is created."); }
+            if !root.connected: Text {
+                text: @tr("Connect first (Connection page).");
+                color: Theme.muted;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                new-name := LineEdit {
+                    text <=> root.new-token-name;
+                    placeholder-text: @tr("Name, e.g. claude (a-z, 0-9, - and _)");
+                    enabled: root.connected && !root.token-busy;
+                    accepted => {
+                        if (self.text != "") { root.create-token(self.text); }
+                    }
+                }
+                Button {
+                    text: @tr("Create token");
+                    primary: true;
+                    enabled: root.connected && !root.token-busy && root.new-token-name != "";
+                    clicked => { root.create-token(root.new-token-name); }
+                }
+            }
+            if root.created-token != "": Rectangle {
+                border-width: 1px;
+                border-color: Theme.ok;
+                border-radius: 6px;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    Text {
+                        text: @tr("New token '{}': copy it now, it is not shown again.", root.created-name);
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        token-text := LineEdit {
+                            text: root.created-token;
+                            read-only: true;
+                            font-family: "Consolas";
+                        }
+                        Button {
+                            text: @tr("Copy");
+                            clicked => {
+                                token-text.select-all();
+                                token-text.copy();
+                            }
+                        }
+                    }
+                    Hint { text: @tr("MCP client entry (for .mcp.json and similar):"); }
+                    entry-text := TextEdit {
+                        height: 130px;
+                        text: root.created-entry;
+                        read-only: true;
+                        font-size: 12px;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        Button {
+                            text: @tr("Copy entry");
+                            clicked => {
+                                entry-text.select-all();
+                                entry-text.copy();
+                            }
+                        }
+                        Button {
+                            text: @tr("Done");
+                            clicked => {
+                                root.created-token = "";
+                                root.created-entry = "";
+                                root.created-name = "";
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: @tr("Name"); width: 200px; font-weight: 700; }
+                Text { text: @tr("Created"); font-weight: 700; horizontal-stretch: 1; }
+                Button {
+                    text: @tr("Refresh");
+                    enabled: root.connected && !root.token-busy;
+                    clicked => { root.refresh-tokens(); }
+                }
+            }
+            if root.connected && root.tokens.length == 0: Text {
+                text: @tr("No tokens yet.");
+                color: Theme.muted;
+            }
+            ListView {
+                vertical-stretch: 1;
+                for t in root.tokens: HorizontalLayout {
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    spacing: 8px;
+                    Text { text: t.name; width: 200px; vertical-alignment: center; overflow: elide; }
+                    Text { text: t.created; vertical-alignment: center; horizontal-stretch: 1; color: Theme.muted; overflow: elide; }
+                    if root.revoke-pending != t.name: Button {
+                        text: @tr("Revoke…");
+                        enabled: root.connected && !root.token-busy;
+                        clicked => { root.revoke-pending = t.name; }
+                    }
+                    if root.revoke-pending == t.name: Text {
+                        text: @tr("Agents using it stop working at once.");
+                        color: Theme.error;
+                        vertical-alignment: center;
+                    }
+                    if root.revoke-pending == t.name: Button {
+                        text: @tr("Cancel");
+                        clicked => { root.revoke-pending = ""; }
+                    }
+                    if root.revoke-pending == t.name: Button {
+                        text: @tr("Revoke");
+                        primary: true;
+                        enabled: !root.token-busy;
+                        clicked => {
+                            root.revoke-token(t.name);
+                            root.revoke-pending = "";
+                        }
+                    }
+                }
+            }
+            Text {
+                text: root.token-message;
+                color: root.token-message-error ? Theme.error : Theme.muted;
+                wrap: word-wrap;
+            }
+        }
+
+        // ------------------------------------------------------------ preferences
+        if root.page == 2: VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 16px;
+            spacing: 10px;
+            alignment: start;
+            Heading { text: @tr("Preferences"); }
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: @tr("Appearance"); }
+                ComboBox {
+                    model: [@tr("Follow system"), @tr("Light"), @tr("Dark")];
+                    current-index <=> root.appearance;
+                    selected => { root.prefs-changed(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: @tr("Font"); }
+                ComboBox {
+                    model: ["Noto Sans TC", @tr("Noto Sans TC (bold)"), @tr("System font")];
+                    current-index <=> root.font;
+                    selected => { root.prefs-changed(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: @tr("Language"); }
+                ComboBox {
+                    model: [@tr("Follow system"), "繁體中文", "English"];
+                    current-index <=> root.language;
+                    selected => { root.prefs-changed(); }
+                }
+            }
+            Hint { text: @tr("Changes apply at once and are saved."); }
+        }
+
+        // ------------------------------------------------------------ about
+        if root.page == 3: VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 16px;
+            spacing: 10px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Image {
+                    width: 48px;
+                    height: 48px;
+                    source: @image-url("../../assets/icons/abmpt-256.png");
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Heading { text: "ABMPT GUI"; }
+                    Text { text: @tr("Version {}", root.version); color: Theme.muted; }
+                }
+            }
+            Text { text: @tr("Status, charts, logs and console of an ABMPT service, over SSH."); wrap: word-wrap; }
+            Hint { text: @tr("Settings file (connection, trusted host keys, preferences, window sizes):"); }
+            Mono { text: root.config-path; }
+            Hint { text: @tr("ABMPT is licensed under AGPL-3.0-only. Noto Sans TC: SIL Open Font License 1.1."); }
+        }
+    }
+
+    // ---------------------------------------------------------------- trust prompt
+    if root.trust-fingerprint != "": Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: min(560px, root.width - 40px);
+            height: min(layout.preferred-height, root.height - 40px);
+            background: Palette.background;
+            border-radius: 8px;
+            layout := VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Heading {
+                    text: root.trust-old == "" ? @tr("First connection to this service") : @tr("The host key has changed");
+                    color: root.trust-old == "" ? Palette.foreground : Theme.error;
+                }
+                Text {
+                    wrap: word-wrap;
+                    text: root.trust-old == ""
+                        ? @tr("Compare this fingerprint with the one setup.sh printed (\"server fingerprint\"). Trust it only if they are identical.")
+                        : @tr("The service shows a different key than the one you trusted. That is expected only after data/ssh was deleted on the server; otherwise someone may be intercepting the connection. Trust the new key only if you know why it changed.");
+                }
+                if root.trust-old != "": Text { text: @tr("Trusted until now:"); color: Theme.muted; }
+                if root.trust-old != "": Mono { text: root.trust-old; }
+                Text { text: @tr("Fingerprint shown now:"); color: Theme.muted; }
+                Mono { text: root.trust-fingerprint; font-size: 14px; font-weight: 700; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button {
+                        text: @tr("Cancel");
+                        clicked => { root.trust-fingerprint = ""; }
+                    }
+                    Button {
+                        text: root.trust-old == "" ? @tr("Trust and connect") : @tr("Trust the new key");
+                        primary: true;
+                        clicked => { root.trust(); }
+                    }
+                }
+            }
+        }
+    }
+}

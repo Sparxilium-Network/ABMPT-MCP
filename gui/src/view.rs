@@ -3,7 +3,10 @@
 use serde_json::Value;
 use slint::Color;
 
-use crate::{Chart, Fact, Hist, InstRow, LogLine};
+use crate::{
+    Chart, Fact, Hist, InstRow, LogLine,
+    i18n::{tr, trf},
+};
 
 pub fn status_color(status: &str) -> Color {
     match status {
@@ -84,7 +87,7 @@ pub fn rows(list: &[Value], stats: &Value) -> Vec<InstRow> {
                 last_child: place == Place::Child { last: true },
                 group_start: idx > 0 && matches!(place, Place::Top { .. }),
                 status_color: status_color(&status),
-                status: format!("{status}{busy}").into(),
+                status: format!("{}{busy}", crate::i18n::status(&status)).into(),
                 players: i["online_players"].as_u64().map(|p| p.to_string()).unwrap_or("-".into()).into(),
                 cpu: s.and_then(|s| s["cpu_percent"].as_f64()).map(|c| format!("{c:.0}%")).unwrap_or("-".into()).into(),
                 mem: s.and_then(|s| s["rss_mb"].as_f64()).map(fmt_mb).unwrap_or("-".into()).into(),
@@ -99,26 +102,26 @@ pub fn host_text(stats: &Value) -> String {
     let h = &stats["host"];
     let mut parts = Vec::new();
     if let Some(c) = h["cpus"].as_u64() {
-        parts.push(format!("{c} CPU"));
+        parts.push(trf("{} CPU", &[&c]));
     }
     if let Some(l) = h["load_avg"][0].as_f64() {
-        parts.push(format!("load {l:.2}"));
+        parts.push(trf("load {}", &[&format!("{l:.2}")]));
     }
     if let (Some(t), Some(a)) = (h["mem_total_mb"].as_f64(), h["mem_available_mb"].as_f64()) {
-        parts.push(format!("memory {} free of {}", fmt_mb(a), fmt_mb(t)));
+        parts.push(trf("memory {} free of {}", &[&fmt_mb(a), &fmt_mb(t)]));
     }
-    if parts.is_empty() { String::new() } else { format!("Host: {}", parts.join(" · ")) }
+    if parts.is_empty() { String::new() } else { trf("Host: {}", &[&parts.join(" · ")]) }
 }
 
 pub fn facts(d: &Value, s: Option<&Value>) -> Vec<Fact> {
     let mut f = Vec::new();
-    let mut add = |k: &str, v: String| {
+    let mut add = |k: &'static str, v: String| {
         if !v.is_empty() {
-            f.push(Fact { key: k.into(), value: v.into() });
+            f.push(Fact { key: tr(k).into(), value: v.into() });
         }
     };
     let str_of = |k: &str| d[k].as_str().unwrap_or("").to_string();
-    let kind = if d["kind"] == "velocity" { "Velocity proxy" } else { "Paper/Folia server" };
+    let kind = tr(if d["kind"] == "velocity" { "Velocity proxy" } else { "Paper/Folia server" });
     add("Kind", kind.into());
     add("Proxy", str_of("proxy"));
     let backends: Vec<_> = d["backends"].as_array().into_iter().flatten().filter_map(|b| b.as_str()).collect();
@@ -127,7 +130,7 @@ pub fn facts(d: &Value, s: Option<&Value>) -> Vec<Fact> {
     add("Game port", d["game_port"].as_u64().map(|p| p.to_string()).unwrap_or_default());
     add("Memory (-Xmx)", str_of("memory"));
     add("Java", str_of("java"));
-    add("Autostart", if d["autostart"].as_bool() == Some(true) { "yes" } else { "no" }.into());
+    add("Autostart", tr(if d["autostart"].as_bool() == Some(true) { "yes" } else { "no" }).into());
     add("Online players", d["online_players"].as_u64().map(|p| p.to_string()).unwrap_or_default());
     if let Some(s) = s {
         add("Uptime", s["uptime_secs"].as_u64().map(fmt_uptime).unwrap_or_default());
@@ -154,7 +157,7 @@ pub fn plugins(d: &Value) -> Vec<Fact> {
             key: p["name"].as_str().unwrap_or("?").into(),
             value: format!(
                 "{}   {}",
-                p["version"].as_str().unwrap_or("(no version)"),
+                p["version"].as_str().unwrap_or(tr("(no version)")),
                 p["file"].as_str().unwrap_or("")
             )
             .into(),
@@ -204,7 +207,7 @@ pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
 
     vec![
         Chart {
-            title: "CPU (100% = one core)".into(),
+            title: tr("CPU (100% = one core)").into(),
             now: cur("cpu_percent").map(|c| format!("{c:.1}%")).unwrap_or("-".into()).into(),
             path: path(&cpu, cpu_max).into(),
             limit_path: "".into(),
@@ -213,7 +216,7 @@ pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
             line_color: Color::from_rgb_u8(0x40, 0x90, 0xe0),
         },
         Chart {
-            title: "Memory (process; red = -Xmx)".into(),
+            title: tr("Memory (process; red = -Xmx)").into(),
             now: cur("rss_mb").map(fmt_mb).unwrap_or("-".into()).into(),
             path: path(&rss, mem_max).into(),
             limit_path: limit_path.into(),
@@ -222,13 +225,13 @@ pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
             line_color: Color::from_rgb_u8(0x9a, 0x60, 0xd0),
         },
         Chart {
-            title: if is_proxy {
+            title: tr(if is_proxy {
                 "TPS (not available on a proxy)"
             } else if s.is_some_and(|s| s["region_tps"].is_array()) {
                 "TPS (Folia: median region)"
             } else {
                 "TPS (1-minute average)"
-            }
+            })
             .into(),
             now: s.and_then(tps_now).map(|t| format!("{t:.2}")).unwrap_or("-".into()).into(),
             path: if is_proxy { String::new() } else { path(&tps, 20.0) }.into(),
@@ -238,7 +241,7 @@ pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
             line_color: Color::from_rgb_u8(0x3c, 0xb3, 0x71),
         },
         Chart {
-            title: "Online players".into(),
+            title: tr("Online players").into(),
             now: d["online_players"].as_u64().map(|p| p.to_string()).unwrap_or("-".into()).into(),
             path: path(&players, players_max).into(),
             limit_path: "".into(),
@@ -275,30 +278,42 @@ pub fn log_lines(text: &str, hide_rcon: bool) -> Vec<LogLine> {
         .collect()
 }
 
+/// The verb of an action ("start", "stop", "restart") in the window's language.
+pub fn action_word(action: &str) -> &'static str {
+    match action {
+        "start" => tr("start"),
+        "stop" => tr("stop"),
+        "restart" => tr("restart"),
+        _ => "?",
+    }
+}
+
 pub fn action_summary(action: &str, name: &str, r: Result<String, String>) -> String {
+    let failed = |why: &str| trf("{} '{}' failed: {}", &[&action_word(action), &name, &why]);
     let t = match r {
-        Err(e) => return format!("{action} '{name}' failed: {}", e.lines().next().unwrap_or("")),
+        Err(e) => return failed(e.lines().next().unwrap_or("")),
         Ok(t) => t,
     };
     let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
     let boot = if action == "restart" { &v["boot"] } else { &v };
+    let secs = |x: &Value| format!("{:.1}", x["seconds"].as_f64().unwrap_or(0.0));
     match action {
-        "stop" => format!(
-            "Stopped '{name}' in {:.1} s{}.",
-            v["seconds"].as_f64().unwrap_or(0.0),
-            if v["forced_kill"] == true { " (forced kill)" } else { "" }
+        "stop" if v["forced_kill"] == true => trf("Stopped '{}' in {} s (forced kill).", &[&name, &secs(&v)]),
+        "stop" => trf("Stopped '{}' in {} s.", &[&name, &secs(&v)]),
+        _ if boot["ok"] == true => trf(
+            if action == "restart" {
+                "Restarted '{}': booted in {} s, {} errors, {} warnings."
+            } else {
+                "Started '{}': booted in {} s, {} errors, {} warnings."
+            },
+            &[
+                &name,
+                &secs(boot),
+                &boot["error_count"].as_u64().unwrap_or(0),
+                &boot["warning_count"].as_u64().unwrap_or(0),
+            ],
         ),
-        _ if boot["ok"] == true => format!(
-            "{} '{name}': booted in {:.1} s, {} errors, {} warnings.",
-            if action == "restart" { "Restarted" } else { "Started" },
-            boot["seconds"].as_f64().unwrap_or(0.0),
-            boot["error_count"].as_u64().unwrap_or(0),
-            boot["warning_count"].as_u64().unwrap_or(0)
-        ),
-        _ => format!(
-            "{action} '{name}' failed: {}",
-            boot["failure"].as_str().unwrap_or("see the log")
-        ),
+        _ => failed(boot["failure"].as_str().unwrap_or(tr("see the log"))),
     }
 }
 

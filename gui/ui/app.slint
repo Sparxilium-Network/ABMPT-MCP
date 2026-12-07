@@ -1,6 +1,10 @@
 // Noto Sans TC (SIL OFL 1.1), compiled into the executable; see assets/README.md.
 import "../../assets/fonts/NotoSansTC-VariableFont_wght.ttf";
-import { Button, LineEdit, CheckBox, ComboBox, ListView, TabWidget, HorizontalBox, VerticalBox, ScrollView, Palette } from "std-widgets.slint";
+import { Button, LineEdit, CheckBox, ListView, TabWidget, VerticalBox, ScrollView, Palette } from "std-widgets.slint";
+import { Theme, AppearanceSync, WindowCtl } from "theme.slint";
+import { TitleBar } from "title_bar.slint";
+export { Theme, WindowCtl }
+export { SettingsWindow, TokenRow } from "settings.slint";
 
 export struct InstRow {
     name: string,
@@ -131,24 +135,29 @@ component ChartBox inherits Rectangle {
     }
 }
 
+// Resize grip along an edge of the frameless window.
+component ResizeEdge inherits TouchArea {
+    in property <int> direction;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+            WindowCtl.resize(root.direction);
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "ABMPT";
     icon: @image-url("../../assets/icons/abmpt-256.png");
-    default-font-family: "Noto Sans TC";
+    no-frame: true;
+    default-font-family: Theme.font-family;
+    default-font-weight: Theme.font-weight;
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 900px;
     min-height: 560px;
+    property <length> edge: 5px;
 
-    // connection settings
-    in-out property <string> url;
-    in-out property <string> token;
-    in-out property <string> ca-path;
-    in-out property <bool> remember-token;
-    in-out property <bool> show-settings: true;
     in property <bool> connected;
-    in property <string> conn-text: "Not connected";
-    in property <string> settings-error;
     in property <string> host-text;
 
     // list and selection
@@ -157,6 +166,7 @@ export component AppWindow inherits Window {
 
     // detail of the selected instance
     in property <string> d-status;
+    in property <string> d-status-text;
     in property <color> d-status-color;
     in property <[Fact]> facts;
     in property <[Chart]> charts;
@@ -172,44 +182,18 @@ export component AppWindow inherits Window {
     // confirmation of stop / restart
     in-out property <string> confirm-action;
 
-    // preferences: 0 system, 1 light, 2 dark
-    in-out property <int> appearance;
-    in property <string> config-path;
-    in-out property <bool> show-prefs;
+    // follow-log changed (saved with the settings)
     callback prefs-changed();
-    function apply-appearance() {
-        Palette.color-scheme = root.appearance == 1 ? ColorScheme.light
-            : root.appearance == 2 ? ColorScheme.dark : ColorScheme.unknown;
-    }
-    init => { root.apply-appearance(); }
-    changed appearance => { root.apply-appearance(); }
-
-    callback connect();
-    callback disconnect();
     callback select(string);
     callback action(string);
     callback send-command(string);
     callback clear-transcript();
     callback hide-rcon-changed(bool);
 
+    AppearanceSync { }
+
     VerticalLayout {
-        // ---------------------------------------------------------- top bar
-        Rectangle {
-            background: Palette.alternate-background;
-            HorizontalBox {
-                Dot { background: root.connected ? #3cb371 : #b0b0b0; y: (parent.height - self.height) / 2; }
-                Text { text: root.conn-text; vertical-alignment: center; }
-                Rectangle { horizontal-stretch: 1; }
-                Text { text: root.host-text; vertical-alignment: center; }
-                Button { text: "Preferences…"; clicked => { root.show-prefs = true; } }
-                Button {
-                    text: root.connected ? "Disconnect" : "Connection…";
-                    clicked => {
-                        if (root.connected) { root.disconnect(); } else { root.show-settings = true; }
-                    }
-                }
-            }
-        }
+        TitleBar { host-text: root.host-text; }
 
         HorizontalLayout {
             vertical-stretch: 1;
@@ -224,10 +208,10 @@ export component AppWindow inherits Window {
                         padding-left: 8px;
                         padding-right: 8px;
                         height: 24px;
-                        Text { text: "Instance"; width: 160px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: "Players"; width: 52px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: @tr("Instance"); width: 160px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: @tr("Players"); width: 52px; font-weight: 700; vertical-alignment: center; }
                         Text { text: "CPU"; width: 52px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: "Memory"; width: 60px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: @tr("Memory"); width: 60px; font-weight: 700; vertical-alignment: center; }
                         Text { text: "TPS"; font-weight: 700; vertical-alignment: center; }
                     }
                     ListView {
@@ -277,10 +261,11 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.instances.length == 0: Text {
-                        text: root.connected ? "No instances yet." : "Not connected.";
+                        text: root.connected ? @tr("No instances yet.") : @tr("Not connected. Open Settings (top left) to connect.");
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         vertical-stretch: 1;
+                        wrap: word-wrap;
                     }
                 }
             }
@@ -288,7 +273,7 @@ export component AppWindow inherits Window {
             // ------------------------------------------------------ detail
             if root.selected == "": Text {
                 horizontal-stretch: 1;
-                text: "Select an instance.";
+                text: @tr("Select an instance.");
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -299,16 +284,16 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     Text { text: root.selected; font-size: 20px; font-weight: 700; vertical-alignment: center; }
-                    Text { text: root.d-status; color: root.d-status-color; vertical-alignment: center; }
+                    Text { text: root.d-status-text; color: root.d-status-color; vertical-alignment: center; }
                     Rectangle { horizontal-stretch: 1; }
-                    Button { text: "Start"; enabled: !root.action-running && (root.d-status == "stopped" || root.d-status == "created"); clicked => { root.action("start"); } }
-                    Button { text: "Restart"; enabled: !root.action-running && root.d-status == "running"; clicked => { root.confirm-action = "restart"; } }
-                    Button { text: "Stop"; enabled: !root.action-running && (root.d-status == "running" || root.d-status == "starting"); clicked => { root.confirm-action = "stop"; } }
+                    Button { text: @tr("Start"); enabled: !root.action-running && (root.d-status == "stopped" || root.d-status == "created"); clicked => { root.action("start"); } }
+                    Button { text: @tr("Restart"); enabled: !root.action-running && root.d-status == "running"; clicked => { root.confirm-action = "restart"; } }
+                    Button { text: @tr("Stop"); enabled: !root.action-running && (root.d-status == "running" || root.d-status == "starting"); clicked => { root.confirm-action = "stop"; } }
                 }
                 TabWidget {
                     vertical-stretch: 1;
                     Tab {
-                        title: "Console";
+                        title: @tr("Console");
                         VerticalLayout {
                             spacing: 4px;
                             padding-top: 4px;
@@ -320,15 +305,15 @@ export component AppWindow inherits Window {
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                CheckBox { text: "Follow log"; checked <=> root.follow-log; toggled => { root.prefs-changed(); } }
+                                CheckBox { text: @tr("Follow log"); checked <=> root.follow-log; toggled => { root.prefs-changed(); } }
                                 CheckBox {
-                                    text: "Hide RCON connection lines";
+                                    text: @tr("Hide RCON connection lines");
                                     checked <=> root.hide-rcon;
                                     toggled => { root.hide-rcon-changed(self.checked); }
                                 }
                                 Rectangle { horizontal-stretch: 1; }
-                                Text { text: "Command results (RCON):"; vertical-alignment: center; }
-                                Button { text: "Clear"; clicked => { root.clear-transcript(); } }
+                                Text { text: @tr("Command results (RCON):"); vertical-alignment: center; }
+                                Button { text: @tr("Clear"); clicked => { root.clear-transcript(); } }
                             }
                             Rectangle {
                                 vertical-stretch: 1;
@@ -344,7 +329,7 @@ export component AppWindow inherits Window {
                                 spacing: 6px;
                                 Text { text: ">"; font-family: "Consolas"; vertical-alignment: center; }
                                 cmd := LineEdit {
-                                    placeholder-text: root.d-status == "running" ? "Console command, e.g. list (Enter to send)" : "The instance must be running";
+                                    placeholder-text: root.d-status == "running" ? @tr("Console command, e.g. list (Enter to send)") : @tr("The instance must be running");
                                     enabled: root.d-status == "running";
                                     accepted(text) => {
                                         if (text != "") {
@@ -354,7 +339,7 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 Button {
-                                    text: "Send";
+                                    text: @tr("Send");
                                     enabled: root.d-status == "running" && cmd.text != "";
                                     clicked => {
                                         root.send-command(cmd.text);
@@ -365,7 +350,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     Tab {
-                        title: "Status";
+                        title: @tr("Status");
                         ScrollView {
                             VerticalLayout {
                                 padding: 4px;
@@ -390,7 +375,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     Tab {
-                        title: "Plugins";
+                        title: @tr("Plugins");
                         ListView {
                             for p in root.plugins: HorizontalLayout {
                                 padding: 4px;
@@ -429,16 +414,18 @@ export component AppWindow inherits Window {
             border-radius: 6px;
             VerticalBox {
                 Text {
-                    text: (root.confirm-action == "stop" ? "Stop" : "Restart") + " '" + root.selected + "'? The server saves the world and players are disconnected.";
+                    text: root.confirm-action == "stop"
+                        ? @tr("Stop '{}'? The server saves the world and players are disconnected.", root.selected)
+                        : @tr("Restart '{}'? The server saves the world and players are disconnected.", root.selected);
                     wrap: word-wrap;
                 }
                 Rectangle { vertical-stretch: 1; }
                 HorizontalLayout {
                     alignment: end;
                     spacing: 8px;
-                    Button { text: "Cancel"; clicked => { root.confirm-action = ""; } }
+                    Button { text: @tr("Cancel"); clicked => { root.confirm-action = ""; } }
                     Button {
-                        text: root.confirm-action == "stop" ? "Stop" : "Restart";
+                        text: root.confirm-action == "stop" ? @tr("Stop") : @tr("Restart");
                         primary: true;
                         clicked => {
                             root.action(root.confirm-action);
@@ -450,64 +437,41 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---------------------------------------------------------- preferences dialog
-    if root.show-prefs: Rectangle {
-        background: #00000080;
-        TouchArea { }
-        Rectangle {
-            width: 520px;
-            height: 230px;
-            background: Palette.background;
-            border-radius: 6px;
-            VerticalBox {
-                Text { text: "Preferences"; font-size: 18px; font-weight: 700; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text { text: "Appearance"; width: 110px; vertical-alignment: center; }
-                    ComboBox {
-                        model: ["Follow system", "Light", "Dark"];
-                        current-index <=> root.appearance;
-                        selected => { root.prefs-changed(); }
-                    }
-                }
-                Text { text: "Settings file (connection, appearance, window size, log options):"; color: Palette.foreground.transparentize(35%); }
-                Text { text: root.config-path; wrap: word-wrap; font-family: "Consolas"; font-size: 12px; }
-                Rectangle { vertical-stretch: 1; }
-                HorizontalLayout {
-                    alignment: end;
-                    Button { text: "Close"; primary: true; clicked => { root.show-prefs = false; } }
-                }
-            }
-        }
+    // ---------------------------------------------------------- frame
+    if !WindowCtl.maximized: Rectangle {
+        border-width: 1px;
+        border-color: Palette.border;
     }
-
-    // ---------------------------------------------------------- connection dialog
-    if root.show-settings && !root.connected: Rectangle {
-        background: #00000080;
-        TouchArea { }
-        Rectangle {
-            width: 560px;
-            height: 400px;
-            background: Palette.background;
-            border-radius: 6px;
-            VerticalBox {
-                Text { text: "Connect to ABMPT"; font-size: 18px; font-weight: 700; }
-                Text { text: "MCP URL (e.g. https://192.168.1.10:3307/mcp)"; }
-                LineEdit { text <=> root.url; }
-                Text { text: "Token (abmpt token create <name>)"; }
-                LineEdit { text <=> root.token; input-type: password; }
-                Text { text: "CA certificate (ca.crt from deploy/; empty for HTTP or a public certificate)"; }
-                LineEdit { text <=> root.ca-path; placeholder-text: "C:\\path\\to\\ca.crt"; }
-                CheckBox { text: "Remember the token on this computer (encrypted for your Windows account)"; checked <=> root.remember-token; }
-                Text { text: root.settings-error; color: #d04040; wrap: word-wrap; }
-                Rectangle { vertical-stretch: 1; }
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: 8px;
-                    Button { text: "Close"; clicked => { root.show-settings = false; } }
-                    Button { text: "Connect"; primary: true; clicked => { root.connect(); } }
-                }
-            }
-        }
+    if !WindowCtl.maximized: ResizeEdge {
+        x: root.edge; y: 0; width: root.width - 2 * root.edge; height: root.edge;
+        direction: 0; mouse-cursor: ns-resize;
+    }
+    if !WindowCtl.maximized: ResizeEdge {
+        x: root.edge; y: root.height - root.edge; width: root.width - 2 * root.edge; height: root.edge;
+        direction: 1; mouse-cursor: ns-resize;
+    }
+    if !WindowCtl.maximized: ResizeEdge {
+        x: 0; y: root.edge; width: root.edge; height: root.height - 2 * root.edge;
+        direction: 2; mouse-cursor: ew-resize;
+    }
+    if !WindowCtl.maximized: ResizeEdge {
+        x: root.width - root.edge; y: root.edge; width: root.edge; height: root.height - 2 * root.edge;
+        direction: 3; mouse-cursor: ew-resize;
+    }
+    if !WindowCtl.maximized: ResizeEdge {
+        x: 0; y: 0; width: root.edge; height: root.edge;
+        direction: 4; mouse-cursor: nwse-resize;
+    }
+    if !WindowCtl.maximized: ResizeEdge {
+        x: root.width - root.edge; y: 0; width: root.edge; height: root.edge;
+        direction: 5; mouse-cursor: nesw-resize;
+    }
+    if !WindowCtl.maximized: ResizeEdge {
+        x: 0; y: root.height - root.edge; width: root.edge; height: root.edge;
+        direction: 6; mouse-cursor: nesw-resize;
+    }
+    if !WindowCtl.maximized: ResizeEdge {
+        x: root.width - root.edge; y: root.height - root.edge; width: root.edge; height: root.edge;
+        direction: 7; mouse-cursor: nwse-resize;
     }
 }

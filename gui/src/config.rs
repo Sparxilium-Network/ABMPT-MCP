@@ -3,6 +3,7 @@
 //! another file. Versions before this layout used `%APPDATA%\abmpt-gui\config.json`;
 //! that file is moved over on first start.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -11,21 +12,24 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// e.g. https://192.168.1.10:3307/mcp
-    pub url: String,
-    /// Token from `abmpt token create`. Saved only when `save_token` is set; on Windows it is
-    /// written as `token_protected` (DPAPI) and this field stays empty in the file.
-    pub token: String,
-    /// Hex of the DPAPI-encrypted token (Windows).
-    pub token_protected: String,
-    /// Replaces `remember_token` (default off) of earlier versions; now on by default.
-    pub save_token: bool,
-    /// ca.crt from the service's deploy/ directory (empty: use the system trust store).
-    pub ca_path: String,
+    /// Service host name or IP address.
+    pub host: String,
+    /// SSH port of the service (`ABMPT_SSH_PORT`).
+    pub port: u16,
+    /// OpenSSH private key file. Its passphrase is never saved.
+    pub key_path: String,
+    /// Trusted host key fingerprints, keyed by `host:port` (trust on first use).
+    pub known_hosts: BTreeMap<String, String>,
     /// "system", "light" or "dark".
     pub appearance: String,
+    /// "noto", "noto-bold" or "system".
+    pub font: String,
+    /// "system", "zh-TW" or "en".
+    pub language: String,
     /// Main window as last closed, in logical pixels.
     pub window: Option<WindowSize>,
+    /// Settings window as last closed.
+    pub settings_window: Option<WindowSize>,
     pub follow_log: bool,
     pub hide_rcon: bool,
 }
@@ -33,17 +37,37 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            url: String::new(),
-            token: String::new(),
-            token_protected: String::new(),
-            save_token: true,
-            ca_path: String::new(),
+            host: String::new(),
+            port: DEFAULT_PORT,
+            key_path: String::new(),
+            known_hosts: BTreeMap::new(),
             appearance: "system".into(),
+            font: "noto".into(),
+            language: "system".into(),
             window: None,
+            settings_window: None,
             follow_log: true,
             hide_rcon: true,
         }
     }
+}
+
+pub const DEFAULT_PORT: u16 = 3308;
+
+impl Settings {
+    pub fn host_id(&self) -> String {
+        host_id(&self.host, self.port)
+    }
+
+    pub fn known_fingerprint(&self) -> Option<&str> {
+        self.known_hosts.get(&self.host_id()).map(String::as_str).filter(|f| !f.is_empty())
+    }
+}
+
+/// Key of `known_hosts`; IPv6 addresses get brackets.
+pub fn host_id(host: &str, port: u16) -> String {
+    let host = host.trim();
+    if host.contains(':') && !host.starts_with('[') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -54,29 +78,39 @@ pub struct WindowSize {
 }
 
 impl WindowSize {
-    pub const MIN: [f32; 2] = [900.0, 560.0];
+    pub const MAIN_MIN: [f32; 2] = [900.0, 560.0];
+    pub const SETTINGS_MIN: [f32; 2] = [640.0, 460.0];
     /// Larger than any real display; rejects corrupt values.
     const MAX: f32 = 16384.0;
 
-    /// The size to open with, or `None` when the saved one is unusable.
-    pub fn usable(self) -> Option<Self> {
+    /// The size to open with, at least `min`, or `None` when the saved one is unusable.
+    pub fn usable(self, min: [f32; 2]) -> Option<Self> {
         let ok = |v: f32| v.is_finite() && v <= Self::MAX;
         (ok(self.width) && ok(self.height)).then(|| Self {
-            width: self.width.max(Self::MIN[0]),
-            height: self.height.max(Self::MIN[1]),
+            width: self.width.max(min[0]),
+            height: self.height.max(min[1]),
             maximized: self.maximized,
         })
     }
 }
 
 pub const APPEARANCES: [&str; 3] = ["system", "light", "dark"];
+pub const FONTS: [&str; 3] = ["noto", "noto-bold", "system"];
+pub const LANGUAGES: [&str; 3] = ["system", "zh-TW", "en"];
 
-pub fn appearance_index(code: &str) -> i32 {
-    APPEARANCES.iter().position(|a| *a == code).unwrap_or(0) as i32
+/// Position of `code` in a choice list (0 when unknown).
+pub fn index_of(list: &[&str], code: &str) -> i32 {
+    list.iter().position(|a| *a == code).unwrap_or(0) as i32
 }
 
-pub fn appearance_code(index: i32) -> &'static str {
-    APPEARANCES.get(index.max(0) as usize).copied().unwrap_or("system")
+/// Code at `index` in a choice list (the first one when out of range).
+pub fn code_at(list: &[&'static str], index: i32) -> &'static str {
+    list.get(index.max(0) as usize).copied().unwrap_or(list[0])
+}
+
+/// `~/.ssh`, where the key list is read from.
+pub fn ssh_dir() -> Option<PathBuf> {
+    Some(home()?.join(".ssh"))
 }
 
 fn home() -> Option<PathBuf> {
@@ -101,7 +135,7 @@ fn legacy_path() -> Option<PathBuf> {
 /// Read the settings. `notice` describes anything the user should know (moved or broken file).
 pub fn load() -> (Settings, Option<String>) {
     let Some(p) = path() else {
-        return (with_env_token(Settings::default()), Some("No user directory; settings are not saved.".into()));
+        return (Settings::default(), Some("No user directory; settings are not saved.".into()));
     };
     let mut notice = None;
     if !p.exists()
@@ -113,27 +147,12 @@ pub fn load() -> (Settings, Option<String>) {
             Err(e) => format!("Could not move settings from {}: {e:#}", old.display()),
         });
     }
-    let (mut s, n) = load_from(&p);
-    let mut notice = n.or(notice);
-    if !s.token_protected.is_empty() {
-        match secret::unprotect(&s.token_protected) {
-            Ok(t) => s.token = t,
-            Err(e) => notice = Some(format!("Saved token could not be decrypted ({e:#}); enter it again.")),
-        }
-        s.token_protected.clear();
-    }
-    (with_env_token(s), notice)
+    let (s, n) = load_from(&p);
+    (s, n.or(notice))
 }
 
-fn with_env_token(mut s: Settings) -> Settings {
-    // ABMPT_TOKEN overrides a saved token and is never written to the file.
-    if let Ok(t) = std::env::var("ABMPT_TOKEN") {
-        s.token = t;
-    }
-    s
-}
-
-/// Copy the old file to the new place, then delete the old one (it may hold the token).
+/// Copy the old file to the new place, then delete the old one. Fields of the earlier
+/// HTTPS design (url, token) are dropped when it is read.
 fn migrate(old: &Path, new: &Path) -> Result<()> {
     let text = std::fs::read_to_string(old)?;
     write_atomic(new, &text)?;
@@ -165,17 +184,7 @@ pub fn save(s: &Settings) -> Result<()> {
 }
 
 fn save_to(p: &Path, s: &Settings) -> Result<()> {
-    let mut out = s.clone();
-    out.token_protected.clear();
-    // A token from ABMPT_TOKEN stays in the environment only.
-    let from_env = std::env::var("ABMPT_TOKEN").is_ok_and(|t| t == out.token);
-    if !out.save_token || from_env {
-        out.token.clear();
-    } else if secret::AVAILABLE && !out.token.is_empty() {
-        out.token_protected = secret::protect(&out.token)?;
-        out.token.clear();
-    }
-    write_atomic(p, &serde_json::to_string_pretty(&out)?)
+    write_atomic(p, &serde_json::to_string_pretty(s)?)
 }
 
 /// Write a temporary file next to `p`, then rename it over `p`: a crash never leaves half a file.
@@ -197,59 +206,6 @@ fn write_atomic(p: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// The saved token: DPAPI on Windows (only the same Windows user can decrypt it);
-/// elsewhere the file itself is the protection (mode 0600).
-mod secret {
-    use anyhow::{Result, bail};
-
-    pub const AVAILABLE: bool = cfg!(windows);
-
-    #[cfg(windows)]
-    fn crypt(data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
-        use windows_sys::Win32::{
-            Foundation::LocalFree,
-            Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData},
-        };
-        let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
-        // SAFETY: input points at `data` for the call; out is filled by the API and freed below.
-        let ok = unsafe {
-            if encrypt {
-                CryptProtectData(&input, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
-            } else {
-                CryptUnprotectData(&input, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
-            }
-        };
-        if ok == 0 {
-            bail!("DPAPI failed: {}", std::io::Error::last_os_error());
-        }
-        // SAFETY: on success out.pbData holds out.cbData bytes allocated with LocalAlloc.
-        let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec() };
-        unsafe { LocalFree(out.pbData as _) };
-        Ok(v)
-    }
-
-    #[cfg(not(windows))]
-    fn crypt(_: &[u8], _: bool) -> Result<Vec<u8>> {
-        bail!("encrypted tokens are only supported on Windows")
-    }
-
-    pub fn protect(token: &str) -> Result<String> {
-        Ok(crypt(token.as_bytes(), true)?.iter().map(|b| format!("{b:02x}")).collect())
-    }
-
-    pub fn unprotect(hex: &str) -> Result<String> {
-        if !hex.len().is_multiple_of(2) {
-            bail!("bad length");
-        }
-        let bytes = (0..hex.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
-            .collect::<Result<Vec<u8>, _>>()?;
-        Ok(String::from_utf8(crypt(&bytes, false)?)?)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,28 +218,31 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_drops_unremembered_token() {
+    fn round_trip() {
         let d = tmpdir("rt");
         let p = d.join("sub").join("config.json");
-        let s = Settings {
-            url: "https://h:3307/mcp".into(),
-            token: "secret".into(),
+        let mut s = Settings {
+            host: "192.168.1.10".into(),
+            key_path: "C:/Users/me/.ssh/id_ed25519".into(),
             appearance: "dark".into(),
+            language: "en".into(),
             window: Some(WindowSize { width: 1000.0, height: 700.0, maximized: true }),
             ..Default::default()
         };
+        s.known_hosts.insert(s.host_id(), "SHA256:abc".into());
         save_to(&p, &s).unwrap();
         let (back, n) = load_from(&p);
         assert!(n.is_none());
-        let raw = std::fs::read_to_string(&p).unwrap();
-        assert!(!raw.contains("secret"), "token must not be in the file as plain text on Windows");
-        let back = Settings { token: secret::unprotect(&back.token_protected).unwrap(), token_protected: String::new(), ..back };
         assert_eq!(back, s);
-        save_to(&p, &Settings { save_token: false, ..s.clone() }).unwrap();
-        let back = load_from(&p).0;
-        assert!(back.token.is_empty() && back.token_protected.is_empty());
+        assert_eq!(back.known_fingerprint(), Some("SHA256:abc"));
         assert!(!p.with_extension("json.tmp").exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn host_ids() {
+        assert_eq!(host_id(" h ", 3308), "h:3308");
+        assert_eq!(host_id("fe80::1", 22), "[fe80::1]:22");
     }
 
     #[test]
@@ -299,11 +258,13 @@ mod tests {
     }
 
     #[test]
-    fn old_files_without_new_keys_get_defaults() {
-        let s: Settings = serde_json::from_str(r#"{"url":"u","token":"","remember_token":false,"ca_path":""}"#).unwrap();
-        assert_eq!(s.appearance, "system");
-        assert!(s.save_token);
-        assert!(s.follow_log && s.hide_rcon && s.window.is_none());
+    fn files_of_the_https_design_load_with_defaults() {
+        let s: Settings =
+            serde_json::from_str(r#"{"url":"u","token":"","token_protected":"00","save_token":true,"ca_path":"","appearance":"dark"}"#)
+                .unwrap();
+        assert_eq!(s.appearance, "dark");
+        assert_eq!((s.port, s.font.as_str(), s.language.as_str()), (3308, "noto", "system"));
+        assert!(s.follow_log && s.hide_rcon && s.window.is_none() && s.host.is_empty());
     }
 
     #[test]
@@ -311,20 +272,21 @@ mod tests {
         let d = tmpdir("mig");
         let old = d.join("appdata").join("abmpt-gui").join("config.json");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        std::fs::write(&old, r#"{"url":"u"}"#).unwrap();
+        std::fs::write(&old, r#"{"host":"u"}"#).unwrap();
         let new = d.join(".config").join("abmpt-gui").join("config.json");
         migrate(&old, &new).unwrap();
-        assert_eq!(load_from(&new).0.url, "u");
+        assert_eq!(load_from(&new).0.host, "u");
         assert!(!old.exists() && !old.parent().unwrap().exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn window_size_limits() {
-        let w = WindowSize { width: 100.0, height: 9000.0, maximized: false }.usable().unwrap();
+        let w = WindowSize { width: 100.0, height: 9000.0, maximized: false }.usable(WindowSize::MAIN_MIN).unwrap();
         assert_eq!([w.width, w.height], [900.0, 9000.0]);
-        assert!(WindowSize { width: f32::NAN, height: 1.0, maximized: false }.usable().is_none());
-        assert_eq!(appearance_code(appearance_index("dark")), "dark");
-        assert_eq!(appearance_index("weird"), 0);
+        assert!(WindowSize { width: f32::NAN, height: 1.0, maximized: false }.usable(WindowSize::SETTINGS_MIN).is_none());
+        assert_eq!(code_at(&APPEARANCES, index_of(&APPEARANCES, "dark")), "dark");
+        assert_eq!(index_of(&LANGUAGES, "weird"), 0);
+        assert_eq!(code_at(&FONTS, 9), "noto");
     }
 }

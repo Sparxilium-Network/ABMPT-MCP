@@ -11,18 +11,24 @@ publish = false
 
 [dependencies]
 # Skia renderer (sharper text than femtovg); femtovg and the software renderer are left out.
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "accessibility"] }
-rmcp = { version = "3.11", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "accessibility", "unstable-winit-030"] }
+# MCP over the service's `abmpt-mcp` SSH subsystem (no HTTPS, no token).
+rmcp = { version = "3.11", default-features = false, features = ["client", "transport-async-rw"] }
+russh = { version = "0.65", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
+# Native "open file" dialog for the private key.
+rfd = "0.18"
+# Follow the system language when none is chosen.
+sys-locale = "0.3"
+# Only for the `capture` feature (screenshots of the windows for review).
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
-# DPAPI: the saved token is encrypted for the signed-in Windows user.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+[features]
+# ABMPT_GUI_CAPTURE=<dir>: save PNGs of the main window and each settings page, then quit.
+capture = ["dep:image"]
 
 [build-dependencies]
 slint-build = "1.19"

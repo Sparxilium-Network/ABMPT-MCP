@@ -3,17 +3,21 @@
 //! Off unless `ABMPT_SSH=on` and `data/ssh/admin_keys` holds at least one supported key
 //! (both written by setup.sh). Only public-key login with Ed25519, ECDSA P-384 or P-521;
 //! key exchange is mlkem768x25519-sha256 only, ciphers chacha20-poly1305 / aes256-gcm.
-//! After login the client opens one session channel and the `abmpt-mcp` subsystem, which
+//! After login the client opens a session channel with the `abmpt-mcp` subsystem, which
 //! carries MCP (JSON-RPC, one message per line). That channel gets the same tools as the
 //! HTTPS endpoint plus token management (`token_*`), which the HTTPS endpoint never has.
-//! Shell, exec, pty and forwarding are refused.
+//! Jars are sent on further channels with the `abmpt-upload` subsystem (see [`upload`]),
+//! the SSH counterpart of `PUT /upload`. Shell, exec, pty and forwarding are refused.
 
 use std::{
     borrow::Cow,
     collections::HashMap,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -34,12 +38,23 @@ use russh::{
     mac,
     server::{self, Auth, ChannelOpenHandle, Msg, PublicKeyOffer, Session, VerifiedPublicKey},
 };
-use tokio::{net::TcpListener, sync::Semaphore};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::TcpListener,
+    sync::Semaphore,
+};
 
 use crate::{audit::Audit, auth::{Agent, TokenStore}, instance::Manager, mcp::AbmptMcp};
 
 /// Subsystem name the GUI requests.
 pub const SUBSYSTEM: &str = "abmpt-mcp";
+/// Subsystem for sending one jar to the upload staging area.
+pub const UPLOAD_SUBSYSTEM: &str = "abmpt-upload";
+/// Uploads running at the same time on one connection.
+const MAX_UPLOADS: usize = 2;
+const MAX_UPLOAD_HEADER: u64 = 1024;
 const MAX_CONNECTIONS: usize = 8;
 const MAX_KEYS_FILE: u64 = 1024 * 1024;
 
@@ -219,7 +234,8 @@ impl SshService {
                 peer,
                 agent: None,
                 pending: HashMap::new(),
-                started: false,
+                mcp_started: false,
+                uploads: Arc::new(AtomicUsize::new(0)),
             };
             let config = config.clone();
             tokio::spawn(async move {
@@ -251,7 +267,10 @@ struct Conn {
     peer: SocketAddr,
     agent: Option<String>,
     pending: HashMap<ChannelId, Channel<Msg>>,
-    started: bool,
+    /// The MCP subsystem runs at most once per connection.
+    mcp_started: bool,
+    /// Upload channels in progress.
+    uploads: Arc<AtomicUsize>,
 }
 
 impl Conn {
@@ -290,8 +309,8 @@ impl server::Handler for Conn {
         reply: ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        // One channel per connection.
-        if self.agent.is_none() || self.started || !self.pending.is_empty() {
+        // One MCP channel plus a few upload channels per connection.
+        if self.agent.is_none() || self.pending.len() >= 2 || self.uploads.load(Ordering::SeqCst) >= MAX_UPLOADS {
             drop(reply); // not answered = refused
             return Ok(());
         }
@@ -304,10 +323,25 @@ impl server::Handler for Conn {
         let (Some(agent), Some(channel)) = (self.agent.clone(), self.pending.remove(&id)) else {
             return self.deny(id, session, "subsystem");
         };
-        if name != SUBSYSTEM {
-            return self.deny(id, session, "unknown subsystem");
+        if name == UPLOAD_SUBSYSTEM {
+            if self.uploads.fetch_add(1, Ordering::SeqCst) >= MAX_UPLOADS {
+                self.uploads.fetch_sub(1, Ordering::SeqCst);
+                return self.deny(id, session, "upload (too many at once)");
+            }
+            session.channel_success(id)?;
+            let (svc, peer, uploads) = (self.svc.clone(), self.peer, self.uploads.clone());
+            tokio::spawn(async move {
+                if let Err(e) = upload(&svc, &agent, channel).await {
+                    tracing::info!(%peer, %agent, "SSH upload channel failed: {e:#}");
+                }
+                uploads.fetch_sub(1, Ordering::SeqCst);
+            });
+            return Ok(());
         }
-        self.started = true;
+        if name != SUBSYSTEM || self.mcp_started {
+            return self.deny(id, session, "unknown or repeated subsystem");
+        }
+        self.mcp_started = true;
         session.channel_success(id)?;
         let svc = self.svc.clone();
         let peer = self.peer;
@@ -353,6 +387,48 @@ impl server::Handler for Conn {
     async fn tcpip_forward(&mut self, _address: &str, _port: &mut u32, _session: &mut Session) -> Result<bool, Self::Error> {
         Ok(false)
     }
+}
+
+#[derive(Deserialize)]
+struct UploadHeader {
+    filename: String,
+    size: u64,
+}
+
+/// One jar over an `abmpt-upload` channel. The client sends a JSON line
+/// `{"filename": "X.jar", "size": N}`, then exactly N bytes, then EOF. The reply is one JSON
+/// line: the same object `PUT /upload` returns, or `{"error": "..."}`; then the channel closes.
+async fn upload(svc: &SshService, agent: &str, channel: Channel<Msg>) -> Result<()> {
+    let mut r = BufReader::new(channel.into_stream());
+    let mut line = Vec::new();
+    let reply = async {
+        let mut head = (&mut r).take(MAX_UPLOAD_HEADER);
+        tokio::time::timeout(Duration::from_secs(30), head.read_until(b'\n', &mut line))
+            .await
+            .map_err(|_| "no upload header within 30 seconds".to_string())?
+            .map_err(|e| format!("upload interrupted: {e}"))?;
+        let h: UploadHeader = serde_json::from_slice(&line)
+            .map_err(|e| format!("bad upload header (expected {{\"filename\", \"size\"}} and a newline): {e}"))?;
+        let max = svc.mgr.cfg.max_upload_bytes;
+        if h.size > max {
+            let e = crate::upload::too_large(max).message().to_string();
+            svc.audit.record(agent, None, "upload", json!({"filename": h.filename}), &Err(e.clone()));
+            return Err(e);
+        }
+        crate::upload::receive(&svc.mgr, &svc.audit, agent, &h.filename, (&mut r).take(h.size), Some(h.size))
+            .await
+            .map_err(|e| e.message().to_string())
+    }
+    .await;
+    let mut out = match reply {
+        Ok(v) => v.to_string(),
+        Err(e) => json!({"error": e}).to_string(),
+    };
+    out.push('\n');
+    let w = r.get_mut();
+    w.write_all(out.as_bytes()).await?;
+    w.shutdown().await?;
+    Ok(())
 }
 
 /// The MCP tools read the caller from the HTTP request parts (`Extension<Parts>`). Over SSH
@@ -554,6 +630,86 @@ mod tests {
         assert!(!log.contains("abmpt_"), "token leaked into the audit log");
         assert!(!log.contains("instance_list"), "GUI polling must not be audited");
         let _ = client.cancel().await;
+    }
+
+    /// Send one upload over an `abmpt-upload` channel; returns the reply line as JSON.
+    async fn send_upload(
+        h: &russh::client::Handle<Client>,
+        header: &str,
+        body: &[u8],
+    ) -> serde_json::Value {
+        let ch = h.channel_open_session().await.unwrap();
+        ch.request_subsystem(true, UPLOAD_SUBSYSTEM).await.unwrap();
+        let mut s = ch.into_stream();
+        s.write_all(header.as_bytes()).await.unwrap();
+        s.write_all(b"\n").await.unwrap();
+        s.write_all(body).await.unwrap();
+        s.shutdown().await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+    }
+
+    fn plugin_jar() -> Vec<u8> {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("plugin.yml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"name: Demo\nversion: '1.2'\nmain: a.B\n").unwrap();
+        z.finish().unwrap().into_inner()
+    }
+
+    #[tokio::test]
+    async fn upload_over_ssh_next_to_mcp() {
+        use rmcp::ServiceExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let key = new_key("tester@pc");
+        let (addr, _audit) = start(dir.path(), &key.public_key().to_openssh().unwrap()).await;
+        let mut h = russh::client::connect(
+            client_config(&[kex::MLKEM768X25519_SHA256, kex::EXTENSION_SUPPORT_AS_CLIENT]),
+            addr,
+            Client { seen: Arc::new(std::sync::Mutex::new(None)) },
+        )
+        .await
+        .unwrap();
+        let auth = h
+            .authenticate_publickey("abmpt", russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), None))
+            .await
+            .unwrap();
+        assert!(auth.success());
+        // The MCP session stays open while jars go over their own channels.
+        let ch = h.channel_open_session().await.unwrap();
+        ch.request_subsystem(true, SUBSYSTEM).await.unwrap();
+        let client = ().serve(ch.into_stream()).await.unwrap();
+
+        let jar = plugin_jar();
+        let header = serde_json::json!({"filename": "Demo.jar", "size": jar.len()}).to_string();
+        let v = send_upload(&h, &header, &jar).await;
+        assert_eq!(v["plugin"]["name"], "Demo", "{v}");
+        let id = v["upload_id"].as_str().unwrap();
+        assert!(dir.path().join("uploads").join(format!("{id}.jar")).exists());
+
+        // Fewer bytes than announced, a bad name, too large, a broken header.
+        let short = serde_json::json!({"filename": "Demo.jar", "size": jar.len() + 10}).to_string();
+        assert!(send_upload(&h, &short, &jar).await["error"].as_str().unwrap().contains("interrupted"));
+        let bad = serde_json::json!({"filename": "../x.sh", "size": jar.len()}).to_string();
+        assert!(send_upload(&h, &bad, &jar).await["error"].as_str().unwrap().contains("not acceptable"));
+        let big = serde_json::json!({"filename": "Big.jar", "size": 2u64 << 20}).to_string();
+        assert!(send_upload(&h, &big, b"").await["error"].as_str().unwrap().contains("exceeds"));
+        assert!(send_upload(&h, "not json", &jar).await["error"].as_str().unwrap().contains("header"));
+
+        // A second MCP subsystem on the same connection is refused.
+        let ch2 = h.channel_open_session().await.unwrap();
+        assert!(ch2.request_subsystem(true, SUBSYSTEM).await.is_err() || {
+            let mut s = ch2.into_stream();
+            let mut buf = Vec::new();
+            s.read_to_end(&mut buf).await.is_ok() && buf.is_empty()
+        });
+
+        client.call_tool(rmcp::model::CallToolRequestParams::new("instance_list")).await.unwrap();
+        let log = std::fs::read_to_string(dir.path().join("audit").join("audit.jsonl")).unwrap();
+        assert!(log.contains("\"agent\":\"ssh:tester@pc\"") && log.contains("\"upload\""), "{log}");
+        let _ = client.cancel().await;
+        let _ = h.disconnect(russh::Disconnect::ByApplication, "", "en").await;
     }
 
     #[tokio::test]

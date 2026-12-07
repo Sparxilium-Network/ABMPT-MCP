@@ -19,18 +19,15 @@ use rmcp::transport::streamable_http_server::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use tokio::io::AsyncWriteExt;
 
 use crate::{
     audit::Audit,
     auth::{self, Agent, TokenStore},
     config::Config,
     instance::Manager,
-    jarinfo,
     mcp::AbmptMcp,
     redact::Redactor,
-    store::sanitize_jar_filename,
-    tls,
+    tls, upload,
 };
 
 #[derive(Clone)]
@@ -54,80 +51,18 @@ async fn upload(
     Query(q): Query<UploadQuery>,
     body: Body,
 ) -> Response {
-    let filename = match sanitize_jar_filename(&q.filename) {
-        Ok(f) => f,
-        Err(e) => return err(StatusCode::BAD_REQUEST, format!("{e:#}")),
-    };
-    let up = &st.mgr.uploads;
-    let id = up.new_id();
-    let tmp = up.temp_path(&id);
-    let max = st.mgr.cfg.max_upload_bytes;
-    let res: Result<(), (StatusCode, String)> = async {
-        let mut f = tokio::fs::File::create(&tmp)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        let mut stream = body.into_data_stream();
-        let mut total: u64 = 0;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| (StatusCode::BAD_REQUEST, format!("upload interrupted: {e}")))?;
-            total += chunk.len() as u64;
-            if total > max {
-                return Err((
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    format!("upload exceeds {} MB", max / 1024 / 1024),
-                ));
-            }
-            f.write_all(&chunk)
-                .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        }
-        f.flush().await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        if total == 0 {
-            return Err((StatusCode::BAD_REQUEST, "empty upload".into()));
-        }
-        Ok(())
-    }
-    .await;
-    let detail = json!({"filename": filename});
-    if let Err((code, msg)) = res {
-        let _ = tokio::fs::remove_file(&tmp).await;
-        st.audit.record(&agent, None, "upload", detail, &Err(msg.clone()));
-        return err(code, msg);
-    }
-    let meta = match up.finalize(&id, filename, &agent) {
-        Ok(m) => m,
+    let reader = tokio_util::io::StreamReader::new(body.into_data_stream().map(|r| r.map_err(std::io::Error::other)));
+    match upload::receive(&st.mgr, &st.audit, &agent, &q.filename, reader, None).await {
+        Ok(v) => (StatusCode::CREATED, Json(v)).into_response(),
         Err(e) => {
-            let msg = format!("{e:#}");
-            st.audit.record(&agent, None, "upload", detail, &Err(msg.clone()));
-            return err(StatusCode::BAD_REQUEST, msg);
+            let code = match e {
+                upload::Fail::Bad(_) => StatusCode::BAD_REQUEST,
+                upload::Fail::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+                upload::Fail::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            err(code, e.message())
         }
-    };
-    let plugin = jarinfo::plugin_info(&up.jar_path(&id)).ok();
-    st.audit.record(
-        &agent,
-        None,
-        "upload",
-        json!({"filename": meta.filename, "size": meta.size, "sha256": meta.sha256, "upload_id": meta.upload_id}),
-        &Ok("stored".into()),
-    );
-    let hint = if plugin.is_some() {
-        "Looks like a plugin: use plugin_deploy with this upload_id."
-    } else {
-        "No plugin.yml: if this is a Paper/Folia server jar use core_jar_import with this upload_id."
-    };
-    (
-        StatusCode::CREATED,
-        Json(json!({
-            "upload_id": meta.upload_id,
-            "filename": meta.filename,
-            "size": meta.size,
-            "sha256": meta.sha256,
-            "plugin": plugin,
-            "expires_in_hours": 24,
-            "next": hint,
-        })),
-    )
-        .into_response()
+    }
 }
 
 async fn download(

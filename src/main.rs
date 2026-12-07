@@ -15,6 +15,7 @@ mod server;
 mod ssh;
 mod store;
 mod tls;
+mod upload;
 mod util;
 
 use anyhow::Result;

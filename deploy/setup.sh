@@ -14,8 +14,10 @@
 # On an existing installation the first question offers "Upgrade": keep every setting, fix
 # permissions and rebuild/restart the service. It does not run git pull.
 #
-# Screens use whiptail (arrow keys, Space to tick, Enter to confirm) when it is installed and
-# this runs in a terminal; otherwise, or with ABMPT_SETUP_PLAIN=1, plain text prompts.
+# In a terminal the prompts use gum (arrow keys, Space to tick, Enter to confirm, Ctrl+C to
+# cancel), installed on first run when missing: from the system's repositories, else (asked)
+# Charm's APT repository or the SHA-256 pinned GitHub release. With ABMPT_SETUP_PLAIN=1, when
+# gum cannot be installed, or without a terminal: plain text prompts.
 set -euo pipefail
 
 SERVICE_UID=10001
@@ -47,69 +49,111 @@ ok()   { printf '  \033[32mOK\033[0m  %s\n' "$*"; }
 warn() { printf '  \033[33m!!\033[0m  %s\n' "$*"; }
 fail() { printf '  \033[31mERROR\033[0m  %s\n' "$*" >&2; exit 1; }
 
-# ---- Screens: whiptail or plain text ------------------------------------------
-TUI=
-if [ -z "${ABMPT_SETUP_PLAIN:-}" ] && [ "$MODE" != upgrade ] && command -v whiptail >/dev/null \
-   && [ -t 0 ] && [ -t 1 ]; then
-  TUI=1
-fi
-BACKTITLE="ABMPT setup  (arrow keys move, Space ticks, Tab switches buttons, Enter confirms, Esc cancels)"
+# ---- Screens: gum or plain text ---------------------------------------------------
+# gum (https://github.com/charmbracelet/gum) draws the prompts in place, git-status style:
+# arrow keys move, Space/x ticks, Enter confirms, Ctrl+C cancels. Installed on first run.
+GUM_VERSION=2.0.2   # GitHub release used when no APT package is wanted
+GUM_SHA256_x86_64=d842e06d93dbed90af48cb8dd10698db6f22e331fc40346bb37bbc753109edc2
+GUM_SHA256_arm64=8ebf8b54ec1e8c81f2bb58b59ff9b70998186a4d11375f0cf357b80e0ccfa1d5
 
-# tui_size: TH/TW = dialog height/width for this terminal, TL = list height, TC = columns
-tui_size() {
-  local l
-  l=$(tput lines 2>/dev/null || echo 24); TC=$(tput cols 2>/dev/null || echo 80)
-  TH=$((l - 4)); [ "$TH" -gt 32 ] && TH=32; [ "$TH" -lt 14 ] && TH=14
-  TW=$((TC - 4)); [ "$TW" -gt 96 ] && TW=96; [ "$TW" -lt 60 ] && TW=60
-  TL=$((TH - 10)); [ "$TL" -lt 3 ] && TL=3
-  return 0
-}
+# apt_quiet ARGS...: apt-get without prompts or progress output
+apt_quiet() { DEBIAN_FRONTEND=noninteractive apt-get -qq "$@" >/dev/null 2>&1; }
 
-# fit_list PAD TAGS_VAR DESCS_VAR OUT_VAR: whiptail widens a list to its longest item but not
-# the dialog, so a long item runs past the border. Widen the dialog up to the terminal, then
-# cut descriptions that still do not fit (tag + description may be TW - PAD: 6 for a menu,
-# 11 for a checklist, measured with whiptail 0.52). The list is only as tall as its items,
-# so the text above it keeps the rest of the height.
-fit_list() {
-  local pad=$1 i len max=0 room d
-  local -n _ft=$2 _fd=$3 _fo=$4
-  for i in "${!_ft[@]}"; do
-    len=$((${#_ft[$i]} + ${#_fd[$i]}))
-    [ "$len" -gt "$max" ] && max=$len
-  done
-  if [ $((max + pad)) -gt "$TW" ]; then
-    TW=$((max + pad)); [ "$TW" -gt $((TC - 4)) ] && TW=$((TC - 4)); [ "$TW" -lt 60 ] && TW=60
+# gum_from_github: install the pinned gum release to /usr/local/bin after checking its SHA-256
+gum_from_github() {
+  local arch sum tmp name
+  case $(uname -m) in
+    x86_64|amd64) arch=x86_64; sum=$GUM_SHA256_x86_64 ;;
+    aarch64|arm64) arch=arm64; sum=$GUM_SHA256_arm64 ;;
+    *) warn "No pinned gum build for $(uname -m)."; return 1 ;;
+  esac
+  command -v curl >/dev/null || { warn "curl is needed to download gum."; return 1; }
+  name=gum_${GUM_VERSION}_Linux_$arch
+  tmp=$(mktemp -d)
+  echo "  downloading $name.tar.gz from github.com/charmbracelet/gum ..."
+  if curl -fsSL --proto '=https' -o "$tmp/gum.tar.gz" \
+       "https://github.com/charmbracelet/gum/releases/download/v$GUM_VERSION/$name.tar.gz" \
+     && printf '%s  %s\n' "$sum" "$tmp/gum.tar.gz" | sha256sum -c --quiet - \
+     && tar -xzf "$tmp/gum.tar.gz" -C "$tmp" "$name/gum" \
+     && install -m 0755 "$tmp/$name/gum" /usr/local/bin/gum; then
+    rm -rf -- "$tmp"
+    ok "gum $GUM_VERSION installed to /usr/local/bin/gum (SHA-256 verified)"
+  else
+    rm -rf -- "$tmp"
+    warn "Download or SHA-256 check of gum failed; nothing was installed."
+    return 1
   fi
-  _fo=()
-  for i in "${!_ft[@]}"; do
-    d=${_fd[$i]}
-    room=$((TW - pad - ${#_ft[$i]}))
-    [ "${#d}" -gt "$room" ] && d="${d:0:$((room - 3))}..."
-    _fo+=("$d")
-  done
-  [ "${#_ft[@]}" -lt "$TL" ] && TL=${#_ft[@]}
-  [ "$TL" -lt 1 ] && TL=1
-  return 0
 }
 
-# wt ARGS...: run whiptail, print its answer on stdout
-wt() { whiptail --backtitle "$BACKTITLE" "$@" 3>&1 1>&2 2>&3; }
+# gum_from_charm_apt: add Charm's signed APT repository (as in gum's README) and install gum
+gum_from_charm_apt() {
+  local need=()
+  command -v curl >/dev/null || need+=(curl)
+  command -v gpg >/dev/null || need+=(gnupg)
+  [ -e /etc/ssl/certs/ca-certificates.crt ] || need+=(ca-certificates)
+  if [ ${#need[@]} -gt 0 ]; then
+    apt_quiet install -y "${need[@]}" || return 1
+  fi
+  mkdir -p /etc/apt/keyrings
+  curl -fsSL --proto '=https' https://repo.charm.sh/apt/gpg.key \
+    | gpg --dearmor --yes -o /etc/apt/keyrings/charm.gpg || return 1
+  echo "deb [signed-by=/etc/apt/keyrings/charm.gpg] https://repo.charm.sh/apt/ * *" \
+    > /etc/apt/sources.list.d/charm.list
+  apt_quiet update && apt_quiet install -y gum
+}
 
+# ensure_gum: install gum when it is missing -> exit status 0 when gum can be used.
+# When the system's repositories have it (Debian 13 and later), apt installs it; elsewhere the
+# user picks Charm's APT repository or the SHA-256 pinned GitHub release.
+ensure_gum() {
+  local answer
+  command -v gum >/dev/null && return 0
+  bold "Installing gum (draws the setup screens)"
+  if command -v apt-get >/dev/null; then
+    apt_quiet update || true
+    # grep without -q reads all input: with pipefail an early exit would fail apt-cache (SIGPIPE)
+    if LC_ALL=C apt-cache policy gum 2>/dev/null | grep 'Candidate: [0-9]' >/dev/null; then
+      apt_quiet install -y gum && { ok "gum installed from this system's repositories"; return 0; }
+      warn "apt-get install gum failed."
+      return 1
+    else
+      echo "  gum is not in this system's package repositories."
+      echo "  Answer n to download gum $GUM_VERSION from GitHub instead (checked against a pinned SHA-256)."
+      read -rp "  Add Charm's APT repository (repo.charm.sh, signed) and install gum from it? [Y/n] " answer || answer=
+      if [[ ${answer:-Y} =~ ^[Yy] ]]; then
+        gum_from_charm_apt && { ok "gum installed from repo.charm.sh"; return 0; }
+        warn "Installing gum from repo.charm.sh failed."
+        return 1
+      fi
+    fi
+  fi
+  gum_from_github
+}
+
+TUI=
+if [ -z "${ABMPT_SETUP_PLAIN:-}" ] && [ "$MODE" != upgrade ] && [ -t 0 ] && [ -t 1 ]; then
+  if ensure_gum; then TUI=1; else warn "Continuing with plain text prompts."; fi
+fi
+
+# say TEXT: details above a prompt, on stderr so $(choose ...) captures only the answer
+say() { [ -n "$1" ] && printf '%s\n\n' "$1" | sed 's/^./  &/' >&2; return 0; }
+# answered "Question" ANSWER: gum clears its prompt; keep the answer on screen (stderr)
+answered() { printf '  %s \033[36m%s\033[0m\n' "$1" "$2" >&2; }
+
+# Ctrl+C in a gum prompt (or a gum failure) cancels setup
 cancelled() {
-  [ -n "$TUI" ] && clear
   fail "Setup cancelled; nothing after this point was changed."
 }
 
 # ask_yes "Question" Y|N ["Details" ["Title"]] -> exit status 0 for yes
 ask_yes() {
-  local answer hint="[y/N]"
+  local answer hint="[y/N]" rc=0
   if [ -n "$TUI" ]; then
-    tui_size
-    local text=$1
-    [ -n "${3:-}" ] && text="$3"$'\n\n'"$1"
-    local def=(); [ "$2" = N ] && def=(--defaultno)
-    wt --title "${4:-ABMPT}" "${def[@]}" --yesno "$text" "$TH" "$TW"
-    return
+    if [ -n "${3:-}" ]; then say "$3"; else echo >&2; fi
+    gum confirm --default="$([ "$2" = Y ] && echo true || echo false)" "$1" || rc=$?
+    [ "$rc" -le 1 ] || cancelled
+    answered "$1" "$([ "$rc" -eq 0 ] && echo yes || echo no)"
+    return "$rc"
   fi
   [ -n "${3:-}" ] && printf '%s\n' "$3" | sed 's/^/  /'
   [ "$2" = Y ] && hint="[Y/n]"
@@ -122,10 +166,8 @@ ask_yes() {
 ask_text() {
   local answer
   if [ -n "$TUI" ]; then
-    tui_size
-    local text=$1
-    [ -n "${3:-}" ] && text="$3"$'\n\n'"$1"
-    answer=$(wt --title "${4:-ABMPT}" --inputbox "$text" "$TH" "$TW" "$2") || cancelled
+    say "${3:-}"
+    answer=$(gum input --char-limit 0 --header "$1" --value "$2") || cancelled
     printf '%s' "$answer"
     return
   fi
@@ -138,6 +180,15 @@ ask_text() {
   printf '%s' "${answer:-$2}"
 }
 
+# gum_items DESCS_VAR OUT_VAR: list lines for gum choose. gum splits --selected at commas, so
+# commas are shown as a look-alike (U+201A); answers are mapped back by position.
+gum_items() {
+  local -n _gi=$1 _go=$2
+  local d
+  _go=()
+  for d in "${_gi[@]}"; do _go+=("${d//,/‚}"); done
+}
+
 # choose "Title" "Text" DEFAULT_TAG TAG DESC [TAG DESC ...] -> prints the chosen tag
 choose() {
   local title=$1 text=$2 def=$3 answer i
@@ -145,13 +196,16 @@ choose() {
   local -a tags=() descs=()
   while [ $# -gt 0 ]; do tags+=("$1"); descs+=("$2"); shift 2; done
   if [ -n "$TUI" ]; then
-    tui_size
-    local -a items=() shown=()
-    fit_list 6 tags descs shown
-    for i in "${!tags[@]}"; do items+=("${tags[$i]}" "${shown[$i]}"); done
-    answer=$(wt --title "$title" --default-item "$def" --menu "$text" "$TH" "$TW" "$TL" "${items[@]}") || cancelled
-    printf '%s' "$answer"
-    return
+    local -a shown=()
+    local pre=
+    gum_items descs shown
+    for i in "${!tags[@]}"; do [ "${tags[$i]}" = "$def" ] && pre=${shown[$i]}; done
+    say "$text"
+    answer=$(gum choose --header "$title" ${pre:+--selected "$pre"} "${shown[@]}") || cancelled
+    for i in "${!shown[@]}"; do
+      [ "${shown[$i]}" = "$answer" ] && { printf '%s' "${tags[$i]}"; return; }
+    done
+    cancelled
   fi
   printf '%s\n' "$text" | sed 's/^/  /' >&2
   local defn=1
@@ -179,18 +233,21 @@ checklist() {
   local -n _tags=$3 _descs=$4 _sel=$5
   local i line tok answer
   if [ -n "$TUI" ]; then
-    tui_size
-    local -a items=() shown=()
-    fit_list 11 _tags _descs shown
-    for i in "${!_tags[@]}"; do
-      items+=("${_tags[$i]}" "${shown[$i]}" "$([ -n "${_sel[${_tags[$i]}]:-}" ] && echo ON || echo OFF)")
-    done
-    if [ ${#items[@]} -eq 0 ]; then
-      return 0
-    fi
-    answer=$(wt --title "$title" --separate-output --checklist "$text" "$TH" "$TW" "$TL" "${items[@]}") || cancelled
+    local -a shown=() pre=()
+    [ ${#_tags[@]} -eq 0 ] && return 0
+    gum_items _descs shown
+    for i in "${!_tags[@]}"; do [ -n "${_sel[${_tags[$i]}]:-}" ] && pre+=("${shown[$i]}"); done
+    say "$text"
+    answer=$(IFS=,; gum choose --no-limit --header "$title" \
+      ${pre[0]+--selected "${pre[*]}"} "${shown[@]}") || cancelled
     _sel=()
-    while IFS= read -r tok; do [ -n "$tok" ] && _sel[$tok]=1; done <<< "$answer"
+    local -a picked=()
+    while IFS= read -r tok; do
+      for i in "${!shown[@]}"; do
+        [ "${shown[$i]}" = "$tok" ] && { _sel[${_tags[$i]}]=1; picked+=("${_descs[$i]}"); }
+      done
+    done <<< "$answer"
+    answered "$title:" "$([ ${#picked[@]} -gt 0 ] && printf '%s; ' "${picked[@]}" | sed 's/; $//' || echo '(none)')"
     return 0
   fi
   while true; do
@@ -228,14 +285,9 @@ checklist() {
   done
 }
 
-# show "Title" "Text": an informational screen (plain mode: printed)
+# show "Title" "Text": an informational message (printed in both modes)
 show() {
-  if [ -n "$TUI" ]; then
-    tui_size
-    wt --title "$1" --msgbox "$2" "$TH" "$TW" || true
-  else
-    printf '%s\n' "$2" | sed 's/^/  /'
-  fi
+  printf '%s\n' "$2" | sed 's/^/  /'
 }
 
 # ---- .env helpers ---------------------------------------------------------------
@@ -290,7 +342,7 @@ disk_report() {
   echo "  ABMPT image:         ${image:-unknown}"
   echo "  data/ folder:        ${data:-unknown}  ($PWD/data)"
   echo "  Docker build cache:  ${cache:-unknown}, all projects on this host"
-  TUI=
+  TUI=   # a typed y/N here, not a gum prompt
   if ask_yes "Clear Docker's build cache now (docker builder prune -f)? Other projects on this host lose their cache too; the next build of each starts from scratch." N; then
     local freed
     freed=$(docker builder prune -f 2>/dev/null | awk '/Total/ {print $NF}') || true
@@ -405,9 +457,9 @@ You will not be asked again when an agent creates an instance. By continuing you
 confirm that you have read and agree to the Minecraft EULA, and that this program
 accepts it on your behalf for every instance it creates."
   if [ -n "$TUI" ]; then
-    tui_size
-    wt --title "1/6  Minecraft EULA" --defaultno --yes-button "I agree" --no-button "Cancel" \
-      --yesno "$eula_text" "$TH" "$TW" || fail "EULA not accepted; setup aborted."
+    say "$eula_text"
+    gum confirm --default=false --affirmative "I agree" --negative "Cancel" \
+      "Do you agree to the Minecraft EULA?" || fail "EULA not accepted; setup aborted."
   else
     printf '%s\n\n' "$eula_text" | sed 's/^/  /'
     read -rp "  Type yes to agree: " answer || answer=
@@ -429,8 +481,8 @@ bind_text="Host address to publish the MCP port $PORT and the game ports 65000-6
 Ports published by Docker bypass ufw/firewalld: prefer the LAN IP over 0.0.0.0."
 if [ -n "$TUI" ]; then
   bind_items=()
-  for ip in "${ips[@]}"; do bind_items+=("$ip" "IP address of this host"); done
-  bind_items+=(0.0.0.0 "Every interface" other "Another address...")
+  for ip in "${ips[@]}"; do bind_items+=("$ip" "$(printf '%-16s IP address of this host' "$ip")"); done
+  bind_items+=(0.0.0.0 "0.0.0.0          every interface" other "another address...")
   case " ${ips[*]} 0.0.0.0 " in
     *" $cur_bind "*) bind_def=$cur_bind ;;
     *) bind_def=other ;;
@@ -440,7 +492,7 @@ if [ -n "$TUI" ]; then
     while true; do
       bind=$(ask_text "IPv4 address" "${cur_bind:-}" "" "2/6  Network: bind address")
       if [[ $bind =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then break; fi
-      show "Bind address" "Enter an IPv4 address, e.g. 192.168.75.206."
+      warn "Enter an IPv4 address, e.g. 192.168.75.206."
     done
   fi
 else
@@ -574,11 +626,9 @@ ask_users() {
   done
   for u in $(clean_users "$(get_env "$1")" | tr ',' ' '); do usel[$u]=1; done
   if [ -n "$TUI" ]; then
-    checklist "4/6  Host access: $2" "$host_access_text
-
-$2: tick the users to allow." unames udescs usel
-    extra=$(ask_text "Other host users for $2 (comma separated, empty = none)" "" "" "4/6  Host access: $2")
-    for u in $(clean_users "$extra" | tr ',' ' '); do add_user "$u" || show "Host access" "No usable host user named '$u'; skipped."; done
+    checklist "$2: tick the users to allow" "" unames udescs usel
+    extra=$(ask_text "Other host users for $2 (comma separated, empty = none)" "")
+    for u in $(clean_users "$extra" | tr ',' ' '); do add_user "$u" || warn "Skipped '$u'."; done
   else
     checklist "$2" "$2:" unames udescs usel add_user
   fi
@@ -602,9 +652,8 @@ server.properties, and passwords in plugin configs. A user in both lists is a wr
 
 if [ "$MODE" = setup ]; then
   bold "4/6  Host access"
-  if [ -z "$TUI" ]; then
-    printf '%s\n' "$host_access_text" "Pick users from the list ([*] = selected) or type other host user names." | sed 's/^/  /'
-  fi
+  printf '%s\n' "$host_access_text" | sed 's/^/  /'
+  [ -z "$TUI" ] && echo "  Pick users from the list ([*] = selected) or type other host user names."
   ask_users ABMPT_HOST_READERS "Readers"
   ask_users ABMPT_HOST_WRITERS "Writers"
 fi
@@ -698,11 +747,7 @@ SSH uses ML-KEM key exchange; supported keys: Ed25519, ECDSA P-384 and P-521."
          && [ "$ssh_port" != "$PORT" ] && { [ "$ssh_port" -lt 65000 ] || [ "$ssh_port" -gt 65100 ]; }; then
         break
       fi
-      if [ -n "$TUI" ]; then
-        show "SSH port" "Enter a port from 1 to 65535, not $PORT and not in 65000-65100."
-      else
-        warn "Enter a port from 1 to 65535, not $PORT and not in 65000-65100."
-      fi
+      warn "Enter a port from 1 to 65535, not $PORT and not in 65000-65100."
     done
     collect_keys
     keys_text="Admin keys: public keys allowed to manage the service from the GUI.
@@ -714,8 +759,6 @@ Listed: keys in the authorized_keys files of this host's users, and keys already
       show "5/6  Admin keys" "$keys_text
 
 No supported key was found in authorized_keys."
-    elif [ -n "$TUI" ]; then
-      checklist "5/6  Admin keys" "$keys_text" kblobs kdescs ksel
     else
       checklist "Admin keys" "$keys_text" kblobs kdescs ksel
     fi
@@ -724,9 +767,9 @@ No supported key was found in authorized_keys."
       key=$(printf '%s' "$pasted" | grep -oE "$KEY_RE" || true)
       ptype=${key%% *}
       if [ -z "$key" ]; then
-        show "Admin keys" "That is not a public key line."
+        warn "That is not a public key line."
       elif ! key_supported "$ptype"; then
-        show "Admin keys" "$ptype is not supported. Use Ed25519, ECDSA P-384 or P-521."
+        warn "$ptype is not supported. Use Ed25519, ECDSA P-384 or P-521."
       else
         n=${#kblobs[@]}
         add_key "pasted" "$key" ""
@@ -851,12 +894,10 @@ migrate_project() {
 }
 
 if [ "$MODE" = setup ] && ! ask_yes "Start (or restart) the service now?" Y "" "Start"; then
-  [ -n "$TUI" ] && clear
   echo
   echo "  Later, run: sudo ./setup.sh upgrade"
   exit 0
 fi
-[ -n "$TUI" ] && clear
 echo
 migrate_project
 compose up -d --build --force-recreate --remove-orphans
@@ -939,7 +980,7 @@ if [ -n "$existing" ]; then
 fi
 echo
 saved_tui=$TUI
-TUI=   # plain prompts from here on, so the token stays on screen
+TUI=   # plain prompts from here on: names and the token are typed and shown line by line
 while ask_yes "Create a token for an AI agent now?" "$([ -z "$existing" ] && echo Y || echo N)"; do
   read -rp "  Name (e.g. claude, codex, gemini): " name || name=
   if [[ ! $name =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; then

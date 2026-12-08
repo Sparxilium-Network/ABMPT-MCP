@@ -21,7 +21,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use slint::{ComponentHandle, ModelRc, VecModel, Weak};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use tokio::sync::mpsc;
 
 use config::Settings;
@@ -42,6 +42,16 @@ pub struct ConnectReq {
     pub key_path: PathBuf,
     pub passphrase: String,
     pub known: Option<String>,
+}
+
+pub struct CreateReq {
+    pub name: String,
+    pub core_jar: String,
+    pub memory: String,
+    /// "" = not behind a proxy
+    pub proxy: String,
+    pub autostart: bool,
+    pub default_plugins: bool,
 }
 
 pub enum Cmd {
@@ -70,6 +80,18 @@ pub enum Cmd {
     FileOpen(String, String),
     /// instance, path, content
     FileSave(String, String, String),
+    CoreJars,
+    /// jar file, name
+    CoreJarUpload(PathBuf, String),
+    CoreJarDelete(String),
+    Create(CreateReq),
+    /// instance, dimensions (empty = whole world), new seed
+    WorldReset(String, Vec<String>, Option<String>),
+    Delete(String),
+    PropsLoad(String),
+    PropsSave(String, serde_json::Map<String, Value>),
+    /// instance, paths, destination file
+    Download(String, Vec<String>, PathBuf),
 }
 
 enum Event {
@@ -85,6 +107,13 @@ enum Event {
     /// instance, path, content
     FileLoaded(String, String, Result<String, String>),
     FileSaved(String, String, Result<String, String>),
+    CoreJars(Result<Value, String>),
+    CoreJarDone(Result<String, String>),
+    Created(String, Result<Value, String>),
+    Deleted(String, Result<String, String>),
+    Props(String, Result<Value, String>),
+    PropsSaved(String, Result<Value, String>),
+    Downloaded(Result<String, String>),
 }
 
 #[derive(Default)]
@@ -145,6 +174,35 @@ struct Tokens {
     created: Option<(String, String, String)>,
 }
 
+#[derive(Default)]
+struct Core {
+    rows: Option<Vec<CoreJarRow>>,
+    names: Vec<String>,
+    busy: bool,
+    message: String,
+    error: bool,
+}
+
+#[derive(Default)]
+struct CreateState {
+    busy: bool,
+    error: String,
+    /// Created: close the dialog and select it.
+    done: Option<String>,
+}
+
+#[derive(Default)]
+struct PropsState {
+    /// instance, properties_get reply; pushed once
+    loaded: Option<(String, Value)>,
+    saved: bool,
+    busy: bool,
+    /// a reload after a save is running: keep the save's note
+    reloading: bool,
+    note: String,
+    error: bool,
+}
+
 /// The Files tab: the list and the open file. `Option` fields are pushed once, so the
 /// window keeps what the user typed until something new arrives.
 #[derive(Default)]
@@ -182,6 +240,11 @@ struct State {
     plugins: Value,
     plugin_busy: bool,
     files: Files,
+    core: Core,
+    create: CreateState,
+    props: PropsState,
+    /// Clear the selection in the window (the instance was deleted).
+    deselect: bool,
     /// Host key to confirm: (shown now, trusted before if it changed).
     trust: Option<(String, String)>,
     /// Bring the settings window up (connection failed).
@@ -287,6 +350,72 @@ fn main() -> anyhow::Result<()> {
         let ui = w.unwrap();
         let _ = t.send(Cmd::FileSave(ui.get_selected().to_string(), ui.get_edit_path().to_string(), ui.get_edit_text().to_string()));
     });
+    // Edited server.properties values, sent on Save; cleared when the form is (re)loaded.
+    let prop_edits: Rc<RefCell<serde_json::Map<String, Value>>> = Rc::default();
+    let (t, w, e) = (tx.clone(), ui.as_weak(), prop_edits.clone());
+    ui.on_load_props(move || {
+        e.borrow_mut().clear();
+        let ui = w.unwrap();
+        ui.set_props_dirty(false);
+        let _ = t.send(Cmd::PropsLoad(ui.get_selected().to_string()));
+    });
+    let (w, e) = (ui.as_weak(), prop_edits.clone());
+    ui.on_prop_edited(move |key, kind, value| {
+        e.borrow_mut().insert(key.to_string(), view::prop_value(kind, &value));
+        w.unwrap().set_props_dirty(true);
+    });
+    let (t, w, e) = (tx.clone(), ui.as_weak(), prop_edits.clone());
+    ui.on_save_props(move || {
+        let values = std::mem::take(&mut *e.borrow_mut());
+        let _ = t.send(Cmd::PropsSave(w.unwrap().get_selected().to_string(), values));
+    });
+    let (t, w) = (tx.clone(), ui.as_weak());
+    ui.on_open_create(move || {
+        w.unwrap().set_create_error("".into());
+        let _ = t.send(Cmd::CoreJars);
+    });
+    let t = tx.clone();
+    ui.on_create_instance(move |name, core, memory, proxy, autostart, plugins| {
+        let _ = t.send(Cmd::Create(CreateReq {
+            name: name.trim().to_string(),
+            core_jar: core.to_string(),
+            memory: memory.trim().to_string(),
+            proxy: proxy.to_string(),
+            autostart,
+            default_plugins: plugins,
+        }));
+    });
+    let (t, w) = (tx.clone(), ui.as_weak());
+    ui.on_reset_world(move |dims, new_seed, seed| {
+        let dims = dims.split(',').filter(|d| !d.is_empty()).map(String::from).collect();
+        let seed = new_seed.then(|| seed.trim().to_string());
+        let _ = t.send(Cmd::WorldReset(w.unwrap().get_selected().to_string(), dims, seed));
+    });
+    let (t, w) = (tx.clone(), ui.as_weak());
+    ui.on_delete_instance(move || {
+        let _ = t.send(Cmd::Delete(w.unwrap().get_selected().to_string()));
+    });
+    let (t, w) = (tx.clone(), ui.as_weak());
+    ui.on_download(move |what| {
+        let ui = w.unwrap();
+        let name = ui.get_selected().to_string();
+        let (path, default) = if what == "file" {
+            let p = ui.get_edit_path().to_string();
+            let file = p.rsplit('/').next().unwrap_or("file").to_string();
+            (p, file)
+        } else {
+            let dir = ui.get_files_dir().trim().trim_matches('/').to_string();
+            let label = if dir.is_empty() { name.clone() } else { format!("{name}-{}", dir.replace('/', "-")) };
+            (dir, format!("{label}.zip"))
+        };
+        #[cfg(feature = "capture")]
+        let dest = std::env::var_os("ABMPT_GUI_CAPTURE_DOWNLOAD").map(|d| PathBuf::from(d).join(&default));
+        #[cfg(not(feature = "capture"))]
+        let dest = rfd::FileDialog::new().set_title(tr("Save the download")).set_file_name(&default).save_file();
+        if let Some(dest) = dest {
+            let _ = t.send(Cmd::Download(name, vec![path], dest));
+        }
+    });
     let (t, w) = (tx.clone(), ui.as_weak());
     ui.on_clear_transcript(move || {
         let name = w.unwrap().get_selected().to_string();
@@ -387,17 +516,116 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
             disconnect(st, tr("Disconnected.").into());
             st.conn = Conn::Idle;
         }
-        Cmd::Select(name) => {
-            st.selected = Some(name);
-            st.logs.clear();
-            st.log_serial += 1;
-            st.plugins = Value::Null;
-            // An empty owner makes the Config files tab list again when it is shown.
-            st.files = Files {
-                list: Some(Default::default()),
-                open: Some(Default::default()),
-                ..Default::default()
-            };
+        Cmd::Select(name) => select(st, name),
+        Cmd::CoreJars => list_core_jars(st, ev),
+        Cmd::CoreJarUpload(path, name) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.core.busy = true;
+            st.core.message = trf("Uploading {}…", &[&path.file_name().unwrap_or_default().to_string_lossy()]);
+            st.core.error = false;
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = async {
+                    let up = h.upload(&path).await?;
+                    let id = up["upload_id"].as_str().unwrap_or_default();
+                    h.call("core_jar_import", json!({"upload_id": id, "name": name})).await?;
+                    Ok(trf("Imported core jar '{}'.", &[&name]))
+                }
+                .await;
+                let _ = ev.send(Event::CoreJarDone(r));
+            });
+        }
+        Cmd::CoreJarDelete(name) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.core.busy = true;
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = h.call("core_jar_delete", json!({"name": name})).await.map(|_| trf("Deleted core jar '{}'.", &[&name]));
+                let _ = ev.send(Event::CoreJarDone(r));
+            });
+        }
+        Cmd::Create(req) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.create = CreateState { busy: true, ..Default::default() };
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let mut args = json!({"name": req.name, "core_jar": req.core_jar, "memory": req.memory, "autostart": req.autostart});
+                if !req.default_plugins {
+                    args["default_plugins"] = json!([]);
+                }
+                if !req.proxy.is_empty() {
+                    args["proxy"] = json!(req.proxy);
+                }
+                let r = h.call_json("instance_create", args).await;
+                let _ = ev.send(Event::Created(req.name, r));
+            });
+        }
+        Cmd::WorldReset(name, dims, seed) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.action_running = true;
+            st.message = trf("Resetting the world of '{}'…", &[&name]);
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let mut args = json!({"name": name, "confirm": true});
+                if !dims.is_empty() {
+                    args["dimensions"] = json!(dims);
+                }
+                if let Some(seed) = seed {
+                    args["seed"] = json!(seed);
+                }
+                let msg = match h.call("world_reset", args).await {
+                    Ok(_) if dims.is_empty() => trf("Reset the world of '{}'. A new world is generated at the next start.", &[&name]),
+                    Ok(_) => trf("Reset {} of '{}'. They regenerate at the next start.", &[&dims.join(", "), &name]),
+                    Err(e) => trf("Reset world failed: {}", &[&e]),
+                };
+                let _ = ev.send(Event::ActionDone(msg));
+            });
+        }
+        Cmd::Delete(name) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.action_running = true;
+            st.message = trf("Deleting '{}'…", &[&name]);
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = h.call("instance_delete", json!({"name": name, "confirm": true})).await;
+                let _ = ev.send(Event::Deleted(name, r));
+            });
+        }
+        Cmd::PropsLoad(name) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.props.busy = true;
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = h.call_json("properties_get", json!({"name": name})).await;
+                let _ = ev.send(Event::Props(name, r));
+            });
+        }
+        Cmd::PropsSave(name, values) => {
+            let Some(h) = st.handle.clone() else { return };
+            if values.is_empty() {
+                return;
+            }
+            st.props.busy = true;
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = h.call_json("properties_set", json!({"name": name, "values": values, "restart": false})).await;
+                let _ = ev.send(Event::PropsSaved(name, r));
+            });
+        }
+        Cmd::Download(name, paths, dest) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.message = trf("Preparing the download from '{}'…", &[&name]);
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = async {
+                    let v = h.call_json("file_download", json!({"name": name, "paths": paths})).await?;
+                    let id = v["download_id"].as_str().unwrap_or_default();
+                    let size = h.download(id, &dest).await?;
+                    Ok(trf("Downloaded {} to {}.", &[&view::fmt_size(size), &dest.display()]))
+                }
+                .await;
+                let _ = ev.send(Event::Downloaded(r));
+            });
         }
         Cmd::Action(name, action) => {
             let Some(h) = st.handle.clone() else { return };
@@ -533,6 +761,26 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
     }
 }
 
+fn select(st: &mut State, name: String) {
+    st.selected = Some(name);
+    st.logs.clear();
+    st.log_serial += 1;
+    st.plugins = Value::Null;
+    // An empty owner makes the Config files tab list again when it is shown.
+    st.files = Files { list: Some(Default::default()), open: Some(Default::default()), ..Default::default() };
+    st.props = PropsState { loaded: Some((String::new(), Value::Null)), ..Default::default() };
+}
+
+fn list_core_jars(st: &mut State, ev: &mpsc::UnboundedSender<Event>) {
+    let Some(h) = st.handle.clone() else { return };
+    st.core.busy = true;
+    let ev = ev.clone();
+    tokio::spawn(async move {
+        let r = h.call_json("core_jar_list", json!({})).await;
+        let _ = ev.send(Event::CoreJars(r));
+    });
+}
+
 fn list_tokens(st: &mut State, ev: &mpsc::UnboundedSender<Event>) {
     let Some(h) = st.handle.clone() else { return };
     st.tokens.busy = true;
@@ -590,6 +838,7 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                     st.clear_passphrase = true;
                     st.tokens = Tokens::default();
                     list_tokens(st, tx);
+                    list_core_jars(st, tx);
                 }
                 Err(e) => connect_failed(st, e),
             }
@@ -643,6 +892,111 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                 Err(e) => token_message(st, trf("Token revoke failed: {}", &[&e]), true),
             }
             list_tokens(st, tx);
+        }
+        Event::CoreJars(r) => {
+            st.core.busy = false;
+            match r {
+                Ok(v) => {
+                    st.core.names = v.as_array().into_iter().flatten().filter_map(|j| j["name"].as_str().map(String::from)).collect();
+                    st.core.rows = Some(view::core_rows(&v));
+                }
+                Err(e) => {
+                    st.core.message = trf("Core jar list failed: {}", &[&e]);
+                    st.core.error = true;
+                }
+            }
+        }
+        Event::CoreJarDone(r) => {
+            st.core.busy = false;
+            match r {
+                Ok(t) => {
+                    st.core.message = t;
+                    st.core.error = false;
+                }
+                Err(e) => {
+                    st.core.message = e;
+                    st.core.error = true;
+                }
+            }
+            list_core_jars(st, tx);
+        }
+        Event::Created(name, r) => {
+            st.create.busy = false;
+            match r {
+                Ok(v) => {
+                    st.message = view::create_summary(&name, &v);
+                    select(st, name.clone());
+                    st.create.done = Some(name);
+                }
+                Err(e) => st.create.error = e,
+            }
+        }
+        Event::Deleted(name, r) => {
+            st.action_running = false;
+            match r {
+                Ok(_) => {
+                    st.message = trf("Deleted '{}'.", &[&name]);
+                    if is_selected(st, &name) {
+                        st.selected = None;
+                        st.logs.clear();
+                        st.deselect = true;
+                    }
+                }
+                Err(e) => st.message = trf("Delete failed: {}", &[&e]),
+            }
+        }
+        Event::Props(name, r) => {
+            st.props.busy = false;
+            let reloading = std::mem::take(&mut st.props.reloading);
+            if !is_selected(st, &name) {
+                return;
+            }
+            match r {
+                Ok(v) => {
+                    st.props.loaded = Some((name, v));
+                    if !reloading {
+                        st.props.note = String::new();
+                        st.props.error = false;
+                    }
+                }
+                Err(e) => {
+                    st.props.note = e;
+                    st.props.error = true;
+                }
+            }
+        }
+        Event::PropsSaved(name, r) => {
+            st.props.busy = false;
+            if !is_selected(st, &name) {
+                return;
+            }
+            match r {
+                Ok(v) => {
+                    st.props.note = view::props_summary(&v);
+                    st.props.error = false;
+                    st.props.saved = true;
+                    // Show the values as the service stored them.
+                    if let Some(h) = st.handle.clone() {
+                        st.props.busy = true;
+                        st.props.reloading = true;
+                        let tx = tx.clone();
+                        tokio::spawn(async move {
+                            let r = h.call_json("properties_get", json!({"name": name})).await;
+                            let _ = tx.send(Event::Props(name, r));
+                        });
+                    }
+                }
+                Err(e) => {
+                    st.props.note = trf("Not saved: {}", &[&e]);
+                    st.props.error = true;
+                }
+            }
+        }
+        Event::Downloaded(r) => {
+            st.message = match r {
+                Ok(t) => t,
+                Err(e) => trf("Download failed: {}", &[&e]),
+            };
         }
         Event::PluginDone(r) => {
             st.plugin_busy = false;
@@ -736,6 +1090,9 @@ fn disconnect(st: &mut State, message: String) {
     st.action_running = false;
     st.plugin_busy = false;
     st.plugins = Value::Null;
+    st.core = Core { rows: Some(Vec::new()), ..Default::default() };
+    st.create = CreateState::default();
+    st.props = PropsState { loaded: Some((String::new(), Value::Null)), ..Default::default() };
     st.files = Files { list: Some(Default::default()), open: Some(Default::default()), ..Default::default() };
     st.tokens = Tokens { rows: Some(Vec::new()), ..Default::default() };
     if !message.is_empty() {
@@ -816,6 +1173,17 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>, sw: &Weak<SettingsWindow>) {
     let facts = detail.as_ref().map(|d| view::facts(d, view::stats_of(&st.stats, &sel))).unwrap_or_default();
     let plugins = view::plugin_rows(&st.plugins);
     let plugin_busy = st.plugin_busy;
+    let kind = detail.as_ref().and_then(|d| d["kind"].as_str()).unwrap_or("").to_string();
+    let core_rows = st.core.rows.take();
+    let core_names = st.core.names.clone();
+    let (core_msg, core_err, core_busy) = (st.core.message.clone(), st.core.error, st.core.busy);
+    let mut proxies = vec![tr("(none)").to_string()];
+    proxies.extend(st.list.iter().filter(|i| i["kind"] == "velocity").filter_map(|i| i["name"].as_str().map(String::from)));
+    let (create_busy, create_err, create_done) = (st.create.busy, st.create.error.clone(), st.create.done.take());
+    let props_loaded = st.props.loaded.take();
+    let props_saved = std::mem::take(&mut st.props.saved);
+    let (props_busy, props_note, props_err) = (st.props.busy, st.props.note.clone(), st.props.error);
+    let deselect = std::mem::take(&mut st.deselect);
     let files_list = st.files.list.take();
     let files_open = st.files.open.take();
     let files_saved = std::mem::take(&mut st.files.saved);
@@ -846,6 +1214,35 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>, sw: &Weak<SettingsWindow>) {
         ui.set_d_status_color(view::status_color(&status));
         ui.set_facts(model(facts));
         ui.set_plugins(model(plugins));
+        ui.set_d_kind(kind.into());
+        ui.set_core_names(model(core_names.iter().map(SharedString::from).collect()));
+        ui.set_proxies(model(proxies.into_iter().map(SharedString::from).collect()));
+        ui.set_create_busy(create_busy);
+        ui.set_create_error(create_err.into());
+        if let Some(name) = create_done {
+            ui.set_dialog("".into());
+            ui.set_selected(name.into());
+        }
+        if deselect {
+            ui.set_selected("".into());
+        }
+        if let Some((name, v)) = props_loaded {
+            ui.set_props_for(name.into());
+            ui.set_props(model(view::prop_rows(&v)));
+            ui.set_props_dirty(false);
+        }
+        if props_saved {
+            ui.set_props_dirty(false);
+        }
+        ui.set_props_busy(props_busy);
+        ui.set_props_note(props_note.into());
+        ui.set_props_note_error(props_err);
+        if let Some(rows) = core_rows {
+            sw.set_core_jars(model(rows));
+        }
+        sw.set_core_message(core_msg.into());
+        sw.set_core_message_error(core_err);
+        sw.set_core_busy(core_busy);
         ui.set_plugin_busy(plugin_busy);
         if let Some((name, dir, rows, note)) = files_list {
             ui.set_files_for(name.into());

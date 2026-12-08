@@ -21,8 +21,123 @@ fn run(f: impl Fn(&AppWindow, &SettingsWindow) + 'static) -> Step {
     Step::Run(Box::new(f))
 }
 
+/// ABMPT_GUI_CAPTURE_ADMIN=<new instance>, with ABMPT_GUI_CAPTURE_ADMIN_CORE=<core jar name>
+/// (uploaded first when ABMPT_GUI_CAPTURE_CORE=<jar file> is set): create the instance, edit
+/// server.properties, reset its world, download files (into ABMPT_GUI_CAPTURE_DOWNLOAD), then
+/// delete it, each through the dialogs' callbacks.
+fn admin_steps(name: String, core: String) -> Vec<Step> {
+    let mut v = Vec::new();
+    if std::env::var_os("ABMPT_GUI_CAPTURE_CORE").is_some() {
+        v.push(run(|_, sw| {
+            crate::settings_ui::show(sw, Some(4));
+            sw.invoke_refresh_core_jars();
+        }));
+        v.push(Step::Wait);
+        let c = core.clone();
+        v.push(run(move |_, sw| sw.invoke_upload_core_jar(c.clone().into())));
+        v.extend((0..4).map(|_| Step::Wait));
+        v.push(Step::SaveSettings("settings-core-jars.png"));
+        v.push(run(|_, sw| sw.set_core_delete_pending(sw.get_new_core_name())));
+        v.push(Step::SaveSettings("settings-core-delete-confirm.png"));
+        v.push(run(|_, sw| sw.set_core_delete_pending("".into())));
+    }
+    let n = name.clone();
+    v.push(run(move |ui, _| {
+        ui.set_create_name(n.clone().into());
+        ui.set_create_core(0);
+        ui.set_create_memory("1G".into());
+        ui.set_dialog("create".into());
+        ui.invoke_open_create();
+    }));
+    v.push(Step::Wait);
+    v.push(Step::SaveMain("admin-create-dialog.png"));
+    v.push(run(move |ui, _| {
+        ui.invoke_create_instance(
+            ui.get_create_name(),
+            core.clone().into(),
+            ui.get_create_memory(),
+            "".into(),
+            false,
+            true,
+        )
+    }));
+    v.push(Step::SaveMain("admin-create-busy.png"));
+    v.extend((0..10).map(|_| Step::Wait));
+    v.push(Step::SaveMain("admin-created.png"));
+    // server.properties form
+    v.push(run(|ui, _| ui.set_detail_tab(4)));
+    v.extend((0..2).map(|_| Step::Wait));
+    v.push(Step::SaveMain("admin-props.png"));
+    v.push(run(|ui, _| {
+        ui.invoke_prop_edited("motd".into(), 3, "edited by the GUI".into());
+        ui.invoke_prop_edited("difficulty".into(), 1, "hard".into());
+        ui.invoke_prop_edited("view-distance".into(), 2, "99".into());
+    }));
+    v.push(run(|ui, _| ui.invoke_save_props()));
+    v.push(Step::Wait);
+    v.push(Step::SaveMain("admin-props-invalid.png"));
+    v.push(run(|ui, _| {
+        ui.invoke_prop_edited("motd".into(), 3, "edited by the GUI".into());
+        ui.invoke_prop_edited("difficulty".into(), 1, "hard".into());
+        ui.invoke_prop_edited("view-distance".into(), 2, "12".into());
+        ui.invoke_save_props();
+    }));
+    v.push(Step::Wait);
+    v.push(Step::SaveMain("admin-props-saved.png"));
+    // reset world (the new instance is stopped)
+    let n = name.clone();
+    v.push(run(move |ui, _| {
+        ui.set_detail_tab(0);
+        ui.set_reset_whole(true);
+        ui.set_reset_new_seed(true);
+        ui.set_reset_seed("12345".into());
+        ui.set_typed_name(n.clone().into());
+        ui.set_dialog("world-reset".into());
+    }));
+    v.push(Step::SaveMain("admin-reset-dialog.png"));
+    v.push(run(|ui, _| {
+        ui.set_reset_whole(false);
+        ui.set_reset_nether(true);
+    }));
+    v.push(Step::SaveMain("admin-reset-partial.png"));
+    v.push(run(|ui, _| {
+        ui.set_reset_whole(true);
+        ui.invoke_reset_world("".into(), true, "12345".into());
+        ui.set_dialog("".into());
+    }));
+    v.extend((0..2).map(|_| Step::Wait));
+    v.push(Step::SaveMain("admin-reset-done.png"));
+    // downloads: one file, one folder
+    v.push(run(|ui, _| {
+        ui.set_detail_tab(3);
+        ui.set_edit_path("server.properties".into());
+        ui.invoke_download("file".into());
+        ui.set_files_dir("plugins".into());
+        ui.invoke_download("folder".into());
+    }));
+    v.extend((0..3).map(|_| Step::Wait));
+    v.push(Step::SaveMain("admin-downloaded.png"));
+    // delete
+    let n = name;
+    v.push(run(move |ui, _| {
+        ui.set_typed_name(n.clone().into());
+        ui.set_dialog("delete".into());
+    }));
+    v.push(Step::SaveMain("admin-delete-dialog.png"));
+    v.push(run(|ui, _| {
+        ui.invoke_delete_instance();
+        ui.set_dialog("".into());
+    }));
+    v.extend((0..3).map(|_| Step::Wait));
+    v.push(Step::SaveMain("admin-deleted.png"));
+    v
+}
+
 fn steps(select: Option<String>) -> Vec<Step> {
     let mut v = vec![Step::Wait, Step::Wait];
+    if let (Ok(name), Ok(core)) = (std::env::var("ABMPT_GUI_CAPTURE_ADMIN"), std::env::var("ABMPT_GUI_CAPTURE_ADMIN_CORE")) {
+        v.extend(admin_steps(name, core));
+    }
     if let Some(name) = select {
         v.push(run(move |ui, _| {
             ui.set_selected(name.clone().into());

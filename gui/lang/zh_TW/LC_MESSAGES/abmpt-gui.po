@@ -323,3 +323,127 @@ msgstr "退回"
 
 msgid "Discard"
 msgstr "捨棄"
+
+# ---------------------------------------------------------------- instances, worlds, core jars, server.properties
+msgid "New instance…"
+msgstr "新增實例…"
+
+msgid "Reset world…"
+msgstr "重置世界…"
+
+msgid "Delete…"
+msgstr "刪除…"
+
+msgid "Download file…"
+msgstr "下載檔案…"
+
+msgid "Download folder…"
+msgstr "下載資料夾…"
+
+msgid "A Velocity proxy has no server.properties: edit velocity.toml on the Config files tab."
+msgstr "Velocity 代理沒有 server.properties：請在「設定檔」分頁編輯 velocity.toml。"
+
+msgid "Checked by the service before writing. Settings apply at the next restart; \"new world\" ones only after Reset world."
+msgstr "服務會先檢查再寫入。設定在下次重新啟動後生效；標示「新世界」的只在重置世界後生效。"
+
+msgid "new world"
+msgstr "新世界"
+
+msgid "(default)"
+msgstr "（預設）"
+
+msgid "(server default)"
+msgstr "（伺服器預設）"
+
+msgid "New instance"
+msgstr "新增實例"
+
+msgid "a-z, 0-9, - and _ (up to 32)"
+msgstr "a-z、0-9、- 與 _（最多 32 字）"
+
+msgid "Core jar"
+msgstr "核心 jar"
+
+msgid "Behind proxy"
+msgstr "放在代理後面"
+
+msgid "Install the default plugins from Modrinth"
+msgstr "從 Modrinth 安裝預設插件"
+
+msgid "Start automatically with the service"
+msgstr "服務啟動時自動啟動"
+
+msgid "No core jar yet: add one in Settings → Core jars."
+msgstr "還沒有核心 jar：請到「設定 → 核心 jar」新增。"
+
+msgid "Creating… (downloading plugins can take a while)"
+msgstr "建立中…（下載插件可能要一點時間）"
+
+msgid "The instance is created stopped. A proxy's backend needs the proxy restarted to be listed."
+msgstr "建立後為停止狀態。建立代理的後端後，要重新啟動代理才會列入。"
+
+msgid "Create"
+msgstr "建立"
+
+msgid "Reset the world of '{}'"
+msgstr "重置「{}」的世界"
+
+msgid "The world is deleted permanently, without a backup. This cannot be undone. A new world is generated at the next start."
+msgstr "世界會被永久刪除，不會備份，無法復原。下次啟動時產生新世界。"
+
+msgid "Whole world (all dimensions, level.dat, player data)"
+msgstr "整個世界（所有維度、level.dat、玩家資料）"
+
+msgid "Overworld"
+msgstr "主世界"
+
+msgid "Nether"
+msgstr "地獄"
+
+msgid "End"
+msgstr "終界"
+
+msgid "Only the chosen dimensions are deleted; they regenerate with the same seed."
+msgstr "只刪除勾選的維度，之後以相同的 seed 重新生成。"
+
+msgid "New seed"
+msgstr "使用新 seed"
+
+msgid "empty = random"
+msgstr "空白 = 隨機"
+
+msgid "Type the instance name '{}' to confirm:"
+msgstr "輸入實例名稱「{}」以確認："
+
+msgid "Reset world"
+msgstr "重置世界"
+
+msgid "Delete '{}'"
+msgstr "刪除「{}」"
+
+msgid "The instance and all its data (world, plugins, configs, logs, backups) are deleted permanently. This cannot be undone. A running instance is stopped first; a proxy that still has backends is refused."
+msgstr "實例與所有資料（世界、插件、設定、log、備份）會被永久刪除，無法復原。執行中的實例會先關機；代理還有後端時會被拒絕。"
+
+msgid "Delete"
+msgstr "刪除"
+
+msgid "Core jars"
+msgstr "核心 jar"
+
+msgid "Paper, Folia and Velocity server jars that instances are created from. A jar still used by an instance cannot be deleted."
+msgstr "建立實例用的 Paper、Folia 與 Velocity 伺服器 jar。仍有實例使用的 jar 無法刪除。"
+
+msgid "Name, e.g. folia-26-3 (empty = from the file name)"
+msgstr "名稱，例如 folia-26-3（空白 = 依檔名）"
+
+msgid "Upload jar…"
+msgstr "上傳 jar…"
+
+msgid "Size"
+msgstr "大小"
+
+msgid "No core jars yet."
+msgstr "還沒有任何核心 jar。"
+
+msgid "Delete this jar?"
+msgstr "要刪除這個 jar 嗎？"

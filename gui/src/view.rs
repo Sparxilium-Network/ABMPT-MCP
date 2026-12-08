@@ -1,10 +1,10 @@
 //! Turning the service's JSON replies into rows, facts and chart paths for the window.
 
 use serde_json::Value;
-use slint::Color;
+use slint::{Color, ModelRc, SharedString, VecModel};
 
 use crate::{
-    Chart, Fact, FileRow, Hist, InstRow, LogLine, PluginRow,
+    Chart, CoreJarRow, Fact, FileRow, Hist, InstRow, LogLine, PluginRow, PropRow,
     i18n::{tr, trf},
 };
 
@@ -188,6 +188,117 @@ pub fn deploy_summary(name: &str, v: &Value) -> String {
     t
 }
 
+/// Rows of the server.properties form from `properties_get`'s `settable` list. The type
+/// label is `boolean`, `integer LO..HI`, `one of: a, b` or `text (...)`.
+pub fn prop_rows(v: &Value) -> Vec<PropRow> {
+    v["settable"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            let ty = p["type"].as_str().unwrap_or("");
+            let (kind, options, hint): (i32, Vec<SharedString>, String) = if ty == "boolean" {
+                (0, vec![], String::new())
+            } else if let Some(list) = ty.strip_prefix("one of: ") {
+                (1, list.split(", ").map(SharedString::from).collect(), String::new())
+            } else if let Some(range) = ty.strip_prefix("integer ") {
+                (2, vec![], range.replace("..", " – "))
+            } else {
+                (3, vec![], String::new())
+            };
+            let value = p["value"].as_str();
+            let mut options = options;
+            // The combo box needs its value in the list (an unset field has "").
+            if kind == 1 && !options.iter().any(|o| o == value.unwrap_or("")) {
+                options.insert(0, value.unwrap_or("").into());
+            }
+            PropRow {
+                key: p["key"].as_str().unwrap_or("?").into(),
+                value: value.unwrap_or("").into(),
+                unset: value.is_none(),
+                kind,
+                options: ModelRc::from(std::rc::Rc::new(VecModel::from(options))),
+                hint: hint.into(),
+                new_world: p["effect"] == "new_world",
+                desc: p["description"].as_str().unwrap_or("").into(),
+            }
+        })
+        .collect()
+}
+
+/// The value `properties_set` expects for an edited field.
+pub fn prop_value(kind: i32, text: &str) -> Value {
+    match kind {
+        0 => Value::Bool(text == "true"),
+        _ => Value::String(text.to_string()),
+    }
+}
+
+/// Status line after `properties_set`.
+pub fn props_summary(v: &Value) -> String {
+    let changed = v["changed"].as_array().map_or(0, Vec::len);
+    let mut t = if changed == 0 {
+        tr("Nothing changed.").to_string()
+    } else {
+        trf("Saved {} setting(s) (the previous file was backed up). They apply at the next restart.", &[&changed])
+    };
+    if v["changed"].as_array().into_iter().flatten().any(|c| c["effect"] == "new_world") {
+        t.push(' ');
+        t.push_str(tr("Some only apply to a new world (Reset world)."));
+    }
+    t
+}
+
+pub fn core_rows(v: &Value) -> Vec<CoreJarRow> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|j| CoreJarRow {
+            name: j["name"].as_str().unwrap_or("?").into(),
+            label: j["original_filename"].as_str().or(j["label"].as_str()).unwrap_or("").into(),
+            size: fmt_size(j["size"].as_u64().unwrap_or(0)).into(),
+            imported: j["imported_at"].as_str().unwrap_or("").into(),
+        })
+        .collect()
+}
+
+/// A core jar name from a file name: `Folia-26.3-26.jar` -> `folia-26-3-26`.
+pub fn jar_name_from_file(file: &str) -> String {
+    let stem = file.strip_suffix(".jar").or(file.strip_suffix(".JAR")).unwrap_or(file);
+    let mut out = String::new();
+    for c in stem.chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_alphanumeric() || c == '_' {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').chars().take(32).collect::<String>().trim_end_matches('-').to_string()
+}
+
+/// Status line after `instance_create`.
+pub fn create_summary(name: &str, v: &Value) -> String {
+    let port = v["instance"]["game_port"].as_u64().unwrap_or(0);
+    let mut t = trf("Created '{}' (game port {}).", &[&name, &port]);
+    let all = v["default_plugins"].as_array().cloned().unwrap_or_default();
+    let ok: Vec<String> = all
+        .iter()
+        .filter(|p| p["installed"] == true)
+        .map(|p| format!("{} {}", p["plugin"].as_str().unwrap_or("?"), p["version"].as_str().unwrap_or("")).trim().to_string())
+        .collect();
+    let failed: Vec<&str> = all.iter().filter(|p| p["installed"] != true).filter_map(|p| p["plugin"].as_str()).collect();
+    if !ok.is_empty() {
+        t.push(' ');
+        t.push_str(&trf("Plugins: {}.", &[&ok.join(", ")]));
+    }
+    if !failed.is_empty() {
+        t.push(' ');
+        t.push_str(&trf("Not installed: {} (Modrinth unreachable or no matching version; upload them yourself).", &[&failed.join(", ")]));
+    }
+    t
+}
+
 /// `file_read` puts a note above a file with masked values; the editor shows the file without
 /// it (the hint under the editor says the same). The service also drops it on write.
 pub fn strip_read_note(text: String) -> String {
@@ -207,7 +318,7 @@ pub fn is_config_file(path: &str) -> bool {
         .is_some_and(|(_, x)| CONFIG_EXTS.contains(&x.to_ascii_lowercase().as_str()))
 }
 
-fn fmt_size(bytes: u64) -> String {
+pub fn fmt_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
@@ -403,6 +514,42 @@ mod tests {
         assert_eq!((r[0].name.as_str(), r[0].backups), ("LuckPerms", 2));
         assert_eq!(r[1].backups, 0);
         assert_eq!(r[1].version.as_str(), "(no version)");
+    }
+
+    #[test]
+    fn prop_rows_from_types() {
+        let v = json!({"settable": [
+            {"key": "pvp", "value": "true", "type": "boolean", "effect": "restart", "description": "d"},
+            {"key": "difficulty", "value": "peaceful", "type": "one of: peaceful, easy, normal, hard", "effect": "new_world", "description": "d"},
+            {"key": "view-distance", "value": null, "type": "integer 3..32", "effect": "restart", "description": "d"},
+            {"key": "motd", "value": "hi", "type": "text (single line, max 512 chars)", "effect": "restart", "description": "d"},
+        ]});
+        let r = prop_rows(&v);
+        assert_eq!(r.iter().map(|p| p.kind).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        use slint::Model;
+        assert_eq!(r[1].options.row_count(), 4);
+        assert!(r[1].new_world && !r[0].new_world);
+        assert!(r[2].unset);
+        assert_eq!(r[2].hint.as_str(), "3 – 32");
+        assert_eq!(prop_value(0, "true"), json!(true));
+        assert_eq!(prop_value(2, "12"), json!("12"));
+    }
+
+    #[test]
+    fn jar_names() {
+        assert_eq!(jar_name_from_file("Folia-26.3-26.jar"), "folia-26-3-26");
+        assert_eq!(jar_name_from_file("velocity 4.3.1 (45).jar"), "velocity-4-3-1-45");
+        assert_eq!(jar_name_from_file("-x-.jar"), "x");
+    }
+
+    #[test]
+    fn create_summary_lists_plugins() {
+        let v = json!({"instance": {"game_port": 65001}, "default_plugins": [
+            {"plugin": "luckperms", "installed": true, "version": "5.5"},
+            {"plugin": "freedomchat", "installed": false, "error": "x"},
+        ]});
+        let t = create_summary("a", &v);
+        assert!(t.contains("65001") && t.contains("luckperms 5.5") && t.contains("freedomchat"), "{t}");
     }
 
     #[test]

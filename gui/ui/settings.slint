@@ -1,11 +1,19 @@
-// Settings: a separate, resizable window with its own frame. Pages: Connection, Tokens,
-// Preferences, About.
+// Settings: a separate, resizable window with its own frame. Pages: Connection (0),
+// Tokens (1), Core jars (4), Preferences (2), About (3).
 import { Button, LineEdit, TextEdit, ComboBox, ScrollView, Palette } from "std-widgets.slint";
 import { Theme, AppearanceSync } from "theme.slint";
 
 export struct TokenRow {
     name: string,
     created: string,
+}
+
+export struct CoreJarRow {
+    name: string,
+    // detected server (e.g. Folia 26.3) or the original file name
+    label: string,
+    size: string,
+    imported: string,
 }
 
 component NavItem inherits Rectangle {
@@ -113,6 +121,18 @@ export component SettingsWindow inherits Window {
     callback create-token(string);
     callback revoke-token(string);
 
+    // core jars
+    in property <[CoreJarRow]> core-jars;
+    in property <string> core-message;
+    in property <bool> core-message-error;
+    in property <bool> core-busy;
+    in-out property <string> new-core-name;
+    in-out property <string> core-delete-pending;
+    callback refresh-core-jars();
+    // name ("" = from the file name); the file is chosen in a dialog
+    callback upload-core-jar(string);
+    callback delete-core-jar(string);
+
     // ------------------------------------------------------------ preferences / about
     in-out property <int> appearance;
     in-out property <int> font;
@@ -142,6 +162,14 @@ export component SettingsWindow inherits Window {
                     clicked => {
                         root.page = 1;
                         if (root.connected) { root.refresh-tokens(); }
+                    }
+                }
+                NavItem {
+                    text: @tr("Core jars");
+                    selected: root.page == 4;
+                    clicked => {
+                        root.page = 4;
+                        if (root.connected) { root.refresh-core-jars(); }
                     }
                 }
                 NavItem { text: @tr("Preferences"); selected: root.page == 2; clicked => { root.page = 2; } }
@@ -419,6 +447,91 @@ export component SettingsWindow inherits Window {
             Text {
                 text: root.token-message;
                 color: root.token-message-error ? Theme.error : Theme.muted;
+                wrap: word-wrap;
+            }
+          }
+        }
+
+        // ------------------------------------------------------------ core jars
+        if root.page == 4: ScrollView {
+          horizontal-stretch: 1;
+          VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            alignment: start;
+            Heading { text: @tr("Core jars"); }
+            Hint { text: @tr("Paper, Folia and Velocity server jars that instances are created from. A jar still used by an instance cannot be deleted."); }
+            if !root.connected: Text {
+                text: @tr("Connect first (Connection page).");
+                color: Theme.muted;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    text <=> root.new-core-name;
+                    placeholder-text: @tr("Name, e.g. folia-26-3 (empty = from the file name)");
+                    enabled: root.connected && !root.core-busy;
+                }
+                Button {
+                    text: @tr("Upload jar…");
+                    primary: true;
+                    enabled: root.connected && !root.core-busy;
+                    clicked => { root.upload-core-jar(root.new-core-name); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: @tr("Name"); width: 170px; font-weight: 700; }
+                Text { text: @tr("File"); width: 170px; font-weight: 700; }
+                Text { text: @tr("Size"); width: 70px; font-weight: 700; }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: @tr("Refresh");
+                    enabled: root.connected && !root.core-busy;
+                    clicked => { root.refresh-core-jars(); }
+                }
+            }
+            if root.connected && root.core-jars.length == 0: Text {
+                text: @tr("No core jars yet.");
+                color: Theme.muted;
+            }
+            for j in root.core-jars: HorizontalLayout {
+                padding-top: 3px;
+                padding-bottom: 3px;
+                spacing: 8px;
+                Text { text: j.name; width: 170px; vertical-alignment: center; overflow: elide; }
+                Text { text: j.label; width: 170px; vertical-alignment: center; overflow: elide; color: Theme.muted; }
+                Text { text: j.size; width: 70px; vertical-alignment: center; color: Theme.muted; }
+                if root.core-delete-pending != j.name: Rectangle { horizontal-stretch: 1; }
+                if root.core-delete-pending != j.name: Button {
+                    text: @tr("Delete…");
+                    enabled: root.connected && !root.core-busy;
+                    clicked => { root.core-delete-pending = j.name; }
+                }
+                if root.core-delete-pending == j.name: Text {
+                    text: @tr("Delete this jar?");
+                    color: Theme.error;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+                if root.core-delete-pending == j.name: Button {
+                    text: @tr("Cancel");
+                    clicked => { root.core-delete-pending = ""; }
+                }
+                if root.core-delete-pending == j.name: Button {
+                    text: @tr("Delete");
+                    primary: true;
+                    enabled: !root.core-busy;
+                    clicked => {
+                        root.delete-core-jar(j.name);
+                        root.core-delete-pending = "";
+                    }
+                }
+            }
+            Text {
+                text: root.core-message;
+                color: root.core-message-error ? Theme.error : Theme.muted;
                 wrap: word-wrap;
             }
           }

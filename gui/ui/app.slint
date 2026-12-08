@@ -1,10 +1,10 @@
 // Noto Sans TC (SIL OFL 1.1), compiled into the executable; see assets/README.md.
 import "../../assets/fonts/NotoSansTC-VariableFont_wght.ttf";
-import { Button, LineEdit, CheckBox, ListView, TabWidget, VerticalBox, ScrollView, TextEdit, Palette } from "std-widgets.slint";
+import { Button, LineEdit, CheckBox, ComboBox, ListView, TabWidget, VerticalBox, ScrollView, TextEdit, Palette } from "std-widgets.slint";
 import { Theme, AppearanceSync, WindowCtl } from "theme.slint";
 import { TitleBar } from "title_bar.slint";
 export { Theme, WindowCtl }
-export { SettingsWindow, TokenRow } from "settings.slint";
+export { SettingsWindow, TokenRow, CoreJarRow } from "settings.slint";
 
 export struct InstRow {
     name: string,
@@ -34,6 +34,21 @@ export struct PluginRow {
     file: string,
     // stored previous versions (rollback possible when > 0)
     backups: int,
+}
+
+export struct PropRow {
+    key: string,
+    value: string,
+    // not in the file (server default)
+    unset: bool,
+    // 0 on/off, 1 choice, 2 number, 3 text
+    kind: int,
+    options: [string],
+    // allowed range of a number
+    hint: string,
+    // only applies to a newly generated world
+    new-world: bool,
+    desc: string,
 }
 
 export struct FileRow {
@@ -158,6 +173,28 @@ component ResizeEdge inherits TouchArea {
     }
 }
 
+component DialogFrame inherits Rectangle {
+    in property <length> box-width: 480px;
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: root.box-width;
+        height: body.preferred-height;
+        background: Palette.background;
+        border-radius: 6px;
+        body := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            @children
+        }
+    }
+}
+
+component Warning inherits Text {
+    color: #e05050;
+    wrap: word-wrap;
+}
+
 export component AppWindow inherits Window {
     title: "ABMPT";
     icon: @image-url("../../assets/icons/abmpt-256.png");
@@ -185,6 +222,8 @@ export component AppWindow inherits Window {
     in property <[Chart]> charts;
     in property <[LogLine]> log-lines;
     in property <[LogLine]> transcript;
+    // server (Paper/Folia) or velocity
+    in property <string> d-kind;
     in property <[PluginRow]> plugins;
     in property <bool> plugin-busy;
     in property <bool> action-running;
@@ -205,6 +244,34 @@ export component AppWindow inherits Window {
     in property <string> files-note;
     in property <bool> files-note-error;
 
+    // server.properties tab
+    in property <string> props-for;
+    in property <[PropRow]> props;
+    in property <bool> props-busy;
+    in-out property <bool> props-dirty;
+    in property <string> props-note;
+    in property <bool> props-note-error;
+
+    // dialogs: "" | "create" | "world-reset" | "delete"
+    in-out property <string> dialog;
+    in-out property <string> typed-name;
+    in property <[string]> core-names;
+    in property <[string]> proxies;
+    in property <bool> create-busy;
+    in property <string> create-error;
+    in-out property <string> create-name;
+    in-out property <int> create-core: -1;
+    in-out property <string> create-memory: "2G";
+    in-out property <int> create-proxy: 0;
+    in-out property <bool> create-autostart;
+    in-out property <bool> create-plugins: true;
+    in-out property <bool> reset-whole: true;
+    in-out property <bool> reset-overworld;
+    in-out property <bool> reset-nether;
+    in-out property <bool> reset-end;
+    in-out property <bool> reset-new-seed;
+    in-out property <string> reset-seed;
+
     // confirmation: stop / restart / plugin-remove / plugin-rollback / discard (unsaved edit)
     in-out property <string> confirm-action;
     in-out property <string> confirm-target;
@@ -214,6 +281,9 @@ export component AppWindow inherits Window {
     // Console / Status / Plugins / Config files tab of the detail view
     in-out property <int> detail-tab;
     changed detail-tab => {
+        if (root.detail-tab == 4 && root.props-for != root.selected) {
+            root.load-props();
+        }
         // Runs after the click that changed the tab: a plugin's Config button has already
         // set its folder and listed it.
         if (root.detail-tab == 3 && root.files-for != root.selected && root.files-dir == "") {
@@ -234,6 +304,17 @@ export component AppWindow inherits Window {
     callback load-files();
     callback open-file(string);
     callback save-file();
+    // "file": the open file, "folder": files-dir (empty = the whole instance)
+    callback download(string);
+    callback load-props();
+    callback prop-edited(string, int, string);
+    callback save-props();
+    callback open-create();
+    // name, core jar, memory, proxy ("" = none), autostart, default plugins
+    callback create-instance(string, string, string, string, bool, bool);
+    // dimensions ("" = whole world, else "overworld,nether,end" subset), new seed?, seed
+    callback reset-world(string, bool, string);
+    callback delete-instance();
 
     function do-select(name: string) {
         root.selected = name;
@@ -242,12 +323,19 @@ export component AppWindow inherits Window {
         if (root.detail-tab == 3) {
             root.load-files();
         }
+        if (root.detail-tab == 4) {
+            root.load-props();
+        }
     }
     function ask-discard(select: string, open: string) {
         root.pending-select = select;
         root.pending-open = open;
-        root.confirm-target = root.edit-path;
+        root.confirm-target = root.edit-dirty ? root.edit-path : "server.properties";
         root.confirm-action = "discard";
+    }
+    function open-dialog(d: string) {
+        root.typed-name = "";
+        root.dialog = d;
     }
 
     AppearanceSync { }
@@ -283,7 +371,7 @@ export component AppWindow inherits Window {
                                     if (inst.name == root.selected) {
                                         return;
                                     }
-                                    if (root.edit-dirty) {
+                                    if (root.edit-dirty || root.props-dirty) {
                                         root.ask-discard(inst.name, "");
                                     } else {
                                         root.do-select(inst.name);
@@ -333,6 +421,19 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         wrap: word-wrap;
                     }
+                    HorizontalLayout {
+                        padding: 4px;
+                        alignment: end;
+                        Button {
+                            text: @tr("New instance…");
+                            enabled: root.connected;
+                            clicked => {
+                                root.create-name = "";
+                                root.open-dialog("create");
+                                root.open-create();
+                            }
+                        }
+                    }
                 }
             }
 
@@ -355,6 +456,20 @@ export component AppWindow inherits Window {
                     Button { text: @tr("Start"); enabled: !root.action-running && (root.d-status == "stopped" || root.d-status == "created"); clicked => { root.action("start"); } }
                     Button { text: @tr("Restart"); enabled: !root.action-running && root.d-status == "running"; clicked => { root.confirm-action = "restart"; } }
                     Button { text: @tr("Stop"); enabled: !root.action-running && (root.d-status == "running" || root.d-status == "starting"); clicked => { root.confirm-action = "stop"; } }
+                    if root.d-kind == "server": Button {
+                        text: @tr("Reset world…");
+                        enabled: !root.action-running && (root.d-status == "stopped" || root.d-status == "created");
+                        clicked => {
+                            root.reset-whole = true;
+                            root.reset-overworld = false;
+                            root.reset-nether = false;
+                            root.reset-end = false;
+                            root.reset-new-seed = false;
+                            root.reset-seed = "";
+                            root.open-dialog("world-reset");
+                        }
+                    }
+                    Button { text: @tr("Delete…"); enabled: !root.action-running; clicked => { root.open-dialog("delete"); } }
                 }
                 TabWidget {
                     vertical-stretch: 1;
@@ -523,6 +638,11 @@ export component AppWindow inherits Window {
                                     }
                                     Button { text: @tr("List"); enabled: !root.files-busy; clicked => { root.load-files(); } }
                                 }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    Button { text: @tr("Download file…"); enabled: root.edit-path != ""; clicked => { root.download("file"); } }
+                                    Button { text: @tr("Download folder…"); clicked => { root.download("folder"); } }
+                                }
                                 Rectangle {
                                     vertical-stretch: 1;
                                     border-width: 1px;
@@ -607,6 +727,73 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                    Tab {
+                        title: "server.properties";
+                        if root.d-kind != "server": Text {
+                            text: @tr("A Velocity proxy has no server.properties: edit velocity.toml on the Config files tab.");
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if root.d-kind == "server": VerticalLayout {
+                            spacing: 6px;
+                            padding-top: 4px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.props-note != "" ? root.props-note : @tr("Checked by the service before writing. Settings apply at the next restart; \"new world\" ones only after Reset world.");
+                                    color: root.props-note-error ? #e05050 : Palette.foreground.transparentize(30%);
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+                                Button { text: @tr("Reload"); enabled: !root.props-busy; clicked => { if (root.props-dirty) { root.ask-discard("", ""); } else { root.load-props(); } } }
+                                Button { text: @tr("Save"); primary: true; enabled: root.props-dirty && !root.props-busy; clicked => { root.save-props(); } }
+                            }
+                            ListView {
+                                vertical-stretch: 1;
+                                for p in root.props: HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Text { text: p.key; font-weight: 700; vertical-alignment: center; }
+                                            if p.new-world: Rectangle {
+                                                width: nw.preferred-width + 8px;
+                                                border-radius: 3px;
+                                                background: #c08020;
+                                                nw := Text { text: @tr("new world"); font-size: 10px; color: white; }
+                                            }
+                                            Rectangle { }
+                                        }
+                                        Text { text: p.desc; font-size: 11px; wrap: word-wrap; color: Palette.foreground.transparentize(35%); }
+                                    }
+                                    VerticalLayout {
+                                        width: 220px;
+                                        alignment: center;
+                                        if p.kind == 0: CheckBox {
+                                            text: p.unset ? @tr("(default)") : "";
+                                            checked: p.value == "true";
+                                            toggled => { root.prop-edited(p.key, p.kind, self.checked ? "true" : "false"); }
+                                        }
+                                        if p.kind == 1: ComboBox {
+                                            model: p.options;
+                                            current-value: p.value;
+                                            selected(v) => { root.prop-edited(p.key, p.kind, v); }
+                                        }
+                                        if p.kind >= 2: LineEdit {
+                                            text: p.value;
+                                            placeholder-text: p.unset ? @tr("(server default)") : p.hint;
+                                            edited(t) => { root.prop-edited(p.key, p.kind, t); }
+                                        }
+                                        if p.kind == 2 && p.hint != "": Text { text: p.hint; font-size: 10px; color: Palette.foreground.transparentize(40%); }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -668,10 +855,13 @@ export component AppWindow inherits Window {
                                 root.plugin-op("rollback", root.confirm-target);
                             } else if (root.confirm-action == "discard") {
                                 root.edit-dirty = false;
+                                root.props-dirty = false;
                                 if (root.pending-select != "") {
                                     root.do-select(root.pending-select);
-                                } else {
+                                } else if (root.pending-open != "") {
                                     root.open-file(root.pending-open);
+                                } else {
+                                    root.load-props();
                                 }
                                 root.pending-select = "";
                                 root.pending-open = "";
@@ -679,6 +869,120 @@ export component AppWindow inherits Window {
                             root.confirm-action = "";
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- create instance
+    if root.dialog == "create": DialogFrame {
+        box-width: 520px;
+        Text { text: @tr("New instance"); font-size: 16px; font-weight: 700; }
+        GridLayout {
+            spacing: 8px;
+            Row {
+                Text { text: @tr("Name"); vertical-alignment: center; }
+                LineEdit { text <=> root.create-name; placeholder-text: @tr("a-z, 0-9, - and _ (up to 32)"); }
+            }
+            Row {
+                Text { text: @tr("Core jar"); vertical-alignment: center; }
+                ComboBox { model: root.core-names; current-index <=> root.create-core; }
+            }
+            Row {
+                Text { text: @tr("Memory"); vertical-alignment: center; }
+                LineEdit { text <=> root.create-memory; placeholder-text: "2G, 1536M"; }
+            }
+            Row {
+                Text { text: @tr("Behind proxy"); vertical-alignment: center; }
+                ComboBox { model: root.proxies; current-index <=> root.create-proxy; }
+            }
+        }
+        CheckBox { text: @tr("Install the default plugins from Modrinth"); checked <=> root.create-plugins; }
+        CheckBox { text: @tr("Start automatically with the service"); checked <=> root.create-autostart; }
+        if root.core-names.length == 0: Warning { text: @tr("No core jar yet: add one in Settings → Core jars."); }
+        if root.create-error != "": Warning { text: root.create-error; }
+        Text {
+            text: root.create-busy ? @tr("Creating… (downloading plugins can take a while)") : @tr("The instance is created stopped. A proxy's backend needs the proxy restarted to be listed.");
+            wrap: word-wrap;
+            font-size: 11px;
+            color: Palette.foreground.transparentize(30%);
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button { text: @tr("Cancel"); enabled: !root.create-busy; clicked => { root.dialog = ""; } }
+            Button {
+                text: @tr("Create");
+                primary: true;
+                enabled: !root.create-busy && root.create-name != "" && root.create-core >= 0 && root.create-memory != "";
+                clicked => {
+                    root.create-instance(root.create-name, root.core-names[root.create-core], root.create-memory,
+                        root.create-proxy > 0 ? root.proxies[root.create-proxy] : "", root.create-autostart, root.create-plugins);
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- reset world
+    if root.dialog == "world-reset": DialogFrame {
+        Text { text: @tr("Reset the world of '{}'", root.selected); font-size: 16px; font-weight: 700; }
+        Warning { text: @tr("The world is deleted permanently, without a backup. This cannot be undone. A new world is generated at the next start."); }
+        CheckBox { text: @tr("Whole world (all dimensions, level.dat, player data)"); checked <=> root.reset-whole; }
+        if !root.reset-whole: HorizontalLayout {
+            spacing: 12px;
+            padding-left: 24px;
+            CheckBox { text: @tr("Overworld"); checked <=> root.reset-overworld; }
+            CheckBox { text: @tr("Nether"); checked <=> root.reset-nether; }
+            CheckBox { text: @tr("End"); checked <=> root.reset-end; }
+        }
+        if !root.reset-whole: Text {
+            text: @tr("Only the chosen dimensions are deleted; they regenerate with the same seed.");
+            wrap: word-wrap;
+            font-size: 11px;
+            color: Palette.foreground.transparentize(30%);
+        }
+        if root.reset-whole: HorizontalLayout {
+            spacing: 8px;
+            CheckBox { text: @tr("New seed"); checked <=> root.reset-new-seed; }
+            LineEdit { enabled: root.reset-new-seed; text <=> root.reset-seed; placeholder-text: @tr("empty = random"); }
+        }
+        Text { text: @tr("Type the instance name '{}' to confirm:", root.selected); wrap: word-wrap; }
+        LineEdit { text <=> root.typed-name; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button { text: @tr("Cancel"); clicked => { root.dialog = ""; } }
+            Button {
+                text: @tr("Reset world");
+                primary: true;
+                enabled: root.typed-name == root.selected && (root.reset-whole || root.reset-overworld || root.reset-nether || root.reset-end);
+                clicked => {
+                    root.reset-world(
+                        root.reset-whole ? "" : ((root.reset-overworld ? "overworld," : "") + (root.reset-nether ? "nether," : "") + (root.reset-end ? "end" : "")),
+                        root.reset-whole && root.reset-new-seed, root.reset-seed);
+                    root.dialog = "";
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- delete instance
+    if root.dialog == "delete": DialogFrame {
+        Text { text: @tr("Delete '{}'", root.selected); font-size: 16px; font-weight: 700; }
+        Warning { text: @tr("The instance and all its data (world, plugins, configs, logs, backups) are deleted permanently. This cannot be undone. A running instance is stopped first; a proxy that still has backends is refused."); }
+        Text { text: @tr("Type the instance name '{}' to confirm:", root.selected); wrap: word-wrap; }
+        LineEdit { text <=> root.typed-name; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button { text: @tr("Cancel"); clicked => { root.dialog = ""; } }
+            Button {
+                text: @tr("Delete");
+                primary: true;
+                enabled: root.typed-name == root.selected;
+                clicked => {
+                    root.delete-instance();
+                    root.dialog = "";
                 }
             }
         }

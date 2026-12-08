@@ -25,10 +25,11 @@ use russh::{
 };
 use serde_json::Value;
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 
 const SUBSYSTEM: &str = "abmpt-mcp";
 const UPLOAD_SUBSYSTEM: &str = "abmpt-upload";
+const DOWNLOAD_SUBSYSTEM: &str = "abmpt-download";
 const SSH_USER: &str = "abmpt";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_PRIVATE_FILE: u64 = 64 * 1024;
@@ -343,6 +344,49 @@ impl Handle {
         match v["error"].as_str() {
             Some(e) => Err(e.to_string()),
             None => Ok(v),
+        }
+    }
+
+    /// Fetch a staged download (from `file_download`) over an `abmpt-download` channel into
+    /// `dest`. Written to `<dest>.part` first and renamed when every byte arrived.
+    /// Returns the size.
+    pub async fn download(&self, id: &str, dest: &Path) -> Result<u64, String> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+        let ch = self.ssh.channel_open_session().await.map_err(|e| e.to_string())?;
+        ch.request_subsystem(true, DOWNLOAD_SUBSYSTEM).await.map_err(|e| e.to_string())?;
+        let mut r = tokio::io::BufReader::new(ch.into_stream());
+        let req = serde_json::json!({"download_id": id}).to_string() + "\n";
+        r.get_mut().write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
+        let mut line = Vec::new();
+        (&mut r).take(64 * 1024).read_until(b'\n', &mut line).await.map_err(|e| e.to_string())?;
+        let head: Value = serde_json::from_slice(&line).map_err(|_| tr("no reply from the service").to_string())?;
+        if let Some(e) = head["error"].as_str() {
+            return Err(e.to_string());
+        }
+        let size = head["size"].as_u64().ok_or_else(|| tr("no reply from the service").to_string())?;
+        let mut part = dest.as_os_str().to_owned();
+        part.push(".part");
+        let part = PathBuf::from(part);
+        let copied = async {
+            let mut f = tokio::fs::File::create(&part).await?;
+            let n = tokio::io::copy(&mut (&mut r).take(size), &mut f).await?;
+            f.flush().await?;
+            Ok::<u64, std::io::Error>(n)
+        }
+        .await;
+        match copied {
+            Ok(n) if n == size => {
+                tokio::fs::rename(&part, dest).await.map_err(|e| format!("{}: {e}", dest.display()))?;
+                Ok(size)
+            }
+            Ok(n) => {
+                let _ = tokio::fs::remove_file(&part).await;
+                Err(trf("download interrupted: got {} of {} bytes", &[&n, &size]))
+            }
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&part).await;
+                Err(format!("{}: {e}", part.display()))
+            }
         }
     }
 

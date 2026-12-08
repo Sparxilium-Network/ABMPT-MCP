@@ -285,6 +285,33 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
         let _ = t.send(Cmd::TokenRevoke(name.to_string()));
     });
 
+    let t = ctx.tx.clone();
+    sw.on_refresh_core_jars(move || {
+        let _ = t.send(Cmd::CoreJars);
+    });
+    let (t, w) = (ctx.tx.clone(), sw.as_weak());
+    sw.on_upload_core_jar(move |name| {
+        let sw = w.unwrap();
+        #[cfg(feature = "capture")]
+        let picked = std::env::var_os("ABMPT_GUI_CAPTURE_CORE").map(std::path::PathBuf::from);
+        #[cfg(not(feature = "capture"))]
+        let picked = rfd::FileDialog::new()
+            .set_title(tr("Upload a core jar"))
+            .add_filter("Server jar (.jar)", &["jar"])
+            .pick_file();
+        let Some(path) = picked else { return };
+        let mut name = name.trim().to_string();
+        if name.is_empty() {
+            name = crate::view::jar_name_from_file(&path.file_name().unwrap_or_default().to_string_lossy());
+        }
+        sw.set_new_core_name(name.clone().into());
+        let _ = t.send(Cmd::CoreJarUpload(path, name));
+    });
+    let t = ctx.tx.clone();
+    sw.on_delete_core_jar(move |name| {
+        let _ = t.send(Cmd::CoreJarDelete(name.to_string()));
+    });
+
     let (c, w) = (ctx.clone(), sw.as_weak());
     sw.on_prefs_changed(move || {
         let (Some(sw), Some(ui)) = (w.upgrade(), c.ui.upgrade()) else { return };

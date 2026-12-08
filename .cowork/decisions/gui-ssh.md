@@ -73,3 +73,23 @@
 - 稽核：`upload`、`plugin_deploy`、`plugin_rollback`、`plugin_remove`、`file_list`、`file_read`、`file_write` 都記為 `ssh:gui-tester@pc`；輪詢的 `plugin_list` 沒有紀錄。
 - AI 端：以 HTTPS token 對 LuckPerms config.yml 做 `file_read` → 原樣 `file_write`，修正後回「unchanged」。
 - 未驗證：手動操作（真的按按鈕、檔案對話框、在 TextEdit 打字）、Velocity 代理上的插件上傳、大檔（接近 512 MB）上傳。
+
+## 實例管理、核心 jar、下載、server.properties 表單（2026-12-08）
+使用者問「有深色模式嗎／重置世界 等功能有在gui內嗎」。深色模式已有（偏好設定的外觀）。其餘 GUI 缺的功能列出後，使用者全選：重置世界、建立／刪除實例、核心 jar 管理與下載檔案、server.properties 表單。重置世界的備份選擇「照現在，不備份」：與 `world_reset` 現況相同，不另做備份，保護靠確認視窗要輸入實例名稱（刪除實例也一樣）。
+
+### 做法
+- 服務：`src/ssh.rs` 新增 `abmpt-download` 子系統（一行 `{"download_id"}` → 一行標頭 `{"filename","size","sha256","kind"}` + 內容），取 `file_download` 產生的同一份暫存檔；上傳與下載合計每條連線最多 2 個（`MAX_TRANSFERS`）。稽核動作 `download`。
+- GUI：列表下方「新增實例…」對話框；標題右側「重置世界…」（Paper／Folia、停止時）與「刪除…」；設定檔分頁加「下載檔案…」「下載資料夾…」；新分頁 server.properties 表單（依 `properties_get` 的型別產生欄位，只送改過的值，成功後重新讀取）；設定視窗新增「核心 jar」頁（上傳、刪除）。都不重啟實例。
+
+### 實測發現與修正
+- 資料夾下載測 `config` 失敗：實例從未啟動時沒有這個資料夾（服務回「'config' not found」，屬正常）。capture 改下載 `plugins`。
+- Fluent ComboBox 警告「current-value was set to "" which is not in model」：一是未設定的列舉欄位（如 `gamemode`）值為空字串，改成把目前值補進選項；二是對話框同時綁 `current-index` 與 `current-value`，改成只綁 index，名稱用 `model[index]`。
+- 儲存 server.properties 後表單仍顯示舊值（capture 沒打字才看得出來），改成儲存成功就重新讀取，保留儲存結果的訊息。
+- 實例列表為空時「新增實例…」浮在中間：把空白提示移到按鈕上方。
+- 核心 jar 的 `label` 取自 MANIFEST，Paperclip jar 沒有 Implementation-Title，只剩 `io.papermc.paperclip.Main`；GUI 改顯示原始檔名（服務端未改）。
+
+### 驗證（本機 Docker，乾淨的 volume，TLS 與 SSH 開啟）
+- 服務 `cargo test` 53 項（`upload_over_ssh_next_to_mcp` 加上不存在的 `download_id`），clippy 無警告。GUI 測試 22 項，clippy（含 capture）無警告；翻譯無缺漏。
+- capture（`ABMPT_GUI_CAPTURE_ADMIN`、`_ADMIN_CORE`、`_CORE`、`_DOWNLOAD`）跑三輪：設定視窗上傳 Folia 26.3 並匯入；建立實例（預設插件 FreedomChat、LuckPerms）；`view-distance=99` 被拒並顯示原因、`motd`／`difficulty=hard`／`view-distance=12` 存成功且重新讀取後顯示新值；重置世界（整個、部分維度的對話框，seed 12345）；下載 `server.properties`（295 B）與 `plugins` 資料夾（zip 內兩個 jar）；刪除實例。
+- 稽核：`core_jar_import`、`upload`、`instance_create`、`properties_get`、`properties_set`（失敗與成功各一）、`world_reset`、`file_download`、`download`、`instance_delete` 都記為 `ssh:gui-tester@pc`。
+- 未驗證：手動操作（真的按按鈕、檔案與存檔對話框）、建立時選代理、Velocity 實例的 server.properties 分頁提示、核心 jar 刪除（只截了確認畫面）、英文介面與深色外觀下的新畫面。

@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`028e30a`
+> 最後修改：2026-12-08 ｜ 基於 commit：`945462a`
 
 服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
@@ -57,6 +57,7 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 - `file_download` 的回傳會直接附上這行指令（`<主機>` 要換成實際位址）。
 - 只有一個一般檔案時原樣下載；**超過一個路徑，或路徑是資料夾，就打包成 zip**，zip 內的路徑相對於實例資料夾，檔名為 `<實例>-<時間>.zip`。
 - 下載暫存在 `data/downloads/`，**24 小時後清除**；期間可以重複下載。回應標頭 `X-Content-SHA256` 可用來核對。
+- 桌面 GUI 不用 token，改走 SSH 的 `abmpt-download` 子系統取回同一份暫存檔，見 [PROJECT-DEV.md](PROJECT-DEV.md)。
 
 ## 服務資訊
 

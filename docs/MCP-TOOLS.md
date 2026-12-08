@@ -1,8 +1,8 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`945462a`
+> 最後修改：2026-12-08 ｜ 基於 commit：`cde40cb`
 
-服務在 `https://<主機>:3307/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
+服務在 `https://<主機>:3301/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
 相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。桌面 GUI 透過 SSH 呼叫同一組工具，另外多了 token 管理工具（見[最後一節](#token-管理只限桌面-gui)），見 [GUI.md](GUI.md)。
 
@@ -38,7 +38,7 @@ jar 檔不經過工具參數，而是另外用 HTTP PUT 上傳，需要同一組
 
 ```sh
 curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
-  --upload-file MyPlugin.jar "https://<主機>:3307/upload?filename=MyPlugin.jar"
+  --upload-file MyPlugin.jar "https://<主機>:3301/upload?filename=MyPlugin.jar"
 ```
 
 - 回傳 `upload_id`、大小、SHA-256；如果是插件，也會附上 `plugin.yml`（或 `velocity-plugin.json`）裡的名稱與版本。
@@ -51,7 +51,7 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
 AI 要把實例裡的檔案（log、設定檔、crash report、世界等）拿回自己的電腦時，先呼叫 `file_download` 打包，再用同一組 token 下載：
 
 ```sh
-curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261128-085519.zip "https://<主機>:3307/download/<download_id>"
+curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261128-085519.zip "https://<主機>:3301/download/<download_id>"
 ```
 
 - `file_download` 的回傳會直接附上這行指令（`<主機>` 要換成實際位址）。

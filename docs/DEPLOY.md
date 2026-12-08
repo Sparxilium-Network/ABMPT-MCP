@@ -1,11 +1,11 @@
 # 部署與維運
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`7c9b2a9`
+> 最後修改：2026-12-08 ｜ 基於 commit：`cde40cb`
 
 ## 前置需求
 
 - Linux 主機，已安裝 Docker Engine 與 Compose plugin。
-- 防火牆對區網開放 TCP 3307（MCP）與 TCP 65000–65100（遊戲埠）。啟用桌面 GUI 時另外開放 TCP 3308（SSH，可在 setup.sh 改）。RCON 只在容器內使用，不需要也不應開放。
+- 防火牆對區網開放 TCP 3301（MCP，可在 setup.sh 改）與 TCP 65000–65100（遊戲埠）。啟用桌面 GUI 時另外開放 TCP 3302（SSH，可在 setup.sh 改）。RCON 只在容器內使用，不需要也不應開放。
 - 容器需要能連外網：Paper／Folia 第一次開機時會下載 Mojang 伺服器檔。
 
 ## 安裝
@@ -21,11 +21,12 @@ sudo ./setup.sh
 1. **Minecraft EULA**：說明本程式建立的每一台實例都會**自動接受 [EULA](https://aka.ms/MinecraftEULA)**，必須選「I agree」（文字模式輸入 `yes`）才會繼續。同意的時間與帳號會記錄在 `.env`。
 2. **網路**：
    - 選擇埠要發佈在哪個主機位址。預設是偵測到的區網 IP。
+   - 輸入 MCP 埠（預設 3301）。埠號不能落在遊戲埠範圍，也不能和 SSH 埠相同；已經被其他程式或容器佔用時會說明是誰佔用，並要求重新輸入。
    - 選擇連線方式：HTTPS（預設，自簽 CA）或純 HTTP（見下方[純 HTTP 模式](#純-http-模式)）。選純 HTTP 時要再確認一次。
    - 輸入主機名稱，也就是 AI 用戶端連線時使用的 IP 或主機名稱。用其他名稱連線會被拒絕；HTTPS 模式下也是憑證上的名稱。`localhost` 與 `127.0.0.1` 會自動加入。
 3. **開機自動啟動**：若 Docker 服務還沒有設為開機啟動，會詢問是否執行 `systemctl enable docker`。
 4. **主機存取權限**：從清單勾選哪些主機使用者可以不用 root 開啟 `instances/`、`jars/`、`backups/`，分成唯讀與讀寫兩種，見下方[主機使用者存取](#主機使用者存取)。
-5. **桌面 GUI（SSH）**：是否允許桌面 GUI 透過 SSH 連線（預設否）。選是時輸入 SSH 埠（預設 3308），再從清單勾選管理金鑰，見下方[桌面 GUI](#桌面-gui)。選否或沒有勾選任何金鑰時，這個功能不啟用，埠也不開。
+5. **桌面 GUI（SSH）**：是否允許桌面 GUI 透過 SSH 連線（預設否）。選是時輸入 SSH 埠（預設 3302，同樣會檢查是否被佔用），再從清單勾選管理金鑰，見下方[桌面 GUI](#桌面-gui)。選否或沒有勾選任何金鑰時，這個功能不啟用，埠也不開。
 6. **擁有者與權限**：`data/` 改為 uid 10001 所有、權限 700，再依第 4 步設定 ACL。
 
 接著腳本會建置並啟動容器，等待 `/healthz` 就緒，把 CA 憑證複製到 `deploy/ca.crt`（只有 HTTPS 模式），啟用 GUI 時印出 SSH 伺服器指紋（`server fingerprint SHA256:…`，GUI 第一次連線時要比對），最後可以直接為各個 AI 建立 token。每建立一個 token，腳本會印出可以直接貼上的 MCP 設定，例如貼進 Claude Code `.mcp.json` 的 `mcpServers`：
@@ -33,7 +34,7 @@ sudo ./setup.sh
 ```json
 "abmpt": {
   "type": "http",
-  "url": "https://192.168.75.206:3307/mcp",
+  "url": "https://192.168.75.206:3301/mcp",
   "headers": {
     "Authorization": "Bearer abmpt_…"
   }
@@ -74,9 +75,12 @@ sudo ./setup.sh upgrade
 - 保留所有設定
 - 將 `.env` 升級到新版格式（若有需要）
 - 修正權限
+- 檢查 MCP 埠、SSH 埠（啟用 GUI 時）與遊戲埠是否被其他程式或容器佔用；被佔用時停止並說明，不會停掉正在執行的服務
 - 重新建置並重啟容器
 - 服務通過健康檢查後，刪除 ABMPT 自己的舊映像（見下方「舊映像與建置快取」）
 - 列出磁碟用量，並詢問是否清除建置快取（`upgrade` 不讀輸入時一律不清）
+
+> **預設埠變更（`.env` 格式 5）：** MCP 埠從 3307 改為 3301，SSH 埠從 3308 改為 3302。舊版安裝升級時會一起改：MCP 一律改成 3301；SSH 埠只有還是舊預設 3308 時才改，自訂過的不動。升級後所有 AI 用戶端的網址要改成 `:3301`，桌面 GUI 的連線設定改成 3302，防火牆規則也要跟著改。腳本升級時會顯示提醒。
 
 在已安裝的主機上直接執行 `sudo ./setup.sh` 時，第一個問題可以選 Upgrade 或 Setup（修改設定）。
 
@@ -96,8 +100,9 @@ sudo ./setup.sh upgrade
 
 | 變數 | 預設 | 說明 |
 |---|---|---|
-| `ABMPT_CONFIG_VERSION` | `4` | 檔案格式版本，由 setup.sh 管理 |
-| `ABMPT_BIND_IP` | `0.0.0.0` | 發佈 3307 與遊戲埠的主機位址 |
+| `ABMPT_CONFIG_VERSION` | `5` | 檔案格式版本，由 setup.sh 管理 |
+| `ABMPT_BIND_IP` | `0.0.0.0` | 發佈 MCP 埠與遊戲埠的主機位址 |
+| `ABMPT_MCP_PORT` | `3301` | MCP 埠。容器內也聽同一個埠，服務說明中的網址才會正確 |
 | `ABMPT_TLS` | `on` | `on`＝HTTPS（自簽 CA）；`off`＝純 HTTP，未加密 |
 | `ABMPT_TLS_SANS` | `localhost,127.0.0.1` | 允許連線使用的 IP／主機名稱；HTTPS 模式下也寫進伺服器憑證 |
 | `ABMPT_EULA_ACCEPTED` | `false` | 操作者已同意 EULA。不是 `true` 時，建立實例會被拒絕 |
@@ -109,7 +114,7 @@ sudo ./setup.sh upgrade
 | `ABMPT_AUTOSTART_DELAY_SECS` | `5` | 自動啟動時，各實例之間的間隔 |
 | `ABMPT_MAX_UPLOAD_MB` | `512` | 單一上傳檔案的大小上限 |
 | `ABMPT_SSH` | `off` | `on`＝讓桌面 GUI 透過 SSH 連線。由 setup.sh 第 5 步設定 |
-| `ABMPT_SSH_PORT` | `3308` | GUI 的 SSH 埠，發佈在 `ABMPT_BIND_IP` 上 |
+| `ABMPT_SSH_PORT` | `3302` | GUI 的 SSH 埠，發佈在 `ABMPT_BIND_IP` 上 |
 | `COMPOSE_FILE` | `docker-compose.yml` | 啟用 GUI 時為 `docker-compose.yml:docker-compose.ssh.yml`，後者才會發佈 SSH 埠。由 setup.sh 管理 |
 | `COMPOSE_PATH_SEPARATOR` | `:` | `COMPOSE_FILE` 的分隔字元，固定為 `:` |
 
@@ -148,7 +153,7 @@ docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 t
 
 ## 純 HTTP 模式
 
-`ABMPT_TLS=off` 時，服務改用 `http://<主機>:3307`，不產生也不使用任何憑證，用戶端不需要信任 CA。
+`ABMPT_TLS=off` 時，服務改用 `http://<主機>:3301`，不產生也不使用任何憑證，用戶端不需要信任 CA。
 
 > **代價：** token、上傳的 jar、讀寫的設定檔內容（包括 AI 寫入的資料庫密碼）都以明文在網路上傳送。同一網段的人可以側錄 token，拿到之後就能完全控制測試伺服器。只應在受信任的開發用網路中使用。
 

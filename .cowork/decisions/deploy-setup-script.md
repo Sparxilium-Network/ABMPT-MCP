@@ -45,3 +45,16 @@
 - 綁定位址選單只顯示說明，因此說明改為含 IP（whiptail 原本另有標籤欄）。
 - 結束代碼：`gum confirm` 1 為否、130（Ctrl+C）中止；其他提問非 0 一律中止。gum 0.14 的 Esc 不會結束 choose／confirm，2.0 會回 1，因此只把 Ctrl+C 寫進說明。
 - 建置快取詢問與 token 區段仍強制文字模式（使用者要求輸入 y；token 名稱逐行輸入、明文留在畫面上）。
+
+## 預設埠改為 3301／3302，埠可自訂並檢查佔用（2026-12-08，分支 `feat/default-ports`）
+緣起：使用者在 .206 選 Setup 後 `compose up` 失敗：`Bind for 0.0.0.0:3308 failed: port is already allocated`，另一個容器在所有介面佔用 3308（ABMPT 只綁 `192.168.75.206:3308`，但 `0.0.0.0` 涵蓋該位址）。舊容器已被 `--force-recreate` 移除，服務停擺。使用者指示「預設port改為mcp3301 ssh3302」，並決定：
+- 既有安裝一起改成 3301／3302（不保留 3307）；SSH 只在仍是舊預設 3308 時改，自訂值不動。
+- MCP 埠可自訂，MCP／SSH 輸入時與啟動前都檢查佔用。
+- 需求書 `mcp-server-requirements.md` 的 3307 一併改成 3301。
+
+做法：
+- `.env` 格式 5：新增 `ABMPT_MCP_PORT=3301`；升級步驟 4→5 寫入 3301、把 SSH 3308 改成 3302，並以 `warn` 提醒更新 AI 用戶端網址與 GUI 連線設定。
+- compose 以 `ABMPT_LISTEN: 0.0.0.0:${ABMPT_MCP_PORT}`、SSH 疊加檔以 `ABMPT_SSH_LISTEN` 讓容器內也聽同一個埠（1:1 發佈）。服務說明中的上傳／下載網址改用 `cfg.listen.port()`，不再寫死 3307。Dockerfile 與 Rust 預設改成 3301／3302；GUI 預設 SSH 埠改成 3302（已存的連線設定不變）。
+- `port_holder LO HI BIND`：先查 `docker ps` 其他容器的 `:PORT->`（Docker 停用 userland proxy 時 ss 看不到），再查 `ss -ltnpH`；監聽位址是 BIND、`0.0.0.0`、`*`、`[::]`，或 BIND 為 `0.0.0.0` 時才算衝突。`docker port abmpt` 目前發佈的埠不算（重建時會先釋放）。
+- `ask_port`：第 2 步 MCP 埠、第 5 步 SSH 埠；範圍 1–65535、不在遊戲埠、MCP 與 SSH 不同、未被佔用。
+- `check_ports`：`migrate_project` 與 `compose up` 之前檢查 MCP、SSH（開啟時）與遊戲埠，佔用就 `fail` 並說明「The service was not touched」，避免這次舊容器被移除後才失敗的情形。

@@ -65,3 +65,9 @@ whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單�
 使用者在主機上選 Setup，Host access 步驟出現 `gum: error: unknown flag --selected muti-misc-hl` 並中止。原因：checklist 在 `$(IFS=,; …)` 裡用未加引號的 `${pre[0]+--selected "…"}`，以逗號為 IFS 時旗標與值不會被空白拆開，變成同一個參數。之前的 tmux 測試是全新安裝，清單沒有預選項目，所以沒測到。
 修正：`--selected` 與逗號串接的值先放進陣列再展開；`choose` 也改成同樣寫法。
 驗證：Debian 13（gum 0.14.4）與 Debian 12（gum 2.0.2）以既有安裝（readers alice,bob、writers bob）選 Setup，兩份清單都正確預選，取消 bob 後寫入 `ABMPT_HOST_READERS=alice`；替身測試 104 項全部通過。
+
+## 預設埠 3301／3302 與佔用檢查（2026-12-08，分支 `feat/default-ports`）
+- 替身測試加上 `ss`、`docker ps` 替身，新增情境：格式 4 的 `.env`（3308）升級成 5、MCP 3301、SSH 3302 並顯示提醒；自訂 SSH 4000 保留；MCP 埠被 mysqld 佔用時 upgrade 失敗且沒有呼叫 stop／compose up；其他位址的監聽不算；SSH 埠被其他容器發佈時指出容器名稱；遊戲埠被佔用；Setup 輸入被佔用的 3301 與遊戲埠範圍內的 65010 被拒、改用 3311 後健康檢查走 3311。既有情境改成多一個 MCP 埠答案、檢查 3301／3302。共 124 項全部通過。
+- 真實 Linux：`ss -ltnpH` 的輸出格式（`0.0.0.0:3301`、雙協定為 `*:65050`、`users:(("python3",…))`）符合解析方式；`docker port` 與 `docker ps --format '{{.Names}} {{.Ports}}'` 的格式以 busybox 容器確認。
+- `docker compose config`（測試用 `.env`：MCP 3311、SSH 3312）：`ABMPT_LISTEN=0.0.0.0:3311`、`ABMPT_SSH_LISTEN=0.0.0.0:3312`，兩者都 1:1 發佈在綁定位址。
+- 未測：真實主機（.206 由使用者執行）；實際啟動容器確認服務聽 3301。

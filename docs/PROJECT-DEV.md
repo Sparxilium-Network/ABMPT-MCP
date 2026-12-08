@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`28170aa`
+> 最後修改：2026-12-08 ｜ 基於 commit：`cde40cb`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -9,12 +9,12 @@
 單一 Docker 容器，內含一個 Rust 執行檔 `abmpt`：
 
 ```
-AI 用戶端 ──HTTPS:3307──► axum   （ABMPT_TLS=off 時為純 HTTP）
+AI 用戶端 ──HTTPS:3301──► axum   （ABMPT_TLS=off 時為純 HTTP）
                            ├─ /healthz           （不需驗證）
                            ├─ /mcp    Streamable HTTP MCP（rmcp）  ┐
                            ├─ PUT /upload  jar 上傳                  │ Bearer token
                            └─ GET /download/{id}  下載暫存檔          ┘ 中介層驗證
-abmpt-gui（桌面）──SSH:3308──► russh，子系統 abmpt-mcp：MCP（同一組工具 + token_*，身分 ssh:<金鑰註解>）
+abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP（同一組工具 + token_*，身分 ssh:<金鑰註解>）
                                     子系統 abmpt-upload：jar 上傳（同 PUT /upload）
                                     子系統 abmpt-download：取回 file_download 的暫存檔（同 GET /download）
                                     │

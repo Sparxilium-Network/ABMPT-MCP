@@ -1,6 +1,6 @@
 # 設定 AI 用戶端
 
-> 最後修改：2026-12-02 ｜ 基於 commit：`9f6fcab`
+> 最後修改：2026-12-08 ｜ 基於 commit：`cde40cb`
 
 以下以 `192.168.75.206` 為主機位址，並以 HTTPS 模式為例。
 
@@ -36,7 +36,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 ## Claude Code
 
 ```sh
-claude mcp add --transport http abmpt https://192.168.75.206:3307/mcp \
+claude mcp add --transport http abmpt https://192.168.75.206:3301/mcp \
   --header 'Authorization: Bearer ${ABMPT_TOKEN}'
 ```
 
@@ -47,7 +47,7 @@ claude mcp add --transport http abmpt https://192.168.75.206:3307/mcp \
   "mcpServers": {
     "abmpt": {
       "type": "http",
-      "url": "https://192.168.75.206:3307/mcp",
+      "url": "https://192.168.75.206:3301/mcp",
       "headers": { "Authorization": "Bearer ${ABMPT_TOKEN}" }
     }
   }
@@ -62,7 +62,7 @@ claude mcp add --transport http abmpt https://192.168.75.206:3307/mcp \
 
 ```toml
 [mcp_servers.abmpt]
-url = "https://192.168.75.206:3307/mcp"
+url = "https://192.168.75.206:3301/mcp"
 bearer_token_env_var = "ABMPT_TOKEN"
 tool_timeout_sec = 900
 ```
@@ -75,7 +75,7 @@ tool_timeout_sec = 900
 {
   "mcpServers": {
     "abmpt": {
-      "httpUrl": "https://192.168.75.206:3307/mcp",
+      "httpUrl": "https://192.168.75.206:3301/mcp",
       "headers": { "Authorization": "Bearer $ABMPT_TOKEN" },
       "timeout": 900000
     }
@@ -93,7 +93,7 @@ MCP 工具參數無法承載大型檔案，因此 jar 檔要先用 HTTP PUT 上�
 curl --fail --cacert ca.crt \
   -H "Authorization: Bearer $ABMPT_TOKEN" \
   --upload-file LuckPerms-Bukkit-5.4.jar \
-  "https://192.168.75.206:3307/upload?filename=LuckPerms-Bukkit-5.4.jar"
+  "https://192.168.75.206:3301/upload?filename=LuckPerms-Bukkit-5.4.jar"
 ```
 
 已把 CA 加入系統信任時，可以省略 `--cacert`。Windows 內建的 curl（Schannel）可能回報「revocation status is unknown」，因為自簽 CA 沒有撤銷清單，加上 `--ssl-no-revoke` 即可。回傳的 JSON 含 `upload_id`（24 小時內有效），之後交給 `core_jar_import`（伺服器核心）或 `plugin_deploy`（插件）使用。所有工具的說明見 [MCP-TOOLS.md](MCP-TOOLS.md)。
@@ -103,5 +103,5 @@ curl --fail --cacert ca.crt \
 反方向也一樣：AI 呼叫 `file_download` 指定實例內的路徑，回傳 `download_id` 與下載指令，再用 HTTP GET 取回（多個檔案或資料夾會是 zip，24 小時內有效）：
 
 ```sh
-curl --fail --cacert ca.crt   -H "Authorization: Bearer $ABMPT_TOKEN"   -o latest.log "https://192.168.75.206:3307/download/<download_id>"
+curl --fail --cacert ca.crt   -H "Authorization: Bearer $ABMPT_TOKEN"   -o latest.log "https://192.168.75.206:3301/download/<download_id>"
 ```

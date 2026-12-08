@@ -28,8 +28,6 @@ pub struct Settings {
     pub language: String,
     /// Main window as last closed, in logical pixels.
     pub window: Option<WindowSize>,
-    /// Settings window as last closed.
-    pub settings_window: Option<WindowSize>,
     pub follow_log: bool,
     pub hide_rcon: bool,
 }
@@ -45,7 +43,6 @@ impl Default for Settings {
             font: "noto".into(),
             language: "system".into(),
             window: None,
-            settings_window: None,
             follow_log: true,
             hide_rcon: true,
         }
@@ -79,7 +76,6 @@ pub struct WindowSize {
 
 impl WindowSize {
     pub const MAIN_MIN: [f32; 2] = [900.0, 560.0];
-    pub const SETTINGS_MIN: [f32; 2] = [640.0, 460.0];
     /// Larger than any real display; rejects corrupt values.
     const MAX: f32 = 16384.0;
 
@@ -284,7 +280,7 @@ mod tests {
     fn window_size_limits() {
         let w = WindowSize { width: 100.0, height: 9000.0, maximized: false }.usable(WindowSize::MAIN_MIN).unwrap();
         assert_eq!([w.width, w.height], [900.0, 9000.0]);
-        assert!(WindowSize { width: f32::NAN, height: 1.0, maximized: false }.usable(WindowSize::SETTINGS_MIN).is_none());
+        assert!(WindowSize { width: f32::NAN, height: 1.0, maximized: false }.usable(WindowSize::MAIN_MIN).is_none());
         assert_eq!(code_at(&APPEARANCES, index_of(&APPEARANCES, "dark")), "dark");
         assert_eq!(index_of(&LANGUAGES, "weird"), 0);
         assert_eq!(code_at(&FONTS, 9), "noto");

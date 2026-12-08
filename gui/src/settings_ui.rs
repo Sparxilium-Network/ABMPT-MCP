@@ -1,4 +1,4 @@
-//! The settings window: connection (address, key, trusted host key), AI tokens,
+//! The settings page of the main window: connection (address, key, trusted host key), AI tokens,
 //! preferences and about. Runs on the UI thread; the worker gets commands.
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
@@ -7,58 +7,46 @@ use slint::{ComponentHandle, Model, SharedString, Weak};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
-    AppWindow, Cmd, ConnectReq, SettingsWindow, T, Theme,
+    AppWindow, Cmd, ConnectReq, SettingsState, T, Theme, WindowCtl,
     config::{self, Settings, WindowSize},
     i18n::{self, tr, trf},
-    model, ssh, window,
+    model, ssh,
 };
 
 #[derive(Clone)]
 pub struct Ctx {
     pub ui: Weak<AppWindow>,
-    pub sw: Weak<SettingsWindow>,
     pub prefs: Rc<RefCell<Settings>>,
     pub tx: UnboundedSender<Cmd>,
 }
 
-pub fn apply_theme(ui: &AppWindow, sw: &SettingsWindow, s: &Settings) {
-    let appearance = config::index_of(&config::APPEARANCES, &s.appearance);
-    let font = config::index_of(&config::FONTS, &s.font);
-    for theme in [ui.global::<Theme>(), sw.global::<Theme>()] {
-        theme.set_appearance(appearance);
-        theme.set_font(font);
-    }
+pub fn apply_theme(ui: &AppWindow, s: &Settings) {
+    let theme = ui.global::<Theme>();
+    theme.set_appearance(config::index_of(&config::APPEARANCES, &s.appearance));
+    theme.set_font(config::index_of(&config::FONTS, &s.font));
 }
 
-/// Answer the windows' `T.get` / `T.format` from the JSON catalogs. Once, at start.
-pub fn install_text(ui: &AppWindow, sw: &SettingsWindow) {
-    for t in [ui.global::<T>(), sw.global::<T>()] {
-        t.on_lookup(|key, language| i18n::text(i18n::Language::from_index(language), &key).into());
-        t.on_lookup_format(|key, language, args| {
-            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-            i18n::format_pairs(i18n::Language::from_index(language), &key, &args).into()
-        });
-    }
+/// Answer the window's `T.get` / `T.format` from the JSON catalogs. Once, at start.
+pub fn install_text(ui: &AppWindow) {
+    let t = ui.global::<T>();
+    t.on_lookup(|key, language| i18n::text(i18n::Language::from_index(language), &key).into());
+    t.on_lookup_format(|key, language, args| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        i18n::format_pairs(i18n::Language::from_index(language), &key, &args).into()
+    });
 }
 
-/// Switch both windows and the Rust texts to the language of the preferences.
-pub fn apply_language(ui: &AppWindow, sw: &SettingsWindow, code: &str) {
-    let language = i18n::apply(code).index();
-    for t in [ui.global::<T>(), sw.global::<T>()] {
-        t.set_language(language);
-    }
+/// Switch the window and the Rust texts to the language of the preferences.
+pub fn apply_language(ui: &AppWindow, code: &str) {
+    ui.global::<T>().set_language(i18n::apply(code).index());
 }
 
-/// Show the settings window (at `page`, if given) or bring it to the front.
-pub fn show(sw: &SettingsWindow, page: Option<i32>) {
+/// Switch the main window to the settings (at `page`, if given).
+pub fn show(ui: &AppWindow, page: Option<i32>) {
     if let Some(p) = page {
-        sw.set_page(p);
+        ui.global::<SettingsState>().set_page(p);
     }
-    if sw.window().is_visible() {
-        window::focus(sw.window());
-    } else {
-        let _ = sw.show();
-    }
+    ui.global::<WindowCtl>().set_view(1);
 }
 
 fn size_of(w: &slint::Window, old: Option<WindowSize>) -> WindowSize {
@@ -73,19 +61,16 @@ fn size_of(w: &slint::Window, old: Option<WindowSize>) -> WindowSize {
 
 impl Ctx {
     pub fn open_settings(&self, page: Option<i32>) {
-        if let Some(sw) = self.sw.upgrade() {
-            show(&sw, page);
+        if let Some(ui) = self.ui.upgrade() {
+            show(&ui, page);
         }
     }
 
-    /// Called when the main window closes (the settings window closes with it).
+    /// Called when the main window closes.
     pub fn save_window_sizes(&self) {
         let mut s = self.prefs.borrow_mut();
         if let Some(ui) = self.ui.upgrade() {
             s.window = Some(size_of(ui.window(), s.window));
-        }
-        if let Some(sw) = self.sw.upgrade().filter(|sw| sw.window().is_visible()) {
-            s.settings_window = Some(size_of(sw.window(), s.settings_window));
         }
         let _ = config::save(&s);
     }
@@ -100,7 +85,7 @@ impl Ctx {
     }
 
     /// Host and port as typed; `Err` explains what is wrong.
-    fn address(sw: &SettingsWindow) -> Result<(String, u16), String> {
+    fn address(sw: &SettingsState) -> Result<(String, u16), String> {
         let host = sw.get_host().trim().to_string();
         let port = sw.get_port().trim().to_string();
         let port = if port.is_empty() { Ok(config::DEFAULT_PORT) } else { port.parse::<u16>().map_err(|_| ()) };
@@ -112,7 +97,8 @@ impl Ctx {
 
     /// Save address and key from the window, then connect.
     pub fn connect(&self) {
-        let Some(sw) = self.sw.upgrade() else { return };
+        let Some(ui) = self.ui.upgrade() else { return };
+        let sw = ui.global::<SettingsState>();
         let key_path = sw.get_key_path().trim().trim_matches('"').to_string();
         let (host, port) = match Self::address(&sw) {
             Ok(a) if !key_path.is_empty() => a,
@@ -156,7 +142,7 @@ impl Ctx {
     }
 
     /// The trusted fingerprint for the address in the window.
-    fn show_known(&self, sw: &SettingsWindow) {
+    fn show_known(&self, sw: &SettingsState) {
         let fp = Self::address(sw)
             .ok()
             .and_then(|(h, p)| self.prefs.borrow().known_hosts.get(&config::host_id(&h, p)).cloned())
@@ -167,7 +153,7 @@ impl Ctx {
 }
 
 /// Facts about the key file in the window.
-fn show_key_info(sw: &SettingsWindow) {
+fn show_key_info(sw: &SettingsState) {
     let path = sw.get_key_path().trim().trim_matches('"').to_string();
     let (info, error, encrypted) = if path.is_empty() {
         (String::new(), false, false)
@@ -200,7 +186,7 @@ fn key_description(k: &ssh::FoundKey) -> String {
 }
 
 /// Fill the key list from `~/.ssh`, plus the chosen file when it is elsewhere.
-fn scan(sw: &SettingsWindow) {
+fn scan(sw: &SettingsState) {
     let mut keys = config::ssh_dir().map(|d| ssh::scan_keys(&d)).unwrap_or_default();
     let chosen = PathBuf::from(sw.get_key_path().trim().trim_matches('"'));
     if !keys.iter().any(|k| k.path == chosen)
@@ -226,7 +212,8 @@ fn scan(sw: &SettingsWindow) {
     show_key_info(sw);
 }
 
-pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
+pub fn init(ctx: &Ctx, ui: &AppWindow, s: &Settings) {
+    let sw = &ui.global::<SettingsState>();
     sw.set_host(s.host.clone().into());
     sw.set_port(s.port.to_string().into());
     sw.set_key_path(s.key_path.clone().into());
@@ -238,9 +225,6 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
     sw.set_conn_text(tr("conn.not_connected").into());
     scan(sw);
     ctx.show_known(sw);
-    if let Some(w) = s.settings_window.and_then(|w| w.usable(WindowSize::SETTINGS_MIN)) {
-        sw.window().set_size(slint::LogicalSize::new(w.width, w.height));
-    }
 
     let c = ctx.clone();
     sw.on_connect(move || c.connect());
@@ -248,15 +232,16 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
     sw.on_disconnect(move || {
         let _ = t.send(Cmd::Disconnect);
     });
-    let w = sw.as_weak();
-    sw.on_rescan_keys(move || scan(&w.unwrap()));
-    let w = sw.as_weak();
-    sw.on_key_path_edited(move || show_key_info(&w.unwrap()));
-    let (c, w) = (ctx.clone(), sw.as_weak());
-    sw.on_address_edited(move || c.show_known(&w.unwrap()));
-    let w = sw.as_weak();
+    let w = ui.as_weak();
+    sw.on_rescan_keys(move || scan(&w.unwrap().global::<SettingsState>()));
+    let w = ui.as_weak();
+    sw.on_key_path_edited(move || show_key_info(&w.unwrap().global::<SettingsState>()));
+    let (c, w) = (ctx.clone(), ui.as_weak());
+    sw.on_address_edited(move || c.show_known(&w.unwrap().global::<SettingsState>()));
+    let w = ui.as_weak();
     sw.on_browse_key(move || {
-        let sw = w.unwrap();
+        let ui = w.unwrap();
+        let sw = ui.global::<SettingsState>();
         let mut dialog = rfd::FileDialog::new().set_title(tr("conn.private_key"));
         if let Some(d) = config::ssh_dir().filter(|d| d.is_dir()) {
             dialog = dialog.set_directory(d);
@@ -267,9 +252,10 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
             scan(&sw);
         }
     });
-    let (c, w) = (ctx.clone(), sw.as_weak());
+    let (c, w) = (ctx.clone(), ui.as_weak());
     sw.on_trust(move || {
-        let sw = w.unwrap();
+        let ui = w.unwrap();
+        let sw = ui.global::<SettingsState>();
         let fp = sw.get_trust_fingerprint().to_string();
         sw.set_trust_fingerprint("".into());
         let Ok((host, port)) = Ctx::address(&sw) else { return };
@@ -278,9 +264,10 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
         c.show_known(&sw);
         c.connect();
     });
-    let (c, w) = (ctx.clone(), sw.as_weak());
+    let (c, w) = (ctx.clone(), ui.as_weak());
     sw.on_forget_fingerprint(move || {
-        let sw = w.unwrap();
+        let ui = w.unwrap();
+        let sw = ui.global::<SettingsState>();
         if let Ok((host, port)) = Ctx::address(&sw) {
             c.prefs.borrow_mut().known_hosts.remove(&config::host_id(&host, port));
             c.save();
@@ -308,9 +295,10 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
     sw.on_refresh_core_jars(move || {
         let _ = t.send(Cmd::CoreJars);
     });
-    let (t, w) = (ctx.tx.clone(), sw.as_weak());
+    let (t, w) = (ctx.tx.clone(), ui.as_weak());
     sw.on_upload_core_jar(move |name| {
-        let sw = w.unwrap();
+        let ui = w.unwrap();
+        let sw = ui.global::<SettingsState>();
         #[cfg(feature = "capture")]
         let picked = std::env::var_os("ABMPT_GUI_CAPTURE_CORE").map(std::path::PathBuf::from);
         #[cfg(not(feature = "capture"))]
@@ -331,9 +319,10 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
         let _ = t.send(Cmd::CoreJarDelete(name.to_string()));
     });
 
-    let (c, w) = (ctx.clone(), sw.as_weak());
+    let (c, w) = (ctx.clone(), ui.as_weak());
     sw.on_prefs_changed(move || {
-        let (Some(sw), Some(ui)) = (w.upgrade(), c.ui.upgrade()) else { return };
+        let Some(ui) = w.upgrade() else { return };
+        let sw = ui.global::<SettingsState>();
         let language_changed = {
             let mut s = c.prefs.borrow_mut();
             s.appearance = config::code_at(&config::APPEARANCES, sw.get_appearance()).into();
@@ -341,24 +330,15 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
             let language = config::code_at(&config::LANGUAGES, sw.get_language());
             let changed = s.language != language;
             s.language = language.into();
-            apply_theme(&ui, &sw, &s);
+            apply_theme(&ui, &s);
             changed
         };
         if language_changed {
-            apply_language(&ui, &sw, &c.prefs.borrow().language);
+            apply_language(&ui, &c.prefs.borrow().language);
             // Texts made in Rust: key facts here, the rest from the worker.
             show_key_info(&sw);
             let _ = c.tx.send(Cmd::Repaint);
         }
         c.save();
-    });
-
-    let (c, w) = (ctx.clone(), sw.as_weak());
-    sw.window().on_close_requested(move || {
-        let sw = w.unwrap();
-        let mut s = c.prefs.borrow_mut();
-        s.settings_window = Some(size_of(sw.window(), s.settings_window));
-        let _ = config::save(&s);
-        slint::CloseRequestResponse::HideWindow
     });
 }

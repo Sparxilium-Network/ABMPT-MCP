@@ -1,4 +1,4 @@
-//! `--features capture`: with ABMPT_GUI_CAPTURE=<dir>, save PNGs of the windows, then quit.
+//! `--features capture`: with ABMPT_GUI_CAPTURE=<dir>, save PNGs of the window's views, then quit.
 //! For review only. ABMPT_GUI_CAPTURE_SELECT=<instance> also selects that instance, sends
 //! `list` to its console and saves each detail tab and the restart confirmation.
 
@@ -6,9 +6,9 @@ use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 use slint::ComponentHandle;
 
-use crate::{AppWindow, SettingsWindow};
+use crate::{AppWindow, SettingsState, WindowCtl};
 
-type Action = Box<dyn Fn(&AppWindow, &SettingsWindow)>;
+type Action = Box<dyn Fn(&AppWindow, &SettingsState)>;
 
 enum Step {
     Wait,
@@ -17,7 +17,7 @@ enum Step {
     SaveSettings(&'static str),
 }
 
-fn run(f: impl Fn(&AppWindow, &SettingsWindow) + 'static) -> Step {
+fn run(f: impl Fn(&AppWindow, &SettingsState) + 'static) -> Step {
     Step::Run(Box::new(f))
 }
 
@@ -28,8 +28,8 @@ fn run(f: impl Fn(&AppWindow, &SettingsWindow) + 'static) -> Step {
 fn admin_steps(name: String, core: String) -> Vec<Step> {
     let mut v = Vec::new();
     if std::env::var_os("ABMPT_GUI_CAPTURE_CORE").is_some() {
-        v.push(run(|_, sw| {
-            crate::settings_ui::show(sw, Some(4));
+        v.push(run(|ui, sw| {
+            crate::settings_ui::show(ui, Some(4));
             sw.invoke_refresh_core_jars();
         }));
         v.push(Step::Wait);
@@ -176,7 +176,7 @@ fn steps(select: Option<String>) -> Vec<Step> {
     } else {
         v.push(Step::SaveMain("main.png"));
     }
-    v.push(run(|_, sw| crate::settings_ui::show(sw, Some(0))));
+    v.push(run(|ui, _| crate::settings_ui::show(ui, Some(0))));
     v.push(Step::SaveSettings("settings-connection.png"));
     v.push(run(|_, sw| sw.set_page(1)));
     v.push(Step::SaveSettings("settings-tokens.png"));
@@ -276,15 +276,16 @@ fn edit_steps(path: String) -> Vec<Step> {
     v
 }
 
-pub fn start(ui: &AppWindow, sw: &SettingsWindow) {
+pub fn start(ui: &AppWindow) {
     let Some(dir) = std::env::var_os("ABMPT_GUI_CAPTURE").map(PathBuf::from) else { return };
     let _ = std::fs::create_dir_all(&dir);
     let steps = steps(std::env::var("ABMPT_GUI_CAPTURE_SELECT").ok());
-    let (ui, sw) = (ui.as_weak(), sw.as_weak());
+    let ui = ui.as_weak();
     let next = Rc::new(Cell::new(0));
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(1500), move || {
-        let (Some(ui), Some(sw)) = (ui.upgrade(), sw.upgrade()) else { return };
+        let Some(ui) = ui.upgrade() else { return };
+        let sw = ui.global::<SettingsState>();
         let save = |w: &slint::Window, name: &str| {
             if let Ok(img) = w.take_snapshot() {
                 let _ = image::save_buffer(dir.join(name), img.as_bytes(), img.width(), img.height(), image::ColorType::Rgba8);
@@ -295,8 +296,14 @@ pub fn start(ui: &AppWindow, sw: &SettingsWindow) {
         match steps.get(n) {
             Some(Step::Wait) => {}
             Some(Step::Run(f)) => f(&ui, &sw),
-            Some(Step::SaveMain(name)) => save(ui.window(), name),
-            Some(Step::SaveSettings(name)) => save(sw.window(), name),
+            Some(Step::SaveMain(name)) => {
+                ui.global::<WindowCtl>().set_view(0);
+                save(ui.window(), name);
+            }
+            Some(Step::SaveSettings(name)) => {
+                ui.global::<WindowCtl>().set_view(1);
+                save(ui.window(), name);
+            }
             None => {
                 let _ = slint::quit_event_loop();
             }

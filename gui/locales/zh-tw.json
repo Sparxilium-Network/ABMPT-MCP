@@ -211,7 +211,6 @@
   "settings.nav_preferences": "偏好設定",
   "settings.nav_tokens": "AI token",
   "settings.save_failed": "設定未儲存：{error}",
-  "settings.title": "ABMPT 設定",
   "ssh.bad_file_name": "檔名不正確",
   "ssh.download_interrupted": "下載中斷：只收到 {got} / {size} 位元組",
   "ssh.host_not_found": "找不到主機名稱",
@@ -261,5 +260,6 @@
   "window.maximize": "最大化",
   "window.minimize": "最小化",
   "window.restore": "還原",
-  "window.settings": "設定"
+  "window.settings": "設定",
+  "window.tab_instances": "實例"
 }

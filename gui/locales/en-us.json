@@ -211,7 +211,6 @@
   "settings.nav_preferences": "Preferences",
   "settings.nav_tokens": "AI tokens",
   "settings.save_failed": "Settings not saved: {error}",
-  "settings.title": "ABMPT Settings",
   "ssh.bad_file_name": "bad file name",
   "ssh.download_interrupted": "download interrupted: got {got} of {size} bytes",
   "ssh.host_not_found": "host name not found",
@@ -261,5 +260,6 @@
   "window.maximize": "Maximize",
   "window.minimize": "Minimize",
   "window.restore": "Restore",
-  "window.settings": "Settings"
+  "window.settings": "Settings",
+  "window.tab_instances": "Instances"
 }

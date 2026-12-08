@@ -4,7 +4,8 @@ import { Button, LineEdit, CheckBox, ComboBox, ListView, TabWidget, VerticalBox,
 import { Theme, AppearanceSync, WindowCtl, T } from "theme.slint";
 import { TitleBar } from "title_bar.slint";
 export { Theme, WindowCtl, T }
-export { SettingsWindow, TokenRow, CoreJarRow } from "settings.slint";
+export { SettingsState, TokenRow, CoreJarRow } from "settings.slint";
+import { SettingsPage } from "settings.slint";
 
 export struct InstRow {
     name: string,
@@ -810,6 +811,15 @@ export component AppWindow inherits Window {
                 width: parent.width - 16px;
             }
         }
+    }
+
+    // ---------------------------------------------------------- settings
+    // Over the main view, which stays underneath and keeps its state; the title and status bars stay.
+    if WindowCtl.view == 1: SettingsPage {
+        x: 0;
+        y: 36px;
+        width: root.width;
+        height: root.height - 36px - 26px;
     }
 
     // ---------------------------------------------------------- confirm dialog

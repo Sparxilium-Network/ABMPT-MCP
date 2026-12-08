@@ -1,4 +1,5 @@
-// Title bar of the frameless main window: icon, settings, drag area, minimize / maximize / close.
+// Title bar of the frameless main window: icon, view switch (instances / settings), drag area,
+// minimize / maximize / close.
 import { Palette } from "std-widgets.slint";
 import { Theme, WindowCtl, T } from "theme.slint";
 
@@ -14,20 +15,41 @@ component Icon inherits Path {
     fill: transparent;
 }
 
-component IconButton inherits Rectangle {
+// Switch between the main view and the settings, as a tab with an icon and a label.
+component ViewTab inherits Rectangle {
     in property <string> icon;
-    in property <string> tip;
+    in property <string> text;
+    in property <bool> selected;
     callback clicked();
-    width: 30px;
     height: 26px;
+    horizontal-stretch: 0;
     border-radius: 5px;
-    background: ta.pressed ? Palette.foreground.transparentize(80%) : ta.has-hover ? Palette.foreground.transparentize(88%) : transparent;
-    accessible-role: button;
-    accessible-label: root.tip;
+    background: root.selected ? Palette.selection-background.transparentize(55%)
+        : ta.pressed ? Palette.foreground.transparentize(80%)
+        : ta.has-hover ? Palette.foreground.transparentize(88%) : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
     ta := TouchArea {
         clicked => { root.clicked(); }
     }
-    Icon { commands: root.icon; }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                commands: root.icon;
+                color: root.selected ? Palette.foreground : Theme.muted;
+            }
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            color: root.selected ? Palette.foreground : Theme.muted;
+            font-weight: root.selected ? 700 : Theme.font-weight;
+        }
+    }
 }
 
 // Windows-style caption button.
@@ -73,11 +95,24 @@ export component TitleBar inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            IconButton {
-                // gear: ring with eight teeth
-                icon: "M 12 8 A 4 4 0 1 1 4 8 A 4 4 0 1 1 12 8 Z M 9.8 8 A 1.8 1.8 0 1 1 6.2 8 A 1.8 1.8 0 1 1 9.8 8 Z M 8 1.5 L 8 4 M 8 12 L 8 14.5 M 1.5 8 L 4 8 M 12 8 L 14.5 8 M 3.4 3.4 L 5.2 5.2 M 10.8 10.8 L 12.6 12.6 M 12.6 3.4 L 10.8 5.2 M 5.2 10.8 L 3.4 12.6";
-                tip: T.get("window.settings");
-                clicked => { WindowCtl.open-settings(); }
+            horizontal-stretch: 0;
+            padding-left: 4px;
+            HorizontalLayout {
+                spacing: 2px;
+                ViewTab {
+                    // server rack: two boxes with a light each
+                    icon: "M 2 2.5 L 14 2.5 L 14 7 L 2 7 Z M 2 9 L 14 9 L 14 13.5 L 2 13.5 Z M 4.5 4.75 L 5.5 4.75 M 4.5 11.25 L 5.5 11.25";
+                    text: T.get("window.tab_instances");
+                    selected: WindowCtl.view == 0;
+                    clicked => { WindowCtl.view = 0; }
+                }
+                ViewTab {
+                    // gear: ring with eight teeth
+                    icon: "M 12 8 A 4 4 0 1 1 4 8 A 4 4 0 1 1 12 8 Z M 9.8 8 A 1.8 1.8 0 1 1 6.2 8 A 1.8 1.8 0 1 1 9.8 8 Z M 8 1.5 L 8 4 M 8 12 L 8 14.5 M 1.5 8 L 4 8 M 12 8 L 14.5 8 M 3.4 3.4 L 5.2 5.2 M 10.8 10.8 L 12.6 12.6 M 12.6 3.4 L 10.8 5.2 M 5.2 10.8 L 3.4 12.6";
+                    text: T.get("window.settings");
+                    selected: WindowCtl.view == 1;
+                    clicked => { WindowCtl.view = 1; }
+                }
             }
         }
         // Drag area: hold to move the window, double-click to maximize / restore.

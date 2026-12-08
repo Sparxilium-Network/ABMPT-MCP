@@ -1,4 +1,4 @@
-// Shared by both windows. Globals are separate per window, so Rust sets them on each.
+// Globals shared by the main window's files.
 import { Palette } from "std-widgets.slint";
 
 export global Theme {
@@ -51,5 +51,6 @@ export global WindowCtl {
     callback toggle-maximize();
     callback close();
     callback resize(int);
-    callback open-settings();
+    // 0 the instances, 1 the settings (picked in the title bar)
+    in-out property <int> view;
 }

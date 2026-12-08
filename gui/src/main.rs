@@ -247,7 +247,7 @@ struct State {
     deselect: bool,
     /// Host key to confirm: (shown now, trusted before if it changed).
     trust: Option<(String, String)>,
-    /// Bring the settings window up (connection failed).
+    /// Switch to the settings (connection failed).
     open_settings: bool,
     clear_passphrase: bool,
 }
@@ -260,9 +260,8 @@ fn main() -> anyhow::Result<()> {
         .select()?;
     let (s, notice) = config::load();
     let ui = AppWindow::new()?;
-    let sw = SettingsWindow::new()?;
-    settings_ui::install_text(&ui, &sw);
-    settings_ui::apply_language(&ui, &sw, &s.language);
+    settings_ui::install_text(&ui);
+    settings_ui::apply_language(&ui, &s.language);
     let prefs = Rc::new(RefCell::new(s.clone()));
 
     let (tx, rx) = mpsc::unbounded_channel::<Cmd>();
@@ -273,17 +272,15 @@ fn main() -> anyhow::Result<()> {
 
     ui.set_follow_log(s.follow_log);
     ui.set_hide_rcon(s.hide_rcon);
-    settings_ui::apply_theme(&ui, &sw, &s);
-    let ctx = settings_ui::Ctx { ui: ui.as_weak(), sw: sw.as_weak(), prefs: prefs.clone(), tx: tx.clone() };
-    settings_ui::init(&ctx, &sw, &s);
+    settings_ui::apply_theme(&ui, &s);
+    let ctx = settings_ui::Ctx { ui: ui.as_weak(), prefs: prefs.clone(), tx: tx.clone() };
+    settings_ui::init(&ctx, &ui, &s);
 
     let c = ctx.clone();
     window::init(&ui, move || {
         c.save_window_sizes();
         let _ = slint::quit_event_loop();
     });
-    let c = ctx.clone();
-    ui.global::<WindowCtl>().on_open_settings(move || c.open_settings(None));
 
     let (w, p) = (ui.as_weak(), prefs.clone());
     ui.on_prefs_changed(move || {
@@ -422,14 +419,14 @@ fn main() -> anyhow::Result<()> {
         let _ = t.send(Cmd::ClearTranscript(name));
     });
 
-    let (weak, sweak) = (ui.as_weak(), sw.as_weak());
+    let weak = ui.as_weak();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .expect("tokio runtime");
-        rt.block_on(worker(rx, weak, sweak));
+        rt.block_on(worker(rx, weak));
     });
 
     let window = s.window.and_then(|w| w.usable(config::WindowSize::MAIN_MIN));
@@ -441,12 +438,12 @@ fn main() -> anyhow::Result<()> {
         ui.window().set_maximized(true);
         ui.global::<WindowCtl>().set_maximized(true);
     }
-    // Connect at once when nothing has to be asked; otherwise open the settings.
+    // Connect at once when nothing has to be asked; otherwise show the settings.
     if !ctx.auto_connect() {
         ctx.open_settings(Some(0));
     }
     #[cfg(feature = "capture")]
-    capture::start(&ui, &sw);
+    capture::start(&ui);
     slint::run_event_loop()?;
     Ok(())
 }
@@ -458,7 +455,7 @@ fn save_quietly(s: &Settings, ui: &AppWindow) {
     }
 }
 
-async fn worker(mut rx: mpsc::UnboundedReceiver<Cmd>, ui: Weak<AppWindow>, sw: Weak<SettingsWindow>) {
+async fn worker(mut rx: mpsc::UnboundedReceiver<Cmd>, ui: Weak<AppWindow>) {
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<Event>();
     let mut st = State::default();
     let mut tick = tokio::time::interval(POLL);
@@ -484,7 +481,7 @@ async fn worker(mut rx: mpsc::UnboundedReceiver<Cmd>, ui: Weak<AppWindow>, sw: W
                 }
             }
         }
-        push_ui(&mut st, &ui, &sw);
+        push_ui(&mut st, &ui);
     }
 }
 
@@ -1163,8 +1160,8 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::from(Rc::new(VecModel::from(v)))
 }
 
-/// Copy the state into both windows (models must be created on the UI thread).
-fn push_ui(st: &mut State, ui: &Weak<AppWindow>, sw: &Weak<SettingsWindow>) {
+/// Copy the state into the window (models must be created on the UI thread).
+fn push_ui(st: &mut State, ui: &Weak<AppWindow>) {
     let connected = st.handle.is_some();
     let rows = view::rows(&st.list, &st.stats);
     let host = if connected { view::host_text(&st.stats) } else { String::new() };
@@ -1203,9 +1200,10 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>, sw: &Weak<SettingsWindow>) {
     let trust = st.trust.take();
     let open_settings = std::mem::take(&mut st.open_settings);
     let clear_passphrase = std::mem::take(&mut st.clear_passphrase);
-    let (ui, sw) = (ui.clone(), sw.clone());
+    let ui = ui.clone();
     let _ = slint::invoke_from_event_loop(move || {
-        let (Some(ui), Some(sw)) = (ui.upgrade(), sw.upgrade()) else { return };
+        let Some(ui) = ui.upgrade() else { return };
+        let sw = ui.global::<SettingsState>();
         ui.set_connected(connected);
         ui.set_host_text(host.into());
         ui.set_instances(model(rows));
@@ -1299,8 +1297,8 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>, sw: &Weak<SettingsWindow>) {
             sw.set_trust_old(old.into());
             sw.set_trust_fingerprint(now.into());
         }
-        if open_settings && !sw.window().is_visible() {
-            settings_ui::show(&sw, Some(0));
+        if open_settings && ui.global::<WindowCtl>().get_view() != 1 {
+            settings_ui::show(&ui, Some(0));
         }
     });
 }

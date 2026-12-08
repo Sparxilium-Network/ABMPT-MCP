@@ -1,5 +1,6 @@
-// Settings: a separate, resizable window with its own frame. Pages: Connection (0),
+// Settings: a page of the main window, picked in the title bar. Pages: Connection (0),
 // Tokens (1), Core jars (4), Preferences (2), About (3).
+// Its state is the SettingsState global, so Rust sets it on the main window.
 import { Button, LineEdit, TextEdit, ComboBox, ScrollView, Palette } from "std-widgets.slint";
 import { Theme, AppearanceSync, T } from "theme.slint";
 
@@ -64,16 +65,7 @@ component Dot inherits Rectangle {
     border-radius: 5px;
 }
 
-export component SettingsWindow inherits Window {
-    title: T.get("settings.title");
-    icon: @image-url("../../assets/icons/abmpt-256.png");
-    default-font-family: Theme.font-family;
-    default-font-weight: Theme.font-weight;
-    preferred-width: 800px;
-    preferred-height: 580px;
-    min-width: 640px;
-    min-height: 460px;
-
+export global SettingsState {
     // 0 Connection, 1 Tokens, 2 Preferences, 3 About
     in-out property <int> page;
 
@@ -141,10 +133,18 @@ export component SettingsWindow inherits Window {
     in property <string> version;
     in property <string> config-path;
 
-    property <bool> connected: root.conn-state == 2;
-    property <bool> connecting: root.conn-state == 1;
+    out property <bool> connected: self.conn-state == 2;
+    out property <bool> connecting: self.conn-state == 1;
 
-    AppearanceSync { }
+}
+
+export component SettingsPage inherits Rectangle {
+    background: Palette.background;
+    // Clicks stop here instead of reaching the main view underneath.
+    TouchArea { }
+    property <bool> connected: SettingsState.connected;
+    property <bool> connecting: SettingsState.connecting;
+
 
     HorizontalLayout {
         // ------------------------------------------------------------ page list
@@ -155,30 +155,30 @@ export component SettingsWindow inherits Window {
                 padding: 8px;
                 spacing: 2px;
                 alignment: start;
-                NavItem { text: T.get("settings.nav_connection"); selected: root.page == 0; clicked => { root.page = 0; } }
+                NavItem { text: T.get("settings.nav_connection"); selected: SettingsState.page == 0; clicked => { SettingsState.page = 0; } }
                 NavItem {
                     text: T.get("settings.nav_tokens");
-                    selected: root.page == 1;
+                    selected: SettingsState.page == 1;
                     clicked => {
-                        root.page = 1;
-                        if (root.connected) { root.refresh-tokens(); }
+                        SettingsState.page = 1;
+                        if (root.connected) { SettingsState.refresh-tokens(); }
                     }
                 }
                 NavItem {
                     text: T.get("settings.nav_core_jars");
-                    selected: root.page == 4;
+                    selected: SettingsState.page == 4;
                     clicked => {
-                        root.page = 4;
-                        if (root.connected) { root.refresh-core-jars(); }
+                        SettingsState.page = 4;
+                        if (root.connected) { SettingsState.refresh-core-jars(); }
                     }
                 }
-                NavItem { text: T.get("settings.nav_preferences"); selected: root.page == 2; clicked => { root.page = 2; } }
-                NavItem { text: T.get("settings.nav_about"); selected: root.page == 3; clicked => { root.page = 3; } }
+                NavItem { text: T.get("settings.nav_preferences"); selected: SettingsState.page == 2; clicked => { SettingsState.page = 2; } }
+                NavItem { text: T.get("settings.nav_about"); selected: SettingsState.page == 3; clicked => { SettingsState.page = 3; } }
             }
         }
 
         // ------------------------------------------------------------ connection
-        if root.page == 0: ScrollView {
+        if SettingsState.page == 0: ScrollView {
             horizontal-stretch: 1;
             VerticalLayout {
                 padding: 16px;
@@ -190,11 +190,11 @@ export component SettingsWindow inherits Window {
                     spacing: 8px;
                     Label { text: T.get("conn.address"); }
                     LineEdit {
-                        text <=> root.host;
+                        text <=> SettingsState.host;
                         placeholder-text: "192.168.1.10";
                         enabled: !root.connected && !root.connecting;
-                        accepted => { root.connect(); }
-                        edited => { root.address-edited(); }
+                        accepted => { SettingsState.connect(); }
+                        edited => { SettingsState.address-edited(); }
                     }
                 }
                 HorizontalLayout {
@@ -202,11 +202,11 @@ export component SettingsWindow inherits Window {
                     Label { text: T.get("conn.port"); }
                     LineEdit {
                         width: 110px;
-                        text <=> root.port;
+                        text <=> SettingsState.port;
                         placeholder-text: "3302";
                         input-type: number;
                         enabled: !root.connected && !root.connecting;
-                        edited => { root.address-edited(); }
+                        edited => { SettingsState.address-edited(); }
                     }
                     Rectangle { }
                 }
@@ -215,38 +215,38 @@ export component SettingsWindow inherits Window {
                     Label { text: T.get("conn.private_key"); }
                     ComboBox {
                         horizontal-stretch: 1;
-                        model: root.key-labels;
-                        current-index <=> root.key-index;
-                        current-value <=> root.key-label;
-                        enabled: !root.connected && !root.connecting && root.key-labels.length > 0;
+                        model: SettingsState.key-labels;
+                        current-index <=> SettingsState.key-index;
+                        current-value <=> SettingsState.key-label;
+                        enabled: !root.connected && !root.connecting && SettingsState.key-labels.length > 0;
                         selected => {
-                            root.key-path = root.key-paths[self.current-index];
-                            root.passphrase = "";
-                            root.key-path-edited();
+                            SettingsState.key-path = SettingsState.key-paths[self.current-index];
+                            SettingsState.passphrase = "";
+                            SettingsState.key-path-edited();
                         }
                     }
                     Button {
                         text: T.get("conn.browse");
                         enabled: !root.connected && !root.connecting;
-                        clicked => { root.browse-key(); }
+                        clicked => { SettingsState.browse-key(); }
                     }
                     Button {
                         text: T.get("conn.rescan");
                         enabled: !root.connected && !root.connecting;
-                        clicked => { root.rescan-keys(); }
+                        clicked => { SettingsState.rescan-keys(); }
                     }
                 }
                 HorizontalLayout {
                     spacing: 8px;
                     Label { text: ""; }
                     LineEdit {
-                        text <=> root.key-path;
+                        text <=> SettingsState.key-path;
                         placeholder-text: T.get("conn.key_path_hint");
                         font-family: "Consolas";
                         enabled: !root.connected && !root.connecting;
                         edited => {
-                            root.passphrase = "";
-                            root.key-path-edited();
+                            SettingsState.passphrase = "";
+                            SettingsState.key-path-edited();
                         }
                     }
                 }
@@ -254,34 +254,34 @@ export component SettingsWindow inherits Window {
                     spacing: 8px;
                     Label { text: ""; }
                     Hint {
-                        text: root.key-info;
-                        color: root.key-info-error ? Theme.error : Theme.muted;
+                        text: SettingsState.key-info;
+                        color: SettingsState.key-info-error ? Theme.error : Theme.muted;
                     }
                 }
                 HorizontalLayout {
                     spacing: 8px;
                     Label { text: T.get("conn.passphrase"); }
                     LineEdit {
-                        text <=> root.passphrase;
+                        text <=> SettingsState.passphrase;
                         input-type: password;
-                        enabled: root.key-encrypted && !root.connected && !root.connecting;
-                        placeholder-text: root.key-encrypted ? T.get("conn.passphrase_needed") : T.get("conn.passphrase_not_needed");
-                        accepted => { root.connect(); }
+                        enabled: SettingsState.key-encrypted && !root.connected && !root.connecting;
+                        placeholder-text: SettingsState.key-encrypted ? T.get("conn.passphrase_needed") : T.get("conn.passphrase_not_needed");
+                        accepted => { SettingsState.connect(); }
                     }
                 }
                 HorizontalLayout {
                     spacing: 8px;
                     Label { text: T.get("conn.host_key"); }
                     Mono {
-                        text: root.known-fingerprint != "" ? root.known-fingerprint : T.get("conn.host_key_untrusted");
-                        color: root.known-fingerprint != "" ? Palette.foreground : Theme.muted;
+                        text: SettingsState.known-fingerprint != "" ? SettingsState.known-fingerprint : T.get("conn.host_key_untrusted");
+                        color: SettingsState.known-fingerprint != "" ? Palette.foreground : Theme.muted;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
                     Button {
                         text: T.get("conn.forget");
-                        enabled: root.known-fingerprint != "" && !root.connected && !root.connecting;
-                        clicked => { root.forget-fingerprint(); }
+                        enabled: SettingsState.known-fingerprint != "" && !root.connected && !root.connecting;
+                        clicked => { SettingsState.forget-fingerprint(); }
                     }
                 }
                 Rectangle { height: 1px; background: Palette.border; }
@@ -289,24 +289,24 @@ export component SettingsWindow inherits Window {
                     spacing: 8px;
                     Dot {
                         y: (parent.height - self.height) / 2;
-                        background: root.connected ? Theme.ok : root.connecting ? Theme.warn : root.conn-state == 3 ? Theme.error : #b0b0b0;
+                        background: root.connected ? Theme.ok : root.connecting ? Theme.warn : SettingsState.conn-state == 3 ? Theme.error : #b0b0b0;
                     }
                     Text {
-                        text: root.conn-text;
+                        text: SettingsState.conn-text;
                         wrap: word-wrap;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
-                        color: root.conn-state == 3 ? Theme.error : Palette.foreground;
+                        color: SettingsState.conn-state == 3 ? Theme.error : Palette.foreground;
                     }
                     if !root.connected: Button {
                         text: T.get("conn.connect");
                         primary: true;
                         enabled: !root.connecting;
-                        clicked => { root.connect(); }
+                        clicked => { SettingsState.connect(); }
                     }
                     if root.connected: Button {
                         text: T.get("conn.disconnect");
-                        clicked => { root.disconnect(); }
+                        clicked => { SettingsState.disconnect(); }
                     }
                 }
             }
@@ -314,7 +314,7 @@ export component SettingsWindow inherits Window {
 
         // ------------------------------------------------------------ tokens
         // A scroll view: the new-token box and the list together can be taller than the window.
-        if root.page == 1: ScrollView {
+        if SettingsState.page == 1: ScrollView {
           horizontal-stretch: 1;
           VerticalLayout {
             padding: 16px;
@@ -329,21 +329,21 @@ export component SettingsWindow inherits Window {
             HorizontalLayout {
                 spacing: 8px;
                 new-name := LineEdit {
-                    text <=> root.new-token-name;
+                    text <=> SettingsState.new-token-name;
                     placeholder-text: T.get("token.name_hint");
-                    enabled: root.connected && !root.token-busy;
+                    enabled: root.connected && !SettingsState.token-busy;
                     accepted => {
-                        if (self.text != "") { root.create-token(self.text); }
+                        if (self.text != "") { SettingsState.create-token(self.text); }
                     }
                 }
                 Button {
                     text: T.get("token.create");
                     primary: true;
-                    enabled: root.connected && !root.token-busy && root.new-token-name != "";
-                    clicked => { root.create-token(root.new-token-name); }
+                    enabled: root.connected && !SettingsState.token-busy && SettingsState.new-token-name != "";
+                    clicked => { SettingsState.create-token(SettingsState.new-token-name); }
                 }
             }
-            if root.created-token != "": Rectangle {
+            if SettingsState.created-token != "": Rectangle {
                 border-width: 1px;
                 border-color: Theme.ok;
                 border-radius: 6px;
@@ -351,14 +351,14 @@ export component SettingsWindow inherits Window {
                     padding: 10px;
                     spacing: 6px;
                     Text {
-                        text: T.format("token.new_notice", ["name", root.created-name]);
+                        text: T.format("token.new_notice", ["name", SettingsState.created-name]);
                         font-weight: 700;
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
                         spacing: 8px;
                         token-text := LineEdit {
-                            text: root.created-token;
+                            text: SettingsState.created-token;
                             read-only: true;
                             font-family: "Consolas";
                         }
@@ -373,7 +373,7 @@ export component SettingsWindow inherits Window {
                     Hint { text: T.get("token.entry_label"); }
                     entry-text := TextEdit {
                         height: 130px;
-                        text: root.created-entry;
+                        text: SettingsState.created-entry;
                         read-only: true;
                         font-size: 12px;
                     }
@@ -390,9 +390,9 @@ export component SettingsWindow inherits Window {
                         Button {
                             text: T.get("common.done");
                             clicked => {
-                                root.created-token = "";
-                                root.created-entry = "";
-                                root.created-name = "";
+                                SettingsState.created-token = "";
+                                SettingsState.created-entry = "";
+                                SettingsState.created-name = "";
                             }
                         }
                     }
@@ -404,56 +404,56 @@ export component SettingsWindow inherits Window {
                 Text { text: T.get("token.col_created"); font-weight: 700; horizontal-stretch: 1; }
                 Button {
                     text: T.get("common.refresh");
-                    enabled: root.connected && !root.token-busy;
-                    clicked => { root.refresh-tokens(); }
+                    enabled: root.connected && !SettingsState.token-busy;
+                    clicked => { SettingsState.refresh-tokens(); }
                 }
             }
-            if root.connected && root.tokens.length == 0: Text {
+            if root.connected && SettingsState.tokens.length == 0: Text {
                 text: T.get("token.empty");
                 color: Theme.muted;
             }
-            for t in root.tokens: HorizontalLayout {
+            for t in SettingsState.tokens: HorizontalLayout {
                 padding-top: 3px;
                 padding-bottom: 3px;
                 spacing: 8px;
                 Text { text: t.name; width: 200px; vertical-alignment: center; overflow: elide; }
-                if root.revoke-pending != t.name: Text { text: t.created; vertical-alignment: center; horizontal-stretch: 1; color: Theme.muted; overflow: elide; }
-                if root.revoke-pending != t.name: Button {
+                if SettingsState.revoke-pending != t.name: Text { text: t.created; vertical-alignment: center; horizontal-stretch: 1; color: Theme.muted; overflow: elide; }
+                if SettingsState.revoke-pending != t.name: Button {
                     text: T.get("token.revoke_ask");
-                    enabled: root.connected && !root.token-busy;
-                    clicked => { root.revoke-pending = t.name; }
+                    enabled: root.connected && !SettingsState.token-busy;
+                    clicked => { SettingsState.revoke-pending = t.name; }
                 }
-                if root.revoke-pending == t.name: Text {
+                if SettingsState.revoke-pending == t.name: Text {
                     text: T.get("token.revoke_warning");
                     color: Theme.error;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     wrap: word-wrap;
                 }
-                if root.revoke-pending == t.name: Button {
+                if SettingsState.revoke-pending == t.name: Button {
                     text: T.get("common.cancel");
-                    clicked => { root.revoke-pending = ""; }
+                    clicked => { SettingsState.revoke-pending = ""; }
                 }
-                if root.revoke-pending == t.name: Button {
+                if SettingsState.revoke-pending == t.name: Button {
                     text: T.get("token.revoke");
                     primary: true;
-                    enabled: !root.token-busy;
+                    enabled: !SettingsState.token-busy;
                     clicked => {
-                        root.revoke-token(t.name);
-                        root.revoke-pending = "";
+                        SettingsState.revoke-token(t.name);
+                        SettingsState.revoke-pending = "";
                     }
                 }
             }
             Text {
-                text: root.token-message;
-                color: root.token-message-error ? Theme.error : Theme.muted;
+                text: SettingsState.token-message;
+                color: SettingsState.token-message-error ? Theme.error : Theme.muted;
                 wrap: word-wrap;
             }
           }
         }
 
         // ------------------------------------------------------------ core jars
-        if root.page == 4: ScrollView {
+        if SettingsState.page == 4: ScrollView {
           horizontal-stretch: 1;
           VerticalLayout {
             padding: 16px;
@@ -468,15 +468,15 @@ export component SettingsWindow inherits Window {
             HorizontalLayout {
                 spacing: 8px;
                 LineEdit {
-                    text <=> root.new-core-name;
+                    text <=> SettingsState.new-core-name;
                     placeholder-text: T.get("core.name_hint");
-                    enabled: root.connected && !root.core-busy;
+                    enabled: root.connected && !SettingsState.core-busy;
                 }
                 Button {
                     text: T.get("core.upload");
                     primary: true;
-                    enabled: root.connected && !root.core-busy;
-                    clicked => { root.upload-core-jar(root.new-core-name); }
+                    enabled: root.connected && !SettingsState.core-busy;
+                    clicked => { SettingsState.upload-core-jar(SettingsState.new-core-name); }
                 }
             }
             HorizontalLayout {
@@ -487,58 +487,58 @@ export component SettingsWindow inherits Window {
                 Rectangle { horizontal-stretch: 1; }
                 Button {
                     text: T.get("common.refresh");
-                    enabled: root.connected && !root.core-busy;
-                    clicked => { root.refresh-core-jars(); }
+                    enabled: root.connected && !SettingsState.core-busy;
+                    clicked => { SettingsState.refresh-core-jars(); }
                 }
             }
-            if root.connected && root.core-jars.length == 0: Text {
+            if root.connected && SettingsState.core-jars.length == 0: Text {
                 text: T.get("core.empty");
                 color: Theme.muted;
             }
-            for j in root.core-jars: HorizontalLayout {
+            for j in SettingsState.core-jars: HorizontalLayout {
                 padding-top: 3px;
                 padding-bottom: 3px;
                 spacing: 8px;
                 Text { text: j.name; width: 170px; vertical-alignment: center; overflow: elide; }
                 Text { text: j.label; width: 170px; vertical-alignment: center; overflow: elide; color: Theme.muted; }
                 Text { text: j.size; width: 70px; vertical-alignment: center; color: Theme.muted; }
-                if root.core-delete-pending != j.name: Rectangle { horizontal-stretch: 1; }
-                if root.core-delete-pending != j.name: Button {
+                if SettingsState.core-delete-pending != j.name: Rectangle { horizontal-stretch: 1; }
+                if SettingsState.core-delete-pending != j.name: Button {
                     text: T.get("detail.delete");
-                    enabled: root.connected && !root.core-busy;
-                    clicked => { root.core-delete-pending = j.name; }
+                    enabled: root.connected && !SettingsState.core-busy;
+                    clicked => { SettingsState.core-delete-pending = j.name; }
                 }
-                if root.core-delete-pending == j.name: Text {
+                if SettingsState.core-delete-pending == j.name: Text {
                     text: T.get("core.delete_prompt");
                     color: Theme.error;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     wrap: word-wrap;
                 }
-                if root.core-delete-pending == j.name: Button {
+                if SettingsState.core-delete-pending == j.name: Button {
                     text: T.get("common.cancel");
-                    clicked => { root.core-delete-pending = ""; }
+                    clicked => { SettingsState.core-delete-pending = ""; }
                 }
-                if root.core-delete-pending == j.name: Button {
+                if SettingsState.core-delete-pending == j.name: Button {
                     text: T.get("common.delete");
                     primary: true;
-                    enabled: !root.core-busy;
+                    enabled: !SettingsState.core-busy;
                     clicked => {
-                        root.delete-core-jar(j.name);
-                        root.core-delete-pending = "";
+                        SettingsState.delete-core-jar(j.name);
+                        SettingsState.core-delete-pending = "";
                     }
                 }
             }
             Text {
-                text: root.core-message;
-                color: root.core-message-error ? Theme.error : Theme.muted;
+                text: SettingsState.core-message;
+                color: SettingsState.core-message-error ? Theme.error : Theme.muted;
                 wrap: word-wrap;
             }
           }
         }
 
         // ------------------------------------------------------------ preferences
-        if root.page == 2: VerticalLayout {
+        if SettingsState.page == 2: VerticalLayout {
             horizontal-stretch: 1;
             padding: 16px;
             spacing: 10px;
@@ -549,8 +549,8 @@ export component SettingsWindow inherits Window {
                 Label { text: T.get("prefs.appearance"); }
                 ComboBox {
                     model: [T.get("prefs.follow_system"), T.get("prefs.light"), T.get("prefs.dark")];
-                    current-index <=> root.appearance;
-                    selected => { root.prefs-changed(); }
+                    current-index <=> SettingsState.appearance;
+                    selected => { SettingsState.prefs-changed(); }
                 }
             }
             HorizontalLayout {
@@ -558,8 +558,8 @@ export component SettingsWindow inherits Window {
                 Label { text: T.get("prefs.font"); }
                 ComboBox {
                     model: ["Noto Sans TC", T.get("prefs.font_noto_bold"), T.get("prefs.font_system")];
-                    current-index <=> root.font;
-                    selected => { root.prefs-changed(); }
+                    current-index <=> SettingsState.font;
+                    selected => { SettingsState.prefs-changed(); }
                 }
             }
             HorizontalLayout {
@@ -567,15 +567,15 @@ export component SettingsWindow inherits Window {
                 Label { text: T.get("prefs.language"); }
                 ComboBox {
                     model: [T.get("prefs.follow_system"), "繁體中文", "English"];
-                    current-index <=> root.language;
-                    selected => { root.prefs-changed(); }
+                    current-index <=> SettingsState.language;
+                    selected => { SettingsState.prefs-changed(); }
                 }
             }
             Hint { text: T.get("prefs.saved_note"); }
         }
 
         // ------------------------------------------------------------ about
-        if root.page == 3: VerticalLayout {
+        if SettingsState.page == 3: VerticalLayout {
             horizontal-stretch: 1;
             padding: 16px;
             spacing: 10px;
@@ -591,18 +591,18 @@ export component SettingsWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     Heading { text: "ABMPT GUI"; }
-                    Text { text: T.format("about.version", ["version", root.version]); color: Theme.muted; }
+                    Text { text: T.format("about.version", ["version", SettingsState.version]); color: Theme.muted; }
                 }
             }
             Text { text: T.get("about.description"); wrap: word-wrap; }
             Hint { text: T.get("about.settings_file"); }
-            Mono { text: root.config-path; }
+            Mono { text: SettingsState.config-path; }
             Hint { text: T.get("about.license"); }
         }
     }
 
     // ---------------------------------------------------------------- trust prompt
-    if root.trust-fingerprint != "": Rectangle {
+    if SettingsState.trust-fingerprint != "": Rectangle {
         background: #00000080;
         TouchArea { }
         Rectangle {
@@ -614,30 +614,30 @@ export component SettingsWindow inherits Window {
                 padding: 16px;
                 spacing: 10px;
                 Heading {
-                    text: root.trust-old == "" ? T.get("trust.first_title") : T.get("trust.changed_title");
-                    color: root.trust-old == "" ? Palette.foreground : Theme.error;
+                    text: SettingsState.trust-old == "" ? T.get("trust.first_title") : T.get("trust.changed_title");
+                    color: SettingsState.trust-old == "" ? Palette.foreground : Theme.error;
                 }
                 Text {
                     wrap: word-wrap;
-                    text: root.trust-old == ""
+                    text: SettingsState.trust-old == ""
                         ? T.get("trust.first_body")
                         : T.get("trust.changed_body");
                 }
-                if root.trust-old != "": Text { text: T.get("trust.trusted_until_now"); color: Theme.muted; }
-                if root.trust-old != "": Mono { text: root.trust-old; }
+                if SettingsState.trust-old != "": Text { text: T.get("trust.trusted_until_now"); color: Theme.muted; }
+                if SettingsState.trust-old != "": Mono { text: SettingsState.trust-old; }
                 Text { text: T.get("trust.shown_now"); color: Theme.muted; }
-                Mono { text: root.trust-fingerprint; font-size: 14px; font-weight: 700; }
+                Mono { text: SettingsState.trust-fingerprint; font-size: 14px; font-weight: 700; }
                 HorizontalLayout {
                     alignment: end;
                     spacing: 8px;
                     Button {
                         text: T.get("common.cancel");
-                        clicked => { root.trust-fingerprint = ""; }
+                        clicked => { SettingsState.trust-fingerprint = ""; }
                     }
                     Button {
-                        text: root.trust-old == "" ? T.get("trust.trust_connect") : T.get("trust.trust_new");
+                        text: SettingsState.trust-old == "" ? T.get("trust.trust_connect") : T.get("trust.trust_new");
                         primary: true;
-                        clicked => { root.trust(); }
+                        clicked => { SettingsState.trust(); }
                     }
                 }
             }

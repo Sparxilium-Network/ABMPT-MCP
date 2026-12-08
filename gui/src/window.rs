@@ -79,16 +79,6 @@ pub fn init(ui: &AppWindow, on_close: impl Fn() + 'static) {
     });
 }
 
-/// Bring a window that is already shown to the front.
-pub fn focus(window: &slint::Window) {
-    window.with_winit_window(|win| {
-        if win.is_minimized() == Some(true) {
-            win.set_minimized(false);
-        }
-        win.focus_window();
-    });
-}
-
 #[cfg(windows)]
 fn round_corners(window: &slint::Window) {
     use slint::winit_030::winit::platform::windows::{CornerPreference, WindowExtWindows};

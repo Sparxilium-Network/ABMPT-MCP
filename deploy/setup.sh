@@ -55,13 +55,40 @@ if [ -z "${ABMPT_SETUP_PLAIN:-}" ] && [ "$MODE" != upgrade ] && command -v whipt
 fi
 BACKTITLE="ABMPT setup  (arrow keys move, Space ticks, Tab switches buttons, Enter confirms, Esc cancels)"
 
-# tui_size: TH/TW = dialog height/width for this terminal, TL = list height
+# tui_size: TH/TW = dialog height/width for this terminal, TL = list height, TC = columns
 tui_size() {
-  local l c
-  l=$(tput lines 2>/dev/null || echo 24); c=$(tput cols 2>/dev/null || echo 80)
+  local l
+  l=$(tput lines 2>/dev/null || echo 24); TC=$(tput cols 2>/dev/null || echo 80)
   TH=$((l - 4)); [ "$TH" -gt 32 ] && TH=32; [ "$TH" -lt 14 ] && TH=14
-  TW=$((c - 4)); [ "$TW" -gt 96 ] && TW=96; [ "$TW" -lt 60 ] && TW=60
+  TW=$((TC - 4)); [ "$TW" -gt 96 ] && TW=96; [ "$TW" -lt 60 ] && TW=60
   TL=$((TH - 10)); [ "$TL" -lt 3 ] && TL=3
+  return 0
+}
+
+# fit_list PAD TAGS_VAR DESCS_VAR OUT_VAR: whiptail widens a list to its longest item but not
+# the dialog, so a long item runs past the border. Widen the dialog up to the terminal, then
+# cut descriptions that still do not fit (tag + description may be TW - PAD: 6 for a menu,
+# 11 for a checklist, measured with whiptail 0.52). The list is only as tall as its items,
+# so the text above it keeps the rest of the height.
+fit_list() {
+  local pad=$1 i len max=0 room d
+  local -n _ft=$2 _fd=$3 _fo=$4
+  for i in "${!_ft[@]}"; do
+    len=$((${#_ft[$i]} + ${#_fd[$i]}))
+    [ "$len" -gt "$max" ] && max=$len
+  done
+  if [ $((max + pad)) -gt "$TW" ]; then
+    TW=$((max + pad)); [ "$TW" -gt $((TC - 4)) ] && TW=$((TC - 4)); [ "$TW" -lt 60 ] && TW=60
+  fi
+  _fo=()
+  for i in "${!_ft[@]}"; do
+    d=${_fd[$i]}
+    room=$((TW - pad - ${#_ft[$i]}))
+    [ "${#d}" -gt "$room" ] && d="${d:0:$((room - 3))}..."
+    _fo+=("$d")
+  done
+  [ "${#_ft[@]}" -lt "$TL" ] && TL=${#_ft[@]}
+  [ "$TL" -lt 1 ] && TL=1
   return 0
 }
 
@@ -119,8 +146,9 @@ choose() {
   while [ $# -gt 0 ]; do tags+=("$1"); descs+=("$2"); shift 2; done
   if [ -n "$TUI" ]; then
     tui_size
-    local -a items=()
-    for i in "${!tags[@]}"; do items+=("${tags[$i]}" "${descs[$i]}"); done
+    local -a items=() shown=()
+    fit_list 6 tags descs shown
+    for i in "${!tags[@]}"; do items+=("${tags[$i]}" "${shown[$i]}"); done
     answer=$(wt --title "$title" --default-item "$def" --menu "$text" "$TH" "$TW" "$TL" "${items[@]}") || cancelled
     printf '%s' "$answer"
     return
@@ -152,9 +180,10 @@ checklist() {
   local i line tok answer
   if [ -n "$TUI" ]; then
     tui_size
-    local -a items=()
+    local -a items=() shown=()
+    fit_list 11 _tags _descs shown
     for i in "${!_tags[@]}"; do
-      items+=("${_tags[$i]}" "${_descs[$i]}" "$([ -n "${_sel[${_tags[$i]}]:-}" ] && echo ON || echo OFF)")
+      items+=("${_tags[$i]}" "${shown[$i]}" "$([ -n "${_sel[${_tags[$i]}]:-}" ] && echo ON || echo OFF)")
     done
     if [ ${#items[@]} -eq 0 ]; then
       return 0
@@ -308,10 +337,13 @@ Host names:   $(get_env ABMPT_TLS_SANS)
 EULA:         accepted $(get_env ABMPT_EULA_ACCEPTED_AT)
 Host readers: $(get_env ABMPT_HOST_READERS | sed 's/^$/(none)/')
 Host writers: $(get_env ABMPT_HOST_WRITERS | sed 's/^$/(none)/')
-GUI (SSH):    $(ssh_summary)"
+GUI (SSH):    $(ssh_summary)
+
+Upgrade keeps all settings, fixes permissions, rebuilds and restarts (git pull first).
+Running servers are saved and stopped; autostart instances boot again."
     [ -z "$TUI" ] && bold "Existing installation found"
     MODE=$(choose "Existing installation found" "$summary" upgrade \
-      upgrade "Upgrade: keep all settings, fix permissions, rebuild and restart (git pull first; running servers are saved and stopped, autostart instances boot again)" \
+      upgrade "Upgrade: keep all settings, rebuild and restart" \
       setup "Setup: review or change settings, and create tokens")
   fi
 elif [ "$MODE" = upgrade ]; then

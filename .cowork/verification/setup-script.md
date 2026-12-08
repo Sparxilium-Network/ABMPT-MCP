@@ -33,3 +33,10 @@ Host access 步驟（5269f21）多了 Readers、Writers 兩個提示，`.env` �
 替身測試（Debian bookworm，stub docker／curl／hostname／systemctl）新增 GUI 步驟的輸入並調整舊情境，另加 4 個情境：啟用 GUI 並只勾選 Ed25519（選項被丟棄並提醒、RSA 列為不支援、檔案 600 屬 10001、`ssh/` 700）、重跑 Setup 保留金鑰並貼上 P-384 且改 port、貼 RSA 被拒且全部取消後關閉、選否後關閉。`.env` 第 1 版升級到第 4 版會補上 SSH 相關設定。18 個情境 95 項全部通過。
 whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單一個字：whiptail 以游標移動畫空白），跑完金鑰寫入、`ABMPT_SSH=on`。`docker compose config` 確認疊加檔把 SSH port 發佈在 `ABMPT_BIND_IP`。
 未測：真實主機上的 whiptail 執行與實際啟動 SSH 的容器。
+
+## whiptail 選單超出框線（2026-12-08）
+使用者在主機上執行 setup.sh，截圖顯示「Existing installation found」選單的 upgrade 項目（約 150 字）超出對話框右邊，上方摘要只剩 3 行（EULA、Host readers／writers、GUI 被切掉）。原因：whiptail 會把清單撐到最長項目的寬度，但對話框寬度不變（TW 上限 96）；清單高度固定為 TH − 10，項目只有 2 個時文字區被擠掉。
+- 實測（Debian trixie、whiptail 0.52、tmux 150 欄）：選單在「標籤 + 說明 ≤ TW − 6」以內不會超出，checklist 為 TW − 11；TW 60 時規則相同。
+- 修正：`fit_list` 先把對話框加寬（最多到終端機寬度 − 4），仍放不下的說明截斷並加 `...`；清單高度改為項目數（不超過原本的 TH − 10）。upgrade 項目改短，細節（修正權限、先 git pull、伺服器會存檔停止、autostart 重新開機）移到選單上方的文字。
+- 驗證：以 setup.sh 自己的畫面函式在 tmux 150 欄與 80 欄繪製 upgrade 選單與含長金鑰說明的 checklist，全部在框內，摘要 7 行都看得到；80 欄時 checklist 的長說明被截斷。替身測試 95 項全部通過（與修改前結果相同）。
+- 未測：在真實主機上重跑（不碰 .206，由使用者確認）。

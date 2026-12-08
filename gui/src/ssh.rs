@@ -272,13 +272,13 @@ fn explain(e: &str) -> String {
     // Windows words these in the system language, so the error codes are checked too
     // (10061 / 111 refused, 11001 host not found, 10060 / 110 timed out).
     if has("refused") || has("os error 10061") || has("os error 111)") {
-        tr("connection refused: is the GUI enabled in setup.sh (step 5) and the port published on this address?").into()
+        tr("ssh.refused").into()
     } else if has("No such host") || has("not known") || has("failed to lookup") || has("os error 11001") {
-        tr("host name not found").into()
+        tr("ssh.host_not_found").into()
     } else if has("NoCommonAlgo") || has("No common") {
-        tr("no common SSH algorithm (the service requires ML-KEM key exchange)").into()
+        tr("ssh.no_common_algorithm").into()
     } else if has("timed out") || has("os error 10060") || has("os error 110)") {
-        tr("no answer from the host (firewall, wrong address or ABMPT_BIND_IP?)").into()
+        tr("ssh.no_answer").into()
     } else {
         e.to_string()
     }
@@ -317,7 +317,7 @@ impl Handle {
     /// (`upload_id`, `plugin`, ...). Header line `{"filename", "size"}`, the bytes, EOF.
     pub async fn upload(&self, path: &Path) -> Result<Value, String> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let filename = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| tr("bad file name").to_string())?;
+        let filename = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| tr("ssh.bad_file_name").to_string())?;
         let mut file = tokio::fs::File::open(path).await.map_err(|e| format!("{}: {e}", path.display()))?;
         let size = file.metadata().await.map_err(|e| e.to_string())?.len();
         let ch = self.ssh.channel_open_session().await.map_err(|e| e.to_string())?;
@@ -337,7 +337,7 @@ impl Handle {
         if out.trim().is_empty() {
             return Err(match (sent, read) {
                 (Err(e), _) | (_, Err(e)) => e.to_string(),
-                _ => tr("no reply from the service").into(),
+                _ => tr("ssh.no_reply").into(),
             });
         }
         let v: Value = serde_json::from_str(out.trim()).map_err(|e| format!("{e}: {out}"))?;
@@ -359,11 +359,11 @@ impl Handle {
         r.get_mut().write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
         let mut line = Vec::new();
         (&mut r).take(64 * 1024).read_until(b'\n', &mut line).await.map_err(|e| e.to_string())?;
-        let head: Value = serde_json::from_slice(&line).map_err(|_| tr("no reply from the service").to_string())?;
+        let head: Value = serde_json::from_slice(&line).map_err(|_| tr("ssh.no_reply").to_string())?;
         if let Some(e) = head["error"].as_str() {
             return Err(e.to_string());
         }
-        let size = head["size"].as_u64().ok_or_else(|| tr("no reply from the service").to_string())?;
+        let size = head["size"].as_u64().ok_or_else(|| tr("ssh.no_reply").to_string())?;
         let mut part = dest.as_os_str().to_owned();
         part.push(".part");
         let part = PathBuf::from(part);
@@ -381,7 +381,7 @@ impl Handle {
             }
             Ok(n) => {
                 let _ = tokio::fs::remove_file(&part).await;
-                Err(trf("download interrupted: got {} of {} bytes", &[&n, &size]))
+                Err(trf("ssh.download_interrupted", &[("got", &n), ("size", &size)]))
             }
             Err(e) => {
                 let _ = tokio::fs::remove_file(&part).await;

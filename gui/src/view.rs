@@ -102,15 +102,15 @@ pub fn host_text(stats: &Value) -> String {
     let h = &stats["host"];
     let mut parts = Vec::new();
     if let Some(c) = h["cpus"].as_u64() {
-        parts.push(trf("{} CPU", &[&c]));
+        parts.push(trf("host.cpus", &[("count", &c)]));
     }
     if let Some(l) = h["load_avg"][0].as_f64() {
-        parts.push(trf("load {}", &[&format!("{l:.2}")]));
+        parts.push(trf("host.load", &[("load", &format!("{l:.2}"))]));
     }
     if let (Some(t), Some(a)) = (h["mem_total_mb"].as_f64(), h["mem_available_mb"].as_f64()) {
-        parts.push(trf("memory {} free of {}", &[&fmt_mb(a), &fmt_mb(t)]));
+        parts.push(trf("host.memory", &[("free", &fmt_mb(a)), ("total", &fmt_mb(t))]));
     }
-    if parts.is_empty() { String::new() } else { trf("Host: {}", &[&parts.join(" · ")]) }
+    if parts.is_empty() { String::new() } else { trf("host.line", &[("parts", &parts.join(" · "))]) }
 }
 
 pub fn facts(d: &Value, s: Option<&Value>) -> Vec<Fact> {
@@ -121,30 +121,30 @@ pub fn facts(d: &Value, s: Option<&Value>) -> Vec<Fact> {
         }
     };
     let str_of = |k: &str| d[k].as_str().unwrap_or("").to_string();
-    let kind = tr(if d["kind"] == "velocity" { "Velocity proxy" } else { "Paper/Folia server" });
-    add("Kind", kind.into());
-    add("Proxy", str_of("proxy"));
+    let kind = tr(if d["kind"] == "velocity" { "fact.kind_proxy" } else { "fact.kind_server" });
+    add("fact.kind", kind.into());
+    add("fact.proxy", str_of("proxy"));
     let backends: Vec<_> = d["backends"].as_array().into_iter().flatten().filter_map(|b| b.as_str()).collect();
-    add("Backends", backends.join(", "));
-    add("Core jar", str_of("core_jar"));
-    add("Game port", d["game_port"].as_u64().map(|p| p.to_string()).unwrap_or_default());
-    add("Memory (-Xmx)", str_of("memory"));
-    add("Java", str_of("java"));
-    add("Autostart", tr(if d["autostart"].as_bool() == Some(true) { "yes" } else { "no" }).into());
-    add("Online players", d["online_players"].as_u64().map(|p| p.to_string()).unwrap_or_default());
+    add("fact.backends", backends.join(", "));
+    add("fact.core_jar", str_of("core_jar"));
+    add("fact.game_port", d["game_port"].as_u64().map(|p| p.to_string()).unwrap_or_default());
+    add("fact.memory", str_of("memory"));
+    add("fact.java", str_of("java"));
+    add("fact.autostart", tr(if d["autostart"].as_bool() == Some(true) { "common.yes" } else { "common.no" }).into());
+    add("fact.online_players", d["online_players"].as_u64().map(|p| p.to_string()).unwrap_or_default());
     if let Some(s) = s {
-        add("Uptime", s["uptime_secs"].as_u64().map(fmt_uptime).unwrap_or_default());
-        add("Process id", s["pid"].as_u64().map(|p| p.to_string()).unwrap_or_default());
-        add("Threads", s["threads"].as_u64().map(|p| p.to_string()).unwrap_or_default());
+        add("fact.uptime", s["uptime_secs"].as_u64().map(fmt_uptime).unwrap_or_default());
+        add("fact.pid", s["pid"].as_u64().map(|p| p.to_string()).unwrap_or_default());
+        add("fact.threads", s["threads"].as_u64().map(|p| p.to_string()).unwrap_or_default());
         let three = |k: &str| {
             let t: Vec<_> = s[k].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| format!("{x:.2}")).collect();
             t.join(" / ")
         };
-        add("TPS 1m / 5m / 15m", three("tps"));
-        add("Region TPS low / median / high", three("region_tps"));
+        add("fact.tps", three("tps"));
+        add("fact.region_tps", three("region_tps"));
     }
-    add("Busy", str_of("busy"));
-    add("Last exit", str_of("last_exit"));
+    add("fact.busy", str_of("busy"));
+    add("fact.last_exit", str_of("last_exit"));
     f
 }
 
@@ -167,7 +167,7 @@ pub fn plugin_rows(v: &Value) -> Vec<PluginRow> {
             let name = p["name"].as_str().unwrap_or("?");
             PluginRow {
                 name: name.into(),
-                version: p["version"].as_str().unwrap_or(tr("(no version)")).into(),
+                version: p["version"].as_str().unwrap_or(tr("plugins.no_version")).into(),
                 file: p["file"].as_str().unwrap_or("").into(),
                 backups: backups(name) as i32,
             }
@@ -179,11 +179,11 @@ pub fn plugin_rows(v: &Value) -> Vec<PluginRow> {
 pub fn deploy_summary(name: &str, v: &Value) -> String {
     let plugin = v["plugin"].as_str().unwrap_or("?");
     let version = v["version"].as_str().unwrap_or("");
-    let mut t = trf("Deployed {} {} to '{}'. It loads at the next restart.", &[&plugin, &version, &name]);
+    let mut t = trf("plugins.deployed", &[("plugin", &plugin), ("version", &version), ("name", &name)]);
     let replaced: Vec<&str> = v["replaced"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if !replaced.is_empty() {
         t.push(' ');
-        t.push_str(&trf("Replaced {} (kept as a backup).", &[&replaced.join(", ")]));
+        t.push_str(&trf("plugins.replaced", &[("files", &replaced.join(", "))]));
     }
     t
 }
@@ -238,13 +238,13 @@ pub fn prop_value(kind: i32, text: &str) -> Value {
 pub fn props_summary(v: &Value) -> String {
     let changed = v["changed"].as_array().map_or(0, Vec::len);
     let mut t = if changed == 0 {
-        tr("Nothing changed.").to_string()
+        tr("props.unchanged").to_string()
     } else {
-        trf("Saved {} setting(s) (the previous file was backed up). They apply at the next restart.", &[&changed])
+        trf("props.saved", &[("count", &changed)])
     };
     if v["changed"].as_array().into_iter().flatten().any(|c| c["effect"] == "new_world") {
         t.push(' ');
-        t.push_str(tr("Some only apply to a new world (Reset world)."));
+        t.push_str(tr("props.new_world_note"));
     }
     t
 }
@@ -280,7 +280,7 @@ pub fn jar_name_from_file(file: &str) -> String {
 /// Status line after `instance_create`.
 pub fn create_summary(name: &str, v: &Value) -> String {
     let port = v["instance"]["game_port"].as_u64().unwrap_or(0);
-    let mut t = trf("Created '{}' (game port {}).", &[&name, &port]);
+    let mut t = trf("create.done", &[("name", &name), ("port", &port)]);
     let all = v["default_plugins"].as_array().cloned().unwrap_or_default();
     let ok: Vec<String> = all
         .iter()
@@ -290,11 +290,11 @@ pub fn create_summary(name: &str, v: &Value) -> String {
     let failed: Vec<&str> = all.iter().filter(|p| p["installed"] != true).filter_map(|p| p["plugin"].as_str()).collect();
     if !ok.is_empty() {
         t.push(' ');
-        t.push_str(&trf("Plugins: {}.", &[&ok.join(", ")]));
+        t.push_str(&trf("create.plugins", &[("plugins", &ok.join(", "))]));
     }
     if !failed.is_empty() {
         t.push(' ');
-        t.push_str(&trf("Not installed: {} (Modrinth unreachable or no matching version; upload them yourself).", &[&failed.join(", ")]));
+        t.push_str(&trf("create.not_installed", &[("plugins", &failed.join(", "))]));
     }
     t
 }
@@ -386,7 +386,7 @@ pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
 
     vec![
         Chart {
-            title: tr("CPU (100% = one core)").into(),
+            title: tr("chart.cpu").into(),
             now: cur("cpu_percent").map(|c| format!("{c:.1}%")).unwrap_or("-".into()).into(),
             path: path(&cpu, cpu_max).into(),
             limit_path: "".into(),
@@ -395,7 +395,7 @@ pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
             line_color: Color::from_rgb_u8(0x40, 0x90, 0xe0),
         },
         Chart {
-            title: tr("Memory (process; red = -Xmx)").into(),
+            title: tr("chart.memory").into(),
             now: cur("rss_mb").map(fmt_mb).unwrap_or("-".into()).into(),
             path: path(&rss, mem_max).into(),
             limit_path: limit_path.into(),
@@ -405,11 +405,11 @@ pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
         },
         Chart {
             title: tr(if is_proxy {
-                "TPS (not available on a proxy)"
+                "chart.tps_proxy"
             } else if s.is_some_and(|s| s["region_tps"].is_array()) {
-                "TPS (Folia: median region)"
+                "chart.tps_folia"
             } else {
-                "TPS (1-minute average)"
+                "chart.tps_paper"
             })
             .into(),
             now: s.and_then(tps_now).map(|t| format!("{t:.2}")).unwrap_or("-".into()).into(),
@@ -420,7 +420,7 @@ pub fn charts(d: &Value, h: Option<&Hist>, s: Option<&Value>) -> Vec<Chart> {
             line_color: Color::from_rgb_u8(0x3c, 0xb3, 0x71),
         },
         Chart {
-            title: tr("Online players").into(),
+            title: tr("chart.players").into(),
             now: d["online_players"].as_u64().map(|p| p.to_string()).unwrap_or("-".into()).into(),
             path: path(&players, players_max).into(),
             limit_path: "".into(),
@@ -463,15 +463,15 @@ pub fn log_lines(text: &str, hide_rcon: bool) -> Vec<LogLine> {
 /// The verb of an action ("start", "stop", "restart") in the window's language.
 pub fn action_word(action: &str) -> &'static str {
     match action {
-        "start" => tr("start"),
-        "stop" => tr("stop"),
-        "restart" => tr("restart"),
+        "start" => tr("action.start"),
+        "stop" => tr("action.stop"),
+        "restart" => tr("action.restart"),
         _ => "?",
     }
 }
 
 pub fn action_summary(action: &str, name: &str, r: Result<String, String>) -> String {
-    let failed = |why: &str| trf("{} '{}' failed: {}", &[&action_word(action), &name, &why]);
+    let failed = |why: &str| trf("action.failed", &[("action", &action_word(action)), ("name", &name), ("error", &why)]);
     let t = match r {
         Err(e) => return failed(e.lines().next().unwrap_or("")),
         Ok(t) => t,
@@ -480,22 +480,22 @@ pub fn action_summary(action: &str, name: &str, r: Result<String, String>) -> St
     let boot = if action == "restart" { &v["boot"] } else { &v };
     let secs = |x: &Value| format!("{:.1}", x["seconds"].as_f64().unwrap_or(0.0));
     match action {
-        "stop" if v["forced_kill"] == true => trf("Stopped '{}' in {} s (forced kill).", &[&name, &secs(&v)]),
-        "stop" => trf("Stopped '{}' in {} s.", &[&name, &secs(&v)]),
+        "stop" if v["forced_kill"] == true => trf("action.stopped_forced", &[("name", &name), ("seconds", &secs(&v))]),
+        "stop" => trf("action.stopped", &[("name", &name), ("seconds", &secs(&v))]),
         _ if boot["ok"] == true => trf(
             if action == "restart" {
-                "Restarted '{}': booted in {} s, {} errors, {} warnings."
+                "action.restarted"
             } else {
-                "Started '{}': booted in {} s, {} errors, {} warnings."
+                "action.started"
             },
             &[
-                &name,
-                &secs(boot),
-                &boot["error_count"].as_u64().unwrap_or(0),
-                &boot["warning_count"].as_u64().unwrap_or(0),
+                ("name", &name),
+                ("seconds", &secs(boot)),
+                ("errors", &boot["error_count"].as_u64().unwrap_or(0)),
+                ("warnings", &boot["warning_count"].as_u64().unwrap_or(0)),
             ],
         ),
-        _ => failed(boot["failure"].as_str().unwrap_or(tr("see the log"))),
+        _ => failed(boot["failure"].as_str().unwrap_or(tr("action.see_log"))),
     }
 }
 

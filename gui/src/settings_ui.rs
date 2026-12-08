@@ -7,7 +7,7 @@ use slint::{ComponentHandle, Model, SharedString, Weak};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
-    AppWindow, Cmd, ConnectReq, SettingsWindow, Theme,
+    AppWindow, Cmd, ConnectReq, SettingsWindow, T, Theme,
     config::{self, Settings, WindowSize},
     i18n::{self, tr, trf},
     model, ssh, window,
@@ -27,6 +27,25 @@ pub fn apply_theme(ui: &AppWindow, sw: &SettingsWindow, s: &Settings) {
     for theme in [ui.global::<Theme>(), sw.global::<Theme>()] {
         theme.set_appearance(appearance);
         theme.set_font(font);
+    }
+}
+
+/// Answer the windows' `T.get` / `T.format` from the JSON catalogs. Once, at start.
+pub fn install_text(ui: &AppWindow, sw: &SettingsWindow) {
+    for t in [ui.global::<T>(), sw.global::<T>()] {
+        t.on_lookup(|key, language| i18n::text(i18n::Language::from_index(language), &key).into());
+        t.on_lookup_format(|key, language, args| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            i18n::format_pairs(i18n::Language::from_index(language), &key, &args).into()
+        });
+    }
+}
+
+/// Switch both windows and the Rust texts to the language of the preferences.
+pub fn apply_language(ui: &AppWindow, sw: &SettingsWindow, code: &str) {
+    let language = i18n::apply(code).index();
+    for t in [ui.global::<T>(), sw.global::<T>()] {
+        t.set_language(language);
     }
 }
 
@@ -76,7 +95,7 @@ impl Ctx {
         if let Err(e) = config::save(&s)
             && let Some(ui) = self.ui.upgrade()
         {
-            ui.set_message(trf("Settings not saved: {}", &[&format!("{e:#}")]).into());
+            ui.set_message(trf("settings.save_failed", &[("error", &format!("{e:#}"))]).into());
         }
     }
 
@@ -87,7 +106,7 @@ impl Ctx {
         let port = if port.is_empty() { Ok(config::DEFAULT_PORT) } else { port.parse::<u16>().map_err(|_| ()) };
         match (host.is_empty(), port) {
             (false, Ok(p)) if p > 0 => Ok((host, p)),
-            _ => Err(tr("Enter the address and choose a key.").into()),
+            _ => Err(tr("conn.incomplete").into()),
         }
     }
 
@@ -97,7 +116,7 @@ impl Ctx {
         let key_path = sw.get_key_path().trim().trim_matches('"').to_string();
         let (host, port) = match Self::address(&sw) {
             Ok(a) if !key_path.is_empty() => a,
-            Ok(_) => return self.invalid(tr("Enter the address and choose a key.").into()),
+            Ok(_) => return self.invalid(tr("conn.incomplete").into()),
             Err(e) => return self.invalid(e),
         };
         let known = {
@@ -155,7 +174,7 @@ fn show_key_info(sw: &SettingsWindow) {
     } else {
         match ssh::inspect_key(std::path::Path::new(&path)) {
             Ok(k) => (key_description(&k), !k.supported, k.encrypted),
-            Err(ssh::ConnectError::NotPrivateKey) => (tr("not an OpenSSH private key").into(), true, false),
+            Err(ssh::ConnectError::NotPrivateKey) => (tr("key.not_openssh").into(), true, false),
             Err(ssh::ConnectError::Key(e)) => (e, true, false),
             Err(_) => (String::new(), true, false),
         }
@@ -169,13 +188,13 @@ fn show_key_info(sw: &SettingsWindow) {
 }
 
 fn key_description(k: &ssh::FoundKey) -> String {
-    let comment = if k.comment.is_empty() { tr("(no comment)") } else { k.comment.as_str() };
+    let comment = if k.comment.is_empty() { tr("key.no_comment") } else { k.comment.as_str() };
     let mut parts = vec![k.algorithm.clone(), comment.to_string(), k.fingerprint.clone()];
     if k.encrypted {
-        parts.push(tr("passphrase protected").into());
+        parts.push(tr("key.passphrase_protected").into());
     }
     if !k.supported {
-        parts.push(tr("not supported (use Ed25519, ECDSA P-384 or P-521)").into());
+        parts.push(tr("key.unsupported_hint").into());
     }
     parts.join(" · ")
 }
@@ -196,7 +215,7 @@ fn scan(sw: &SettingsWindow) {
             let mut l = format!("{file}  ({} {})", k.algorithm, k.comment);
             if !k.supported {
                 l.push_str(" — ");
-                l.push_str(tr("not supported"));
+                l.push_str(tr("key.unsupported"));
             }
             l.into()
         })
@@ -216,7 +235,7 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
     sw.set_language(config::index_of(&config::LANGUAGES, &s.language));
     sw.set_version(env!("CARGO_PKG_VERSION").into());
     sw.set_config_path(config::path().map(|p| p.display().to_string()).unwrap_or_default().into());
-    sw.set_conn_text(tr("Not connected").into());
+    sw.set_conn_text(tr("conn.not_connected").into());
     scan(sw);
     ctx.show_known(sw);
     if let Some(w) = s.settings_window.and_then(|w| w.usable(WindowSize::SETTINGS_MIN)) {
@@ -238,7 +257,7 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
     let w = sw.as_weak();
     sw.on_browse_key(move || {
         let sw = w.unwrap();
-        let mut dialog = rfd::FileDialog::new().set_title(tr("Private key"));
+        let mut dialog = rfd::FileDialog::new().set_title(tr("conn.private_key"));
         if let Some(d) = config::ssh_dir().filter(|d| d.is_dir()) {
             dialog = dialog.set_directory(d);
         }
@@ -296,7 +315,7 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
         let picked = std::env::var_os("ABMPT_GUI_CAPTURE_CORE").map(std::path::PathBuf::from);
         #[cfg(not(feature = "capture"))]
         let picked = rfd::FileDialog::new()
-            .set_title(tr("Upload a core jar"))
+            .set_title(tr("core.upload_dialog"))
             .add_filter("Server jar (.jar)", &["jar"])
             .pick_file();
         let Some(path) = picked else { return };
@@ -326,7 +345,7 @@ pub fn init(ctx: &Ctx, sw: &SettingsWindow, s: &Settings) {
             changed
         };
         if language_changed {
-            i18n::apply(&c.prefs.borrow().language);
+            apply_language(&ui, &sw, &c.prefs.borrow().language);
             // Texts made in Rust: key facts here, the rest from the worker.
             show_key_info(&sw);
             let _ = c.tx.send(Cmd::Repaint);

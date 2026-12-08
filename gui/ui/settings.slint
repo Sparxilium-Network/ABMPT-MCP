@@ -1,7 +1,7 @@
 // Settings: a separate, resizable window with its own frame. Pages: Connection (0),
 // Tokens (1), Core jars (4), Preferences (2), About (3).
 import { Button, LineEdit, TextEdit, ComboBox, ScrollView, Palette } from "std-widgets.slint";
-import { Theme, AppearanceSync } from "theme.slint";
+import { Theme, AppearanceSync, T } from "theme.slint";
 
 export struct TokenRow {
     name: string,
@@ -65,7 +65,7 @@ component Dot inherits Rectangle {
 }
 
 export component SettingsWindow inherits Window {
-    title: @tr("ABMPT Settings");
+    title: T.get("settings.title");
     icon: @image-url("../../assets/icons/abmpt-256.png");
     default-font-family: Theme.font-family;
     default-font-weight: Theme.font-weight;
@@ -155,9 +155,9 @@ export component SettingsWindow inherits Window {
                 padding: 8px;
                 spacing: 2px;
                 alignment: start;
-                NavItem { text: @tr("Connection"); selected: root.page == 0; clicked => { root.page = 0; } }
+                NavItem { text: T.get("settings.nav_connection"); selected: root.page == 0; clicked => { root.page = 0; } }
                 NavItem {
-                    text: @tr("AI tokens");
+                    text: T.get("settings.nav_tokens");
                     selected: root.page == 1;
                     clicked => {
                         root.page = 1;
@@ -165,15 +165,15 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 NavItem {
-                    text: @tr("Core jars");
+                    text: T.get("settings.nav_core_jars");
                     selected: root.page == 4;
                     clicked => {
                         root.page = 4;
                         if (root.connected) { root.refresh-core-jars(); }
                     }
                 }
-                NavItem { text: @tr("Preferences"); selected: root.page == 2; clicked => { root.page = 2; } }
-                NavItem { text: @tr("About"); selected: root.page == 3; clicked => { root.page = 3; } }
+                NavItem { text: T.get("settings.nav_preferences"); selected: root.page == 2; clicked => { root.page = 2; } }
+                NavItem { text: T.get("settings.nav_about"); selected: root.page == 3; clicked => { root.page = 3; } }
             }
         }
 
@@ -184,11 +184,11 @@ export component SettingsWindow inherits Window {
                 padding: 16px;
                 spacing: 10px;
                 alignment: start;
-                Heading { text: @tr("Connection"); }
-                Hint { text: @tr("The GUI logs in to the service over SSH with a key that setup.sh (step 5) put on the server. Only Ed25519 and ECDSA P-384 / P-521 keys work; the key exchange is ML-KEM hybrid only."); }
+                Heading { text: T.get("settings.nav_connection"); }
+                Hint { text: T.get("conn.description"); }
                 HorizontalLayout {
                     spacing: 8px;
-                    Label { text: @tr("Address"); }
+                    Label { text: T.get("conn.address"); }
                     LineEdit {
                         text <=> root.host;
                         placeholder-text: "192.168.1.10";
@@ -199,7 +199,7 @@ export component SettingsWindow inherits Window {
                 }
                 HorizontalLayout {
                     spacing: 8px;
-                    Label { text: @tr("SSH port"); }
+                    Label { text: T.get("conn.port"); }
                     LineEdit {
                         width: 110px;
                         text <=> root.port;
@@ -212,7 +212,7 @@ export component SettingsWindow inherits Window {
                 }
                 HorizontalLayout {
                     spacing: 8px;
-                    Label { text: @tr("Private key"); }
+                    Label { text: T.get("conn.private_key"); }
                     ComboBox {
                         horizontal-stretch: 1;
                         model: root.key-labels;
@@ -226,12 +226,12 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     Button {
-                        text: @tr("Browse…");
+                        text: T.get("conn.browse");
                         enabled: !root.connected && !root.connecting;
                         clicked => { root.browse-key(); }
                     }
                     Button {
-                        text: @tr("Rescan");
+                        text: T.get("conn.rescan");
                         enabled: !root.connected && !root.connecting;
                         clicked => { root.rescan-keys(); }
                     }
@@ -241,7 +241,7 @@ export component SettingsWindow inherits Window {
                     Label { text: ""; }
                     LineEdit {
                         text <=> root.key-path;
-                        placeholder-text: @tr("Path of an OpenSSH private key");
+                        placeholder-text: T.get("conn.key_path_hint");
                         font-family: "Consolas";
                         enabled: !root.connected && !root.connecting;
                         edited => {
@@ -260,26 +260,26 @@ export component SettingsWindow inherits Window {
                 }
                 HorizontalLayout {
                     spacing: 8px;
-                    Label { text: @tr("Passphrase"); }
+                    Label { text: T.get("conn.passphrase"); }
                     LineEdit {
                         text <=> root.passphrase;
                         input-type: password;
                         enabled: root.key-encrypted && !root.connected && !root.connecting;
-                        placeholder-text: root.key-encrypted ? @tr("Needed for this key; never saved") : @tr("Not needed for this key");
+                        placeholder-text: root.key-encrypted ? T.get("conn.passphrase_needed") : T.get("conn.passphrase_not_needed");
                         accepted => { root.connect(); }
                     }
                 }
                 HorizontalLayout {
                     spacing: 8px;
-                    Label { text: @tr("Host key"); }
+                    Label { text: T.get("conn.host_key"); }
                     Mono {
-                        text: root.known-fingerprint != "" ? root.known-fingerprint : @tr("not trusted yet (asked on the first connection)");
+                        text: root.known-fingerprint != "" ? root.known-fingerprint : T.get("conn.host_key_untrusted");
                         color: root.known-fingerprint != "" ? Palette.foreground : Theme.muted;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
                     Button {
-                        text: @tr("Forget");
+                        text: T.get("conn.forget");
                         enabled: root.known-fingerprint != "" && !root.connected && !root.connecting;
                         clicked => { root.forget-fingerprint(); }
                     }
@@ -299,13 +299,13 @@ export component SettingsWindow inherits Window {
                         color: root.conn-state == 3 ? Theme.error : Palette.foreground;
                     }
                     if !root.connected: Button {
-                        text: @tr("Connect");
+                        text: T.get("conn.connect");
                         primary: true;
                         enabled: !root.connecting;
                         clicked => { root.connect(); }
                     }
                     if root.connected: Button {
-                        text: @tr("Disconnect");
+                        text: T.get("conn.disconnect");
                         clicked => { root.disconnect(); }
                     }
                 }
@@ -320,24 +320,24 @@ export component SettingsWindow inherits Window {
             padding: 16px;
             spacing: 10px;
             alignment: start;
-            Heading { text: @tr("AI tokens"); }
-            Hint { text: @tr("AI agents use the MCP endpoint over HTTPS with a token. Tokens are managed here or with abmpt token on the server; the token text is shown only once, when it is created."); }
+            Heading { text: T.get("settings.nav_tokens"); }
+            Hint { text: T.get("token.description"); }
             if !root.connected: Text {
-                text: @tr("Connect first (Connection page).");
+                text: T.get("token.connect_first");
                 color: Theme.muted;
             }
             HorizontalLayout {
                 spacing: 8px;
                 new-name := LineEdit {
                     text <=> root.new-token-name;
-                    placeholder-text: @tr("Name, e.g. claude (a-z, 0-9, - and _)");
+                    placeholder-text: T.get("token.name_hint");
                     enabled: root.connected && !root.token-busy;
                     accepted => {
                         if (self.text != "") { root.create-token(self.text); }
                     }
                 }
                 Button {
-                    text: @tr("Create token");
+                    text: T.get("token.create");
                     primary: true;
                     enabled: root.connected && !root.token-busy && root.new-token-name != "";
                     clicked => { root.create-token(root.new-token-name); }
@@ -351,7 +351,7 @@ export component SettingsWindow inherits Window {
                     padding: 10px;
                     spacing: 6px;
                     Text {
-                        text: @tr("New token '{}': copy it now, it is not shown again.", root.created-name);
+                        text: T.format("token.new_notice", ["name", root.created-name]);
                         font-weight: 700;
                         wrap: word-wrap;
                     }
@@ -363,14 +363,14 @@ export component SettingsWindow inherits Window {
                             font-family: "Consolas";
                         }
                         Button {
-                            text: @tr("Copy");
+                            text: T.get("common.copy");
                             clicked => {
                                 token-text.select-all();
                                 token-text.copy();
                             }
                         }
                     }
-                    Hint { text: @tr("MCP client entry (for .mcp.json and similar):"); }
+                    Hint { text: T.get("token.entry_label"); }
                     entry-text := TextEdit {
                         height: 130px;
                         text: root.created-entry;
@@ -381,14 +381,14 @@ export component SettingsWindow inherits Window {
                         alignment: end;
                         spacing: 8px;
                         Button {
-                            text: @tr("Copy entry");
+                            text: T.get("token.copy_entry");
                             clicked => {
                                 entry-text.select-all();
                                 entry-text.copy();
                             }
                         }
                         Button {
-                            text: @tr("Done");
+                            text: T.get("common.done");
                             clicked => {
                                 root.created-token = "";
                                 root.created-entry = "";
@@ -400,16 +400,16 @@ export component SettingsWindow inherits Window {
             }
             HorizontalLayout {
                 spacing: 8px;
-                Text { text: @tr("Name"); width: 200px; font-weight: 700; }
-                Text { text: @tr("Created"); font-weight: 700; horizontal-stretch: 1; }
+                Text { text: T.get("common.name"); width: 200px; font-weight: 700; }
+                Text { text: T.get("token.col_created"); font-weight: 700; horizontal-stretch: 1; }
                 Button {
-                    text: @tr("Refresh");
+                    text: T.get("common.refresh");
                     enabled: root.connected && !root.token-busy;
                     clicked => { root.refresh-tokens(); }
                 }
             }
             if root.connected && root.tokens.length == 0: Text {
-                text: @tr("No tokens yet.");
+                text: T.get("token.empty");
                 color: Theme.muted;
             }
             for t in root.tokens: HorizontalLayout {
@@ -419,23 +419,23 @@ export component SettingsWindow inherits Window {
                 Text { text: t.name; width: 200px; vertical-alignment: center; overflow: elide; }
                 if root.revoke-pending != t.name: Text { text: t.created; vertical-alignment: center; horizontal-stretch: 1; color: Theme.muted; overflow: elide; }
                 if root.revoke-pending != t.name: Button {
-                    text: @tr("Revoke…");
+                    text: T.get("token.revoke_ask");
                     enabled: root.connected && !root.token-busy;
                     clicked => { root.revoke-pending = t.name; }
                 }
                 if root.revoke-pending == t.name: Text {
-                    text: @tr("Agents using it stop working at once.");
+                    text: T.get("token.revoke_warning");
                     color: Theme.error;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     wrap: word-wrap;
                 }
                 if root.revoke-pending == t.name: Button {
-                    text: @tr("Cancel");
+                    text: T.get("common.cancel");
                     clicked => { root.revoke-pending = ""; }
                 }
                 if root.revoke-pending == t.name: Button {
-                    text: @tr("Revoke");
+                    text: T.get("token.revoke");
                     primary: true;
                     enabled: !root.token-busy;
                     clicked => {
@@ -459,21 +459,21 @@ export component SettingsWindow inherits Window {
             padding: 16px;
             spacing: 10px;
             alignment: start;
-            Heading { text: @tr("Core jars"); }
-            Hint { text: @tr("Paper, Folia and Velocity server jars that instances are created from. A jar still used by an instance cannot be deleted."); }
+            Heading { text: T.get("settings.nav_core_jars"); }
+            Hint { text: T.get("core.description"); }
             if !root.connected: Text {
-                text: @tr("Connect first (Connection page).");
+                text: T.get("token.connect_first");
                 color: Theme.muted;
             }
             HorizontalLayout {
                 spacing: 8px;
                 LineEdit {
                     text <=> root.new-core-name;
-                    placeholder-text: @tr("Name, e.g. folia-26-3 (empty = from the file name)");
+                    placeholder-text: T.get("core.name_hint");
                     enabled: root.connected && !root.core-busy;
                 }
                 Button {
-                    text: @tr("Upload jar…");
+                    text: T.get("core.upload");
                     primary: true;
                     enabled: root.connected && !root.core-busy;
                     clicked => { root.upload-core-jar(root.new-core-name); }
@@ -481,18 +481,18 @@ export component SettingsWindow inherits Window {
             }
             HorizontalLayout {
                 spacing: 8px;
-                Text { text: @tr("Name"); width: 170px; font-weight: 700; }
-                Text { text: @tr("File"); width: 170px; font-weight: 700; }
-                Text { text: @tr("Size"); width: 70px; font-weight: 700; }
+                Text { text: T.get("common.name"); width: 170px; font-weight: 700; }
+                Text { text: T.get("common.file"); width: 170px; font-weight: 700; }
+                Text { text: T.get("core.col_size"); width: 70px; font-weight: 700; }
                 Rectangle { horizontal-stretch: 1; }
                 Button {
-                    text: @tr("Refresh");
+                    text: T.get("common.refresh");
                     enabled: root.connected && !root.core-busy;
                     clicked => { root.refresh-core-jars(); }
                 }
             }
             if root.connected && root.core-jars.length == 0: Text {
-                text: @tr("No core jars yet.");
+                text: T.get("core.empty");
                 color: Theme.muted;
             }
             for j in root.core-jars: HorizontalLayout {
@@ -504,23 +504,23 @@ export component SettingsWindow inherits Window {
                 Text { text: j.size; width: 70px; vertical-alignment: center; color: Theme.muted; }
                 if root.core-delete-pending != j.name: Rectangle { horizontal-stretch: 1; }
                 if root.core-delete-pending != j.name: Button {
-                    text: @tr("Delete…");
+                    text: T.get("detail.delete");
                     enabled: root.connected && !root.core-busy;
                     clicked => { root.core-delete-pending = j.name; }
                 }
                 if root.core-delete-pending == j.name: Text {
-                    text: @tr("Delete this jar?");
+                    text: T.get("core.delete_prompt");
                     color: Theme.error;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     wrap: word-wrap;
                 }
                 if root.core-delete-pending == j.name: Button {
-                    text: @tr("Cancel");
+                    text: T.get("common.cancel");
                     clicked => { root.core-delete-pending = ""; }
                 }
                 if root.core-delete-pending == j.name: Button {
-                    text: @tr("Delete");
+                    text: T.get("common.delete");
                     primary: true;
                     enabled: !root.core-busy;
                     clicked => {
@@ -543,35 +543,35 @@ export component SettingsWindow inherits Window {
             padding: 16px;
             spacing: 10px;
             alignment: start;
-            Heading { text: @tr("Preferences"); }
+            Heading { text: T.get("settings.nav_preferences"); }
             HorizontalLayout {
                 spacing: 8px;
-                Label { text: @tr("Appearance"); }
+                Label { text: T.get("prefs.appearance"); }
                 ComboBox {
-                    model: [@tr("Follow system"), @tr("Light"), @tr("Dark")];
+                    model: [T.get("prefs.follow_system"), T.get("prefs.light"), T.get("prefs.dark")];
                     current-index <=> root.appearance;
                     selected => { root.prefs-changed(); }
                 }
             }
             HorizontalLayout {
                 spacing: 8px;
-                Label { text: @tr("Font"); }
+                Label { text: T.get("prefs.font"); }
                 ComboBox {
-                    model: ["Noto Sans TC", @tr("Noto Sans TC (bold)"), @tr("System font")];
+                    model: ["Noto Sans TC", T.get("prefs.font_noto_bold"), T.get("prefs.font_system")];
                     current-index <=> root.font;
                     selected => { root.prefs-changed(); }
                 }
             }
             HorizontalLayout {
                 spacing: 8px;
-                Label { text: @tr("Language"); }
+                Label { text: T.get("prefs.language"); }
                 ComboBox {
-                    model: [@tr("Follow system"), "繁體中文", "English"];
+                    model: [T.get("prefs.follow_system"), "繁體中文", "English"];
                     current-index <=> root.language;
                     selected => { root.prefs-changed(); }
                 }
             }
-            Hint { text: @tr("Changes apply at once and are saved."); }
+            Hint { text: T.get("prefs.saved_note"); }
         }
 
         // ------------------------------------------------------------ about
@@ -591,13 +591,13 @@ export component SettingsWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     Heading { text: "ABMPT GUI"; }
-                    Text { text: @tr("Version {}", root.version); color: Theme.muted; }
+                    Text { text: T.format("about.version", ["version", root.version]); color: Theme.muted; }
                 }
             }
-            Text { text: @tr("Status, charts, logs and console of an ABMPT service, over SSH."); wrap: word-wrap; }
-            Hint { text: @tr("Settings file (connection, trusted host keys, preferences, window sizes):"); }
+            Text { text: T.get("about.description"); wrap: word-wrap; }
+            Hint { text: T.get("about.settings_file"); }
             Mono { text: root.config-path; }
-            Hint { text: @tr("ABMPT is licensed under AGPL-3.0-only. Noto Sans TC: SIL Open Font License 1.1."); }
+            Hint { text: T.get("about.license"); }
         }
     }
 
@@ -614,28 +614,28 @@ export component SettingsWindow inherits Window {
                 padding: 16px;
                 spacing: 10px;
                 Heading {
-                    text: root.trust-old == "" ? @tr("First connection to this service") : @tr("The host key has changed");
+                    text: root.trust-old == "" ? T.get("trust.first_title") : T.get("trust.changed_title");
                     color: root.trust-old == "" ? Palette.foreground : Theme.error;
                 }
                 Text {
                     wrap: word-wrap;
                     text: root.trust-old == ""
-                        ? @tr("Compare this fingerprint with the one setup.sh printed (\"server fingerprint\"). Trust it only if they are identical.")
-                        : @tr("The service shows a different key than the one you trusted. That is expected only after data/ssh was deleted on the server; otherwise someone may be intercepting the connection. Trust the new key only if you know why it changed.");
+                        ? T.get("trust.first_body")
+                        : T.get("trust.changed_body");
                 }
-                if root.trust-old != "": Text { text: @tr("Trusted until now:"); color: Theme.muted; }
+                if root.trust-old != "": Text { text: T.get("trust.trusted_until_now"); color: Theme.muted; }
                 if root.trust-old != "": Mono { text: root.trust-old; }
-                Text { text: @tr("Fingerprint shown now:"); color: Theme.muted; }
+                Text { text: T.get("trust.shown_now"); color: Theme.muted; }
                 Mono { text: root.trust-fingerprint; font-size: 14px; font-weight: 700; }
                 HorizontalLayout {
                     alignment: end;
                     spacing: 8px;
                     Button {
-                        text: @tr("Cancel");
+                        text: T.get("common.cancel");
                         clicked => { root.trust-fingerprint = ""; }
                     }
                     Button {
-                        text: root.trust-old == "" ? @tr("Trust and connect") : @tr("Trust the new key");
+                        text: root.trust-old == "" ? T.get("trust.trust_connect") : T.get("trust.trust_new");
                         primary: true;
                         clicked => { root.trust(); }
                     }

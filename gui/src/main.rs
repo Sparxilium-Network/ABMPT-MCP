@@ -155,9 +155,9 @@ impl Conn {
 
     fn text(&self) -> String {
         match self {
-            Conn::Idle => tr("Not connected").into(),
-            Conn::Connecting(h) => trf("Connecting to {}…", &[h]),
-            Conn::Connected { host, identity } => trf("Connected to {} as {}", &[host, identity]),
+            Conn::Idle => tr("conn.not_connected").into(),
+            Conn::Connecting(h) => trf("conn.connecting", &[("host", h)]),
+            Conn::Connected { host, identity } => trf("conn.connected_as", &[("host", host), ("agent", identity)]),
             Conn::Failed(t) => t.clone(),
         }
     }
@@ -261,8 +261,8 @@ fn main() -> anyhow::Result<()> {
     let (s, notice) = config::load();
     let ui = AppWindow::new()?;
     let sw = SettingsWindow::new()?;
-    // Only after a window exists: creating the first one selects the system language.
-    i18n::apply(&s.language);
+    settings_ui::install_text(&ui, &sw);
+    settings_ui::apply_language(&ui, &sw, &s.language);
     let prefs = Rc::new(RefCell::new(s.clone()));
 
     let (tx, rx) = mpsc::unbounded_channel::<Cmd>();
@@ -324,7 +324,7 @@ fn main() -> anyhow::Result<()> {
             return;
         }
         let picked = rfd::FileDialog::new()
-            .set_title(trf("Upload a plugin to '{}'", &[&name]))
+            .set_title(trf("plugins.upload_dialog", &[("name", &name)]))
             .add_filter("Plugin (.jar)", &["jar"])
             .pick_file();
         if let Some(path) = picked {
@@ -411,7 +411,7 @@ fn main() -> anyhow::Result<()> {
         #[cfg(feature = "capture")]
         let dest = std::env::var_os("ABMPT_GUI_CAPTURE_DOWNLOAD").map(|d| PathBuf::from(d).join(&default));
         #[cfg(not(feature = "capture"))]
-        let dest = rfd::FileDialog::new().set_title(tr("Save the download")).set_file_name(&default).save_file();
+        let dest = rfd::FileDialog::new().set_title(tr("download.dialog")).set_file_name(&default).save_file();
         if let Some(dest) = dest {
             let _ = t.send(Cmd::Download(name, vec![path], dest));
         }
@@ -454,7 +454,7 @@ fn main() -> anyhow::Result<()> {
 /// Save after a preference changed; a failure shows in the status bar instead of a dialog.
 fn save_quietly(s: &Settings, ui: &AppWindow) {
     if let Err(e) = config::save(s) {
-        ui.set_message(trf("Settings not saved: {}", &[&format!("{e:#}")]).into());
+        ui.set_message(trf("settings.save_failed", &[("error", &format!("{e:#}"))]).into());
     }
 }
 
@@ -513,7 +513,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
         }
         Cmd::Disconnect => {
             st.attempt += 1;
-            disconnect(st, tr("Disconnected.").into());
+            disconnect(st, tr("conn.disconnected").into());
             st.conn = Conn::Idle;
         }
         Cmd::Select(name) => select(st, name),
@@ -521,7 +521,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
         Cmd::CoreJarUpload(path, name) => {
             let Some(h) = st.handle.clone() else { return };
             st.core.busy = true;
-            st.core.message = trf("Uploading {}…", &[&path.file_name().unwrap_or_default().to_string_lossy()]);
+            st.core.message = trf("upload.uploading", &[("file", &path.file_name().unwrap_or_default().to_string_lossy())]);
             st.core.error = false;
             let ev = ev.clone();
             tokio::spawn(async move {
@@ -529,7 +529,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
                     let up = h.upload(&path).await?;
                     let id = up["upload_id"].as_str().unwrap_or_default();
                     h.call("core_jar_import", json!({"upload_id": id, "name": name})).await?;
-                    Ok(trf("Imported core jar '{}'.", &[&name]))
+                    Ok(trf("core.imported", &[("name", &name)]))
                 }
                 .await;
                 let _ = ev.send(Event::CoreJarDone(r));
@@ -540,7 +540,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
             st.core.busy = true;
             let ev = ev.clone();
             tokio::spawn(async move {
-                let r = h.call("core_jar_delete", json!({"name": name})).await.map(|_| trf("Deleted core jar '{}'.", &[&name]));
+                let r = h.call("core_jar_delete", json!({"name": name})).await.map(|_| trf("core.deleted", &[("name", &name)]));
                 let _ = ev.send(Event::CoreJarDone(r));
             });
         }
@@ -563,7 +563,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
         Cmd::WorldReset(name, dims, seed) => {
             let Some(h) = st.handle.clone() else { return };
             st.action_running = true;
-            st.message = trf("Resetting the world of '{}'…", &[&name]);
+            st.message = trf("reset.running", &[("name", &name)]);
             let ev = ev.clone();
             tokio::spawn(async move {
                 let mut args = json!({"name": name, "confirm": true});
@@ -574,9 +574,9 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
                     args["seed"] = json!(seed);
                 }
                 let msg = match h.call("world_reset", args).await {
-                    Ok(_) if dims.is_empty() => trf("Reset the world of '{}'. A new world is generated at the next start.", &[&name]),
-                    Ok(_) => trf("Reset {} of '{}'. They regenerate at the next start.", &[&dims.join(", "), &name]),
-                    Err(e) => trf("Reset world failed: {}", &[&e]),
+                    Ok(_) if dims.is_empty() => trf("reset.done", &[("name", &name)]),
+                    Ok(_) => trf("reset.done_partial", &[("dimensions", &dims.join(", ")), ("name", &name)]),
+                    Err(e) => trf("reset.failed", &[("error", &e)]),
                 };
                 let _ = ev.send(Event::ActionDone(msg));
             });
@@ -584,7 +584,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
         Cmd::Delete(name) => {
             let Some(h) = st.handle.clone() else { return };
             st.action_running = true;
-            st.message = trf("Deleting '{}'…", &[&name]);
+            st.message = trf("delete.running", &[("name", &name)]);
             let ev = ev.clone();
             tokio::spawn(async move {
                 let r = h.call("instance_delete", json!({"name": name, "confirm": true})).await;
@@ -614,14 +614,14 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
         }
         Cmd::Download(name, paths, dest) => {
             let Some(h) = st.handle.clone() else { return };
-            st.message = trf("Preparing the download from '{}'…", &[&name]);
+            st.message = trf("download.preparing", &[("name", &name)]);
             let ev = ev.clone();
             tokio::spawn(async move {
                 let r = async {
                     let v = h.call_json("file_download", json!({"name": name, "paths": paths})).await?;
                     let id = v["download_id"].as_str().unwrap_or_default();
                     let size = h.download(id, &dest).await?;
-                    Ok(trf("Downloaded {} to {}.", &[&view::fmt_size(size), &dest.display()]))
+                    Ok(trf("download.done", &[("size", &view::fmt_size(size)), ("path", &dest.display())]))
                 }
                 .await;
                 let _ = ev.send(Event::Downloaded(r));
@@ -636,7 +636,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
                 _ => return,
             };
             st.action_running = true;
-            st.message = trf("{} '{}'… (starting waits until the server has booted)", &[&view::action_word(&action), &name]);
+            st.message = trf("action.running", &[("action", &view::action_word(&action)), ("name", &name)]);
             let ev = ev.clone();
             tokio::spawn(async move {
                 let r = h.call(tool, json!({"name": name})).await;
@@ -679,13 +679,13 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
             let Some(h) = st.handle.clone() else { return };
             st.plugin_busy = true;
             let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-            st.message = trf("Uploading {}…", &[&file]);
+            st.message = trf("upload.uploading", &[("file", &file)]);
             let ev = ev.clone();
             tokio::spawn(async move {
                 let r = async {
                     let up = h.upload(&path).await?;
                     if up["plugin"].is_null() {
-                        return Err(trf("{} is not a plugin (no plugin.yml or velocity-plugin.json).", &[&file]));
+                        return Err(trf("plugins.not_a_plugin", &[("file", &file)]));
                     }
                     let id = up["upload_id"].as_str().unwrap_or_default();
                     let v = h
@@ -714,9 +714,9 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
                 };
                 let r = h.call(tool, args).await.map(|_| {
                     if op == "rollback" {
-                        trf("Rolled '{}' back to the previous version. It applies at the next restart.", &[&plugin])
+                        trf("plugins.rolled_back", &[("plugin", &plugin)])
                     } else {
-                        trf("Removed '{}' (the jar is kept as a backup). It unloads at the next restart.", &[&plugin])
+                        trf("plugins.removed", &[("plugin", &plugin)])
                     }
                 });
                 let _ = ev.send(Event::PluginDone(r));
@@ -796,23 +796,23 @@ fn connect_failed(st: &mut State, e: ConnectError) {
     let text = match e {
         ConnectError::UnknownHost { fingerprint } => {
             st.trust = Some((fingerprint, String::new()));
-            tr("First connection: compare the fingerprint, then trust it.").into()
+            tr("trust.first_status").into()
         }
         ConnectError::HostKeyChanged { expected, actual } => {
-            let t = trf("The host key changed. Expected {}, got {}.", &[&expected, &actual]);
+            let t = trf("trust.changed_status", &[("expected", &expected), ("actual", &actual)]);
             st.trust = Some((actual, expected));
             t
         }
-        ConnectError::AuthRejected => tr("The service refused this key. Add it with setup.sh (step 5) on the server.").into(),
-        ConnectError::NeedsPassphrase => tr("This key needs its passphrase.").into(),
-        ConnectError::WrongPassphrase => tr("Wrong passphrase.").into(),
-        ConnectError::NotPrivateKey => trf("Key: {}", &[&tr("not an OpenSSH private key")]),
+        ConnectError::AuthRejected => tr("conn.key_refused").into(),
+        ConnectError::NeedsPassphrase => tr("conn.needs_passphrase").into(),
+        ConnectError::WrongPassphrase => tr("conn.wrong_passphrase").into(),
+        ConnectError::NotPrivateKey => trf("conn.key_error", &[("error", &tr("key.not_openssh"))]),
         ConnectError::Unsupported(alg) => {
-            trf("Key: {}", &[&format!("{alg} {}", tr("not supported (use Ed25519, ECDSA P-384 or P-521)"))])
+            trf("conn.key_error", &[("error", &format!("{alg} {}", tr("key.unsupported_hint")))])
         }
-        ConnectError::Key(e) => trf("Key: {}", &[&e]),
-        ConnectError::Network(e) => trf("Connection failed: {}", &[&e]),
-        ConnectError::Timeout => trf("Connection failed: {}", &[&tr("No answer within 15 seconds.")]),
+        ConnectError::Key(e) => trf("conn.key_error", &[("error", &e)]),
+        ConnectError::Network(e) => trf("conn.failed", &[("error", &e)]),
+        ConnectError::Timeout => trf("conn.failed", &[("error", &tr("conn.timeout"))]),
     };
     st.message = text.clone();
     st.conn = Conn::Failed(text);
@@ -834,7 +834,7 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                     st.handle = Some(c.handle());
                     st.conn = Conn::Connected { host: host.clone(), identity: c.identity.clone() };
                     st.client = Some(c);
-                    st.message = trf("Connected to {}.", &[&host]);
+                    st.message = trf("conn.connected", &[("host", &host)]);
                     st.clear_passphrase = true;
                     st.tokens = Tokens::default();
                     list_tokens(st, tx);
@@ -869,7 +869,7 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                     );
                 }
                 Ok(_) => {}
-                Err(e) => token_message(st, trf("Token list failed: {}", &[&e]), true),
+                Err(e) => token_message(st, trf("token.list_failed", &[("error", &e)]), true),
             }
         }
         Event::TokenCreated(name, r) => {
@@ -878,18 +878,18 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                 Ok(v) => {
                     let token = v["token"].as_str().unwrap_or("").to_string();
                     let entry = serde_json::to_string_pretty(&v["mcp_entry"]).unwrap_or_default();
-                    token_message(st, trf("Created token '{}'.", &[&name]), false);
+                    token_message(st, trf("token.created", &[("name", &name)]), false);
                     st.tokens.created = Some((name, token, entry));
                 }
-                Err(e) => token_message(st, trf("Token creation failed: {}", &[&e]), true),
+                Err(e) => token_message(st, trf("token.create_failed", &[("error", &e)]), true),
             }
             list_tokens(st, tx);
         }
         Event::TokenRevoked(name, r) => {
             st.tokens.busy = false;
             match r {
-                Ok(_) => token_message(st, trf("Revoked token '{}'.", &[&name]), false),
-                Err(e) => token_message(st, trf("Token revoke failed: {}", &[&e]), true),
+                Ok(_) => token_message(st, trf("token.revoked", &[("name", &name)]), false),
+                Err(e) => token_message(st, trf("token.revoke_failed", &[("error", &e)]), true),
             }
             list_tokens(st, tx);
         }
@@ -901,7 +901,7 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                     st.core.rows = Some(view::core_rows(&v));
                 }
                 Err(e) => {
-                    st.core.message = trf("Core jar list failed: {}", &[&e]);
+                    st.core.message = trf("core.list_failed", &[("error", &e)]);
                     st.core.error = true;
                 }
             }
@@ -935,14 +935,14 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
             st.action_running = false;
             match r {
                 Ok(_) => {
-                    st.message = trf("Deleted '{}'.", &[&name]);
+                    st.message = trf("delete.done", &[("name", &name)]);
                     if is_selected(st, &name) {
                         st.selected = None;
                         st.logs.clear();
                         st.deselect = true;
                     }
                 }
-                Err(e) => st.message = trf("Delete failed: {}", &[&e]),
+                Err(e) => st.message = trf("delete.failed", &[("error", &e)]),
             }
         }
         Event::Props(name, r) => {
@@ -987,7 +987,7 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                     }
                 }
                 Err(e) => {
-                    st.props.note = trf("Not saved: {}", &[&e]);
+                    st.props.note = trf("props.not_saved", &[("error", &e)]);
                     st.props.error = true;
                 }
             }
@@ -995,14 +995,14 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
         Event::Downloaded(r) => {
             st.message = match r {
                 Ok(t) => t,
-                Err(e) => trf("Download failed: {}", &[&e]),
+                Err(e) => trf("download.failed", &[("error", &e)]),
             };
         }
         Event::PluginDone(r) => {
             st.plugin_busy = false;
             st.message = match r {
                 Ok(t) => t,
-                Err(e) => trf("Plugin operation failed: {}", &[&e]),
+                Err(e) => trf("plugins.failed", &[("error", &e)]),
             };
         }
         Event::Files(name, dir, r) => {
@@ -1014,9 +1014,9 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                 Ok(v) => {
                     let (rows, cut) = view::file_rows(&v);
                     let note = if cut {
-                        tr("More than 500 entries: some files are not listed. Enter a folder above to narrow it down.").to_string()
+                        tr("files.too_many").to_string()
                     } else if rows.is_empty() {
-                        tr("No editable text files here.").to_string()
+                        tr("files.none").to_string()
                     } else {
                         String::new()
                     };
@@ -1035,7 +1035,7 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                     st.files.open = Some((path, view::strip_read_note(text)));
                     files_note(st, String::new(), false);
                 }
-                Err(e) => files_note(st, trf("Cannot open {}: {}", &[&path, &e]), true),
+                Err(e) => files_note(st, trf("files.open_failed", &[("file", &path), ("error", &e)]), true),
             }
         }
         Event::FileSaved(name, path, r) => {
@@ -1046,9 +1046,9 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
             match r {
                 Ok(_) => {
                     st.files.saved = true;
-                    files_note(st, trf("Saved {} (the previous version was backed up). Restart or reload the plugin to apply it.", &[&path]), false);
+                    files_note(st, trf("files.saved", &[("file", &path)]), false);
                 }
-                Err(e) => files_note(st, trf("Not saved: {}", &[&e]), true),
+                Err(e) => files_note(st, trf("props.not_saved", &[("error", &e)]), true),
             }
         }
     }
@@ -1109,12 +1109,12 @@ async fn refresh(st: &mut State, sample: bool) {
         Ok(_) => {}
         Err(e) => {
             if h.is_closed() {
-                let text = trf("Connection lost: {}", &[&e]);
+                let text = trf("conn.lost", &[("error", &e)]);
                 disconnect(st, text.clone());
                 st.conn = Conn::Failed(text);
                 return;
             }
-            st.message = trf("instance_list failed: {}", &[&e]);
+            st.message = trf("conn.list_failed", &[("error", &e)]);
         }
     }
     if let Ok(s) = stats {
@@ -1177,7 +1177,7 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>, sw: &Weak<SettingsWindow>) {
     let core_rows = st.core.rows.take();
     let core_names = st.core.names.clone();
     let (core_msg, core_err, core_busy) = (st.core.message.clone(), st.core.error, st.core.busy);
-    let mut proxies = vec![tr("(none)").to_string()];
+    let mut proxies = vec![tr("create.no_proxy").to_string()];
     proxies.extend(st.list.iter().filter(|i| i["kind"] == "velocity").filter_map(|i| i["name"].as_str().map(String::from)));
     let (create_busy, create_err, create_done) = (st.create.busy, st.create.error.clone(), st.create.done.take());
     let props_loaded = st.props.loaded.take();

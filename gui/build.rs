@@ -1,13 +1,8 @@
 fn main() {
-    // Fluent on every platform, so the window looks the same everywhere.
-    // Translations: lang/<language>/LC_MESSAGES/abmpt-gui.po, without msgctxt, so one English
-    // text has one translation in every component.
-    let config = slint_build::CompilerConfiguration::new()
-        .with_style("fluent".into())
-        .with_bundled_translations("lang")
-        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
+    // Fluent on every platform, so the window looks the same everywhere. Text comes from
+    // locales/*.json through the T global (src/i18n.rs), not from Slint's @tr.
+    let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
     slint_build::compile_with_config("ui/app.slint", config).expect("compile the Slint UI");
-    println!("cargo:rerun-if-changed=lang");
     println!("cargo:rerun-if-changed=../assets/icons/abmpt.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         winresource::WindowsResource::new()

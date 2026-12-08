@@ -1,9 +1,9 @@
 // Noto Sans TC (SIL OFL 1.1), compiled into the executable; see assets/README.md.
 import "../../assets/fonts/NotoSansTC-VariableFont_wght.ttf";
 import { Button, LineEdit, CheckBox, ComboBox, ListView, TabWidget, VerticalBox, ScrollView, TextEdit, Palette } from "std-widgets.slint";
-import { Theme, AppearanceSync, WindowCtl } from "theme.slint";
+import { Theme, AppearanceSync, WindowCtl, T } from "theme.slint";
 import { TitleBar } from "title_bar.slint";
-export { Theme, WindowCtl }
+export { Theme, WindowCtl, T }
 export { SettingsWindow, TokenRow, CoreJarRow } from "settings.slint";
 
 export struct InstRow {
@@ -356,10 +356,10 @@ export component AppWindow inherits Window {
                         padding-left: 8px;
                         padding-right: 8px;
                         height: 24px;
-                        Text { text: @tr("Instance"); width: 160px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: @tr("Players"); width: 52px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: T.get("list.instance"); width: 160px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: T.get("list.players"); width: 52px; font-weight: 700; vertical-alignment: center; }
                         Text { text: "CPU"; width: 52px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: @tr("Memory"); width: 60px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: T.get("list.memory"); width: 60px; font-weight: 700; vertical-alignment: center; }
                         Text { text: "TPS"; font-weight: 700; vertical-alignment: center; }
                     }
                     ListView {
@@ -415,7 +415,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.instances.length == 0: Text {
-                        text: root.connected ? @tr("No instances yet.") : @tr("Not connected. Open Settings (top left) to connect.");
+                        text: root.connected ? T.get("list.empty") : T.get("list.not_connected");
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         vertical-stretch: 1;
@@ -425,7 +425,7 @@ export component AppWindow inherits Window {
                         padding: 4px;
                         alignment: end;
                         Button {
-                            text: @tr("New instance…");
+                            text: T.get("list.new_instance");
                             enabled: root.connected;
                             clicked => {
                                 root.create-name = "";
@@ -440,7 +440,7 @@ export component AppWindow inherits Window {
             // ------------------------------------------------------ detail
             if root.selected == "": Text {
                 horizontal-stretch: 1;
-                text: @tr("Select an instance.");
+                text: T.get("detail.select_instance");
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -453,11 +453,11 @@ export component AppWindow inherits Window {
                     Text { text: root.selected; font-size: 20px; font-weight: 700; vertical-alignment: center; }
                     Text { text: root.d-status-text; color: root.d-status-color; vertical-alignment: center; }
                     Rectangle { horizontal-stretch: 1; }
-                    Button { text: @tr("Start"); enabled: !root.action-running && (root.d-status == "stopped" || root.d-status == "created"); clicked => { root.action("start"); } }
-                    Button { text: @tr("Restart"); enabled: !root.action-running && root.d-status == "running"; clicked => { root.confirm-action = "restart"; } }
-                    Button { text: @tr("Stop"); enabled: !root.action-running && (root.d-status == "running" || root.d-status == "starting"); clicked => { root.confirm-action = "stop"; } }
+                    Button { text: T.get("detail.start"); enabled: !root.action-running && (root.d-status == "stopped" || root.d-status == "created"); clicked => { root.action("start"); } }
+                    Button { text: T.get("detail.restart"); enabled: !root.action-running && root.d-status == "running"; clicked => { root.confirm-action = "restart"; } }
+                    Button { text: T.get("detail.stop"); enabled: !root.action-running && (root.d-status == "running" || root.d-status == "starting"); clicked => { root.confirm-action = "stop"; } }
                     if root.d-kind == "server": Button {
-                        text: @tr("Reset world…");
+                        text: T.get("detail.reset_world");
                         enabled: !root.action-running && (root.d-status == "stopped" || root.d-status == "created");
                         clicked => {
                             root.reset-whole = true;
@@ -469,13 +469,13 @@ export component AppWindow inherits Window {
                             root.open-dialog("world-reset");
                         }
                     }
-                    Button { text: @tr("Delete…"); enabled: !root.action-running; clicked => { root.open-dialog("delete"); } }
+                    Button { text: T.get("detail.delete"); enabled: !root.action-running; clicked => { root.open-dialog("delete"); } }
                 }
                 TabWidget {
                     vertical-stretch: 1;
                     current-index <=> root.detail-tab;
                     Tab {
-                        title: @tr("Console");
+                        title: T.get("tab.console");
                         VerticalLayout {
                             spacing: 4px;
                             padding-top: 4px;
@@ -487,15 +487,15 @@ export component AppWindow inherits Window {
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                CheckBox { text: @tr("Follow log"); checked <=> root.follow-log; toggled => { root.prefs-changed(); } }
+                                CheckBox { text: T.get("console.follow_log"); checked <=> root.follow-log; toggled => { root.prefs-changed(); } }
                                 CheckBox {
-                                    text: @tr("Hide RCON connection lines");
+                                    text: T.get("console.hide_rcon");
                                     checked <=> root.hide-rcon;
                                     toggled => { root.hide-rcon-changed(self.checked); }
                                 }
                                 Rectangle { horizontal-stretch: 1; }
-                                Text { text: @tr("Command results (RCON):"); vertical-alignment: center; }
-                                Button { text: @tr("Clear"); clicked => { root.clear-transcript(); } }
+                                Text { text: T.get("console.results"); vertical-alignment: center; }
+                                Button { text: T.get("console.clear"); clicked => { root.clear-transcript(); } }
                             }
                             Rectangle {
                                 vertical-stretch: 1;
@@ -511,7 +511,7 @@ export component AppWindow inherits Window {
                                 spacing: 6px;
                                 Text { text: ">"; font-family: "Consolas"; vertical-alignment: center; }
                                 cmd := LineEdit {
-                                    placeholder-text: root.d-status == "running" ? @tr("Console command, e.g. list (Enter to send)") : @tr("The instance must be running");
+                                    placeholder-text: root.d-status == "running" ? T.get("console.input_hint") : T.get("console.needs_running");
                                     enabled: root.d-status == "running";
                                     accepted(text) => {
                                         if (text != "") {
@@ -521,7 +521,7 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 Button {
-                                    text: @tr("Send");
+                                    text: T.get("console.send");
                                     enabled: root.d-status == "running" && cmd.text != "";
                                     clicked => {
                                         root.send-command(cmd.text);
@@ -532,7 +532,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     Tab {
-                        title: @tr("Status");
+                        title: T.get("tab.status");
                         ScrollView {
                             VerticalLayout {
                                 padding: 4px;
@@ -557,28 +557,28 @@ export component AppWindow inherits Window {
                         }
                     }
                     Tab {
-                        title: @tr("Plugins");
+                        title: T.get("tab.plugins");
                         VerticalLayout {
                             spacing: 6px;
                             padding-top: 4px;
                             HorizontalLayout {
                                 spacing: 8px;
                                 Text {
-                                    text: @tr("Uploading, removing and rolling back take effect at the next restart.");
+                                    text: T.get("plugins.no_restart_note");
                                     color: Palette.foreground.transparentize(35%);
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
                                     wrap: word-wrap;
                                 }
-                                Button { text: @tr("Upload plugin…"); enabled: !root.plugin-busy; clicked => { root.upload-plugin(); } }
+                                Button { text: T.get("plugins.upload"); enabled: !root.plugin-busy; clicked => { root.upload-plugin(); } }
                             }
                             HorizontalLayout {
                                 padding-left: 4px;
                                 padding-right: 4px;
                                 spacing: 8px;
-                                Text { text: @tr("Plugin"); width: 190px; font-weight: 700; }
-                                Text { text: @tr("Version"); width: 130px; font-weight: 700; }
-                                Text { text: @tr("File"); horizontal-stretch: 1; font-weight: 700; }
+                                Text { text: T.get("plugins.col_plugin"); width: 190px; font-weight: 700; }
+                                Text { text: T.get("plugins.col_version"); width: 130px; font-weight: 700; }
+                                Text { text: T.get("common.file"); horizontal-stretch: 1; font-weight: 700; }
                             }
                             ListView {
                                 vertical-stretch: 1;
@@ -589,7 +589,7 @@ export component AppWindow inherits Window {
                                     Text { text: p.version; width: 130px; vertical-alignment: center; overflow: elide; }
                                     Text { text: p.file; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; color: Palette.foreground.transparentize(35%); }
                                     Button {
-                                        text: @tr("Config");
+                                        text: T.get("plugins.config");
                                         clicked => {
                                             root.files-dir = "plugins/" + p.name;
                                             root.detail-tab = 3;
@@ -597,7 +597,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     Button {
-                                        text: @tr("Roll back…");
+                                        text: T.get("plugins.rollback");
                                         enabled: !root.plugin-busy && p.backups > 0;
                                         clicked => {
                                             root.confirm-target = p.name;
@@ -605,7 +605,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     Button {
-                                        text: @tr("Remove…");
+                                        text: T.get("plugins.remove");
                                         enabled: !root.plugin-busy;
                                         clicked => {
                                             root.confirm-target = p.name;
@@ -615,14 +615,14 @@ export component AppWindow inherits Window {
                                 }
                             }
                             if root.plugins.length == 0: Text {
-                                text: @tr("No plugins installed.");
+                                text: T.get("plugins.empty");
                                 color: Palette.foreground.transparentize(35%);
                                 horizontal-alignment: center;
                             }
                         }
                     }
                     Tab {
-                        title: @tr("Config files");
+                        title: T.get("tab.files");
                         HorizontalLayout {
                             spacing: 8px;
                             padding-top: 4px;
@@ -633,15 +633,15 @@ export component AppWindow inherits Window {
                                     spacing: 4px;
                                     LineEdit {
                                         text <=> root.files-dir;
-                                        placeholder-text: @tr("Folder (empty = whole instance)");
+                                        placeholder-text: T.get("files.folder_hint");
                                         accepted => { root.load-files(); }
                                     }
-                                    Button { text: @tr("List"); enabled: !root.files-busy; clicked => { root.load-files(); } }
+                                    Button { text: T.get("files.list"); enabled: !root.files-busy; clicked => { root.load-files(); } }
                                 }
                                 HorizontalLayout {
                                     spacing: 4px;
-                                    Button { text: @tr("Download file…"); enabled: root.edit-path != ""; clicked => { root.download("file"); } }
-                                    Button { text: @tr("Download folder…"); clicked => { root.download("folder"); } }
+                                    Button { text: T.get("files.download_file"); enabled: root.edit-path != ""; clicked => { root.download("file"); } }
+                                    Button { text: T.get("files.download_folder"); clicked => { root.download("folder"); } }
                                 }
                                 Rectangle {
                                     vertical-stretch: 1;
@@ -686,14 +686,14 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     Text {
-                                        text: root.edit-path == "" ? @tr("Choose a file on the left.") : (root.edit-dirty ? root.edit-path + "  ●" : root.edit-path);
+                                        text: root.edit-path == "" ? T.get("files.choose") : (root.edit-dirty ? root.edit-path + "  ●" : root.edit-path);
                                         font-weight: 700;
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
                                         overflow: elide;
                                     }
                                     Button {
-                                        text: @tr("Reload");
+                                        text: T.get("common.reload");
                                         enabled: root.edit-path != "" && !root.files-busy;
                                         clicked => {
                                             if (root.edit-dirty) {
@@ -704,7 +704,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     Button {
-                                        text: @tr("Save");
+                                        text: T.get("common.save");
                                         primary: true;
                                         enabled: root.edit-path != "" && root.edit-dirty && !root.files-busy;
                                         clicked => { root.save-file(); }
@@ -719,7 +719,7 @@ export component AppWindow inherits Window {
                                     edited => { root.edit-dirty = true; }
                                 }
                                 Text {
-                                    text: root.files-note != "" ? root.files-note : @tr("Passwords and tokens show as __ABMPT_REDACTED__: leave those lines as they are to keep the stored value. The previous version is backed up on save.");
+                                    text: root.files-note != "" ? root.files-note : T.get("files.redacted_note");
                                     font-size: 11px;
                                     wrap: word-wrap;
                                     color: root.files-note-error ? #e05050 : Palette.foreground.transparentize(30%);
@@ -730,7 +730,7 @@ export component AppWindow inherits Window {
                     Tab {
                         title: "server.properties";
                         if root.d-kind != "server": Text {
-                            text: @tr("A Velocity proxy has no server.properties: edit velocity.toml on the Config files tab.");
+                            text: T.get("props.velocity_note");
                             horizontal-alignment: center;
                             vertical-alignment: center;
                             wrap: word-wrap;
@@ -741,14 +741,14 @@ export component AppWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 8px;
                                 Text {
-                                    text: root.props-note != "" ? root.props-note : @tr("Checked by the service before writing. Settings apply at the next restart; \"new world\" ones only after Reset world.");
+                                    text: root.props-note != "" ? root.props-note : T.get("props.description");
                                     color: root.props-note-error ? #e05050 : Palette.foreground.transparentize(30%);
                                     wrap: word-wrap;
                                     horizontal-stretch: 1;
                                     vertical-alignment: center;
                                 }
-                                Button { text: @tr("Reload"); enabled: !root.props-busy; clicked => { if (root.props-dirty) { root.ask-discard("", ""); } else { root.load-props(); } } }
-                                Button { text: @tr("Save"); primary: true; enabled: root.props-dirty && !root.props-busy; clicked => { root.save-props(); } }
+                                Button { text: T.get("common.reload"); enabled: !root.props-busy; clicked => { if (root.props-dirty) { root.ask-discard("", ""); } else { root.load-props(); } } }
+                                Button { text: T.get("common.save"); primary: true; enabled: root.props-dirty && !root.props-busy; clicked => { root.save-props(); } }
                             }
                             ListView {
                                 vertical-stretch: 1;
@@ -764,7 +764,7 @@ export component AppWindow inherits Window {
                                                 width: nw.preferred-width + 8px;
                                                 border-radius: 3px;
                                                 background: #c08020;
-                                                nw := Text { text: @tr("new world"); font-size: 10px; color: white; }
+                                                nw := Text { text: T.get("props.new_world"); font-size: 10px; color: white; }
                                             }
                                             Rectangle { }
                                         }
@@ -774,7 +774,7 @@ export component AppWindow inherits Window {
                                         width: 220px;
                                         alignment: center;
                                         if p.kind == 0: CheckBox {
-                                            text: p.unset ? @tr("(default)") : "";
+                                            text: p.unset ? T.get("props.default") : "";
                                             checked: p.value == "true";
                                             toggled => { root.prop-edited(p.key, p.kind, self.checked ? "true" : "false"); }
                                         }
@@ -785,7 +785,7 @@ export component AppWindow inherits Window {
                                         }
                                         if p.kind >= 2: LineEdit {
                                             text: p.value;
-                                            placeholder-text: p.unset ? @tr("(server default)") : p.hint;
+                                            placeholder-text: p.unset ? T.get("props.server_default") : p.hint;
                                             edited(t) => { root.prop-edited(p.key, p.kind, t); }
                                         }
                                         if p.kind == 2 && p.hint != "": Text { text: p.hint; font-size: 10px; color: Palette.foreground.transparentize(40%); }
@@ -824,27 +824,27 @@ export component AppWindow inherits Window {
             VerticalBox {
                 Text {
                     text: root.confirm-action == "stop"
-                        ? @tr("Stop '{}'? The server saves the world and players are disconnected.", root.selected)
+                        ? T.format("confirm.stop", ["name", root.selected])
                         : root.confirm-action == "restart"
-                        ? @tr("Restart '{}'? The server saves the world and players are disconnected.", root.selected)
+                        ? T.format("confirm.restart", ["name", root.selected])
                         : root.confirm-action == "plugin-remove"
-                        ? @tr("Remove the plugin '{}' from '{}'? The jar is kept as a backup and its config folder stays. It unloads at the next restart.", root.confirm-target, root.selected)
+                        ? T.format("confirm.plugin_remove", ["plugin", root.confirm-target, "name", root.selected])
                         : root.confirm-action == "plugin-rollback"
-                        ? @tr("Roll '{}' back to its previous version? The current jar becomes the backup. It applies at the next restart.", root.confirm-target)
-                        : @tr("Discard the unsaved changes to '{}'?", root.confirm-target);
+                        ? T.format("confirm.plugin_rollback", ["plugin", root.confirm-target])
+                        : T.format("confirm.discard", ["file", root.confirm-target]);
                     wrap: word-wrap;
                 }
                 Rectangle { vertical-stretch: 1; }
                 HorizontalLayout {
                     alignment: end;
                     spacing: 8px;
-                    Button { text: @tr("Cancel"); clicked => { root.confirm-action = ""; } }
+                    Button { text: T.get("common.cancel"); clicked => { root.confirm-action = ""; } }
                     Button {
-                        text: root.confirm-action == "stop" ? @tr("Stop")
-                            : root.confirm-action == "restart" ? @tr("Restart")
-                            : root.confirm-action == "plugin-remove" ? @tr("Remove")
-                            : root.confirm-action == "plugin-rollback" ? @tr("Roll back")
-                            : @tr("Discard");
+                        text: root.confirm-action == "stop" ? T.get("detail.stop")
+                            : root.confirm-action == "restart" ? T.get("detail.restart")
+                            : root.confirm-action == "plugin-remove" ? T.get("confirm.remove")
+                            : root.confirm-action == "plugin-rollback" ? T.get("confirm.rollback")
+                            : T.get("confirm.discard_button");
                         primary: true;
                         clicked => {
                             if (root.confirm-action == "stop" || root.confirm-action == "restart") {
@@ -877,32 +877,32 @@ export component AppWindow inherits Window {
     // ---------------------------------------------------------- create instance
     if root.dialog == "create": DialogFrame {
         box-width: 520px;
-        Text { text: @tr("New instance"); font-size: 16px; font-weight: 700; }
+        Text { text: T.get("create.title"); font-size: 16px; font-weight: 700; }
         GridLayout {
             spacing: 8px;
             Row {
-                Text { text: @tr("Name"); vertical-alignment: center; }
-                LineEdit { text <=> root.create-name; placeholder-text: @tr("a-z, 0-9, - and _ (up to 32)"); }
+                Text { text: T.get("common.name"); vertical-alignment: center; }
+                LineEdit { text <=> root.create-name; placeholder-text: T.get("create.name_hint"); }
             }
             Row {
-                Text { text: @tr("Core jar"); vertical-alignment: center; }
+                Text { text: T.get("create.core_jar"); vertical-alignment: center; }
                 ComboBox { model: root.core-names; current-index <=> root.create-core; }
             }
             Row {
-                Text { text: @tr("Memory"); vertical-alignment: center; }
+                Text { text: T.get("list.memory"); vertical-alignment: center; }
                 LineEdit { text <=> root.create-memory; placeholder-text: "2G, 1536M"; }
             }
             Row {
-                Text { text: @tr("Behind proxy"); vertical-alignment: center; }
+                Text { text: T.get("create.proxy"); vertical-alignment: center; }
                 ComboBox { model: root.proxies; current-index <=> root.create-proxy; }
             }
         }
-        CheckBox { text: @tr("Install the default plugins from Modrinth"); checked <=> root.create-plugins; }
-        CheckBox { text: @tr("Start automatically with the service"); checked <=> root.create-autostart; }
-        if root.core-names.length == 0: Warning { text: @tr("No core jar yet: add one in Settings → Core jars."); }
+        CheckBox { text: T.get("create.default_plugins"); checked <=> root.create-plugins; }
+        CheckBox { text: T.get("create.autostart"); checked <=> root.create-autostart; }
+        if root.core-names.length == 0: Warning { text: T.get("create.no_core_jar"); }
         if root.create-error != "": Warning { text: root.create-error; }
         Text {
-            text: root.create-busy ? @tr("Creating… (downloading plugins can take a while)") : @tr("The instance is created stopped. A proxy's backend needs the proxy restarted to be listed.");
+            text: root.create-busy ? T.get("create.creating") : T.get("create.note");
             wrap: word-wrap;
             font-size: 11px;
             color: Palette.foreground.transparentize(30%);
@@ -910,9 +910,9 @@ export component AppWindow inherits Window {
         HorizontalLayout {
             alignment: end;
             spacing: 8px;
-            Button { text: @tr("Cancel"); enabled: !root.create-busy; clicked => { root.dialog = ""; } }
+            Button { text: T.get("common.cancel"); enabled: !root.create-busy; clicked => { root.dialog = ""; } }
             Button {
-                text: @tr("Create");
+                text: T.get("create.button");
                 primary: true;
                 enabled: !root.create-busy && root.create-name != "" && root.create-core >= 0 && root.create-memory != "";
                 clicked => {
@@ -925,35 +925,35 @@ export component AppWindow inherits Window {
 
     // ---------------------------------------------------------- reset world
     if root.dialog == "world-reset": DialogFrame {
-        Text { text: @tr("Reset the world of '{}'", root.selected); font-size: 16px; font-weight: 700; }
-        Warning { text: @tr("The world is deleted permanently, without a backup. This cannot be undone. A new world is generated at the next start."); }
-        CheckBox { text: @tr("Whole world (all dimensions, level.dat, player data)"); checked <=> root.reset-whole; }
+        Text { text: T.format("reset.title", ["name", root.selected]); font-size: 16px; font-weight: 700; }
+        Warning { text: T.get("reset.warning"); }
+        CheckBox { text: T.get("reset.whole"); checked <=> root.reset-whole; }
         if !root.reset-whole: HorizontalLayout {
             spacing: 12px;
             padding-left: 24px;
-            CheckBox { text: @tr("Overworld"); checked <=> root.reset-overworld; }
-            CheckBox { text: @tr("Nether"); checked <=> root.reset-nether; }
-            CheckBox { text: @tr("End"); checked <=> root.reset-end; }
+            CheckBox { text: T.get("reset.overworld"); checked <=> root.reset-overworld; }
+            CheckBox { text: T.get("reset.nether"); checked <=> root.reset-nether; }
+            CheckBox { text: T.get("reset.end"); checked <=> root.reset-end; }
         }
         if !root.reset-whole: Text {
-            text: @tr("Only the chosen dimensions are deleted; they regenerate with the same seed.");
+            text: T.get("reset.partial_note");
             wrap: word-wrap;
             font-size: 11px;
             color: Palette.foreground.transparentize(30%);
         }
         if root.reset-whole: HorizontalLayout {
             spacing: 8px;
-            CheckBox { text: @tr("New seed"); checked <=> root.reset-new-seed; }
-            LineEdit { enabled: root.reset-new-seed; text <=> root.reset-seed; placeholder-text: @tr("empty = random"); }
+            CheckBox { text: T.get("reset.new_seed"); checked <=> root.reset-new-seed; }
+            LineEdit { enabled: root.reset-new-seed; text <=> root.reset-seed; placeholder-text: T.get("reset.seed_hint"); }
         }
-        Text { text: @tr("Type the instance name '{}' to confirm:", root.selected); wrap: word-wrap; }
+        Text { text: T.format("confirm.type_name", ["name", root.selected]); wrap: word-wrap; }
         LineEdit { text <=> root.typed-name; }
         HorizontalLayout {
             alignment: end;
             spacing: 8px;
-            Button { text: @tr("Cancel"); clicked => { root.dialog = ""; } }
+            Button { text: T.get("common.cancel"); clicked => { root.dialog = ""; } }
             Button {
-                text: @tr("Reset world");
+                text: T.get("reset.button");
                 primary: true;
                 enabled: root.typed-name == root.selected && (root.reset-whole || root.reset-overworld || root.reset-nether || root.reset-end);
                 clicked => {
@@ -968,16 +968,16 @@ export component AppWindow inherits Window {
 
     // ---------------------------------------------------------- delete instance
     if root.dialog == "delete": DialogFrame {
-        Text { text: @tr("Delete '{}'", root.selected); font-size: 16px; font-weight: 700; }
-        Warning { text: @tr("The instance and all its data (world, plugins, configs, logs, backups) are deleted permanently. This cannot be undone. A running instance is stopped first; a proxy that still has backends is refused."); }
-        Text { text: @tr("Type the instance name '{}' to confirm:", root.selected); wrap: word-wrap; }
+        Text { text: T.format("delete.title", ["name", root.selected]); font-size: 16px; font-weight: 700; }
+        Warning { text: T.get("delete.warning"); }
+        Text { text: T.format("confirm.type_name", ["name", root.selected]); wrap: word-wrap; }
         LineEdit { text <=> root.typed-name; }
         HorizontalLayout {
             alignment: end;
             spacing: 8px;
-            Button { text: @tr("Cancel"); clicked => { root.dialog = ""; } }
+            Button { text: T.get("common.cancel"); clicked => { root.dialog = ""; } }
             Button {
-                text: @tr("Delete");
+                text: T.get("common.delete");
                 primary: true;
                 enabled: root.typed-name == root.selected;
                 clicked => {

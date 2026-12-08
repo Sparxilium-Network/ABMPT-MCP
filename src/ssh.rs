@@ -7,7 +7,8 @@
 //! carries MCP (JSON-RPC, one message per line). That channel gets the same tools as the
 //! HTTPS endpoint plus token management (`token_*`), which the HTTPS endpoint never has.
 //! Jars are sent on further channels with the `abmpt-upload` subsystem (see [`upload`]),
-//! the SSH counterpart of `PUT /upload`. Shell, exec, pty and forwarding are refused.
+//! the SSH counterpart of `PUT /upload`; staged downloads are fetched with `abmpt-download`
+//! (see [`download`]), the counterpart of `GET /download/<id>`. Shell, exec, pty and forwarding are refused.
 
 use std::{
     borrow::Cow,
@@ -52,8 +53,10 @@ use crate::{audit::Audit, auth::{Agent, TokenStore}, instance::Manager, mcp::Abm
 pub const SUBSYSTEM: &str = "abmpt-mcp";
 /// Subsystem for sending one jar to the upload staging area.
 pub const UPLOAD_SUBSYSTEM: &str = "abmpt-upload";
-/// Uploads running at the same time on one connection.
-const MAX_UPLOADS: usize = 2;
+/// Subsystem for fetching one staged download (`file_download`).
+pub const DOWNLOAD_SUBSYSTEM: &str = "abmpt-download";
+/// Uploads and downloads running at the same time on one connection.
+const MAX_TRANSFERS: usize = 2;
 const MAX_UPLOAD_HEADER: u64 = 1024;
 const MAX_CONNECTIONS: usize = 8;
 const MAX_KEYS_FILE: u64 = 1024 * 1024;
@@ -235,7 +238,7 @@ impl SshService {
                 agent: None,
                 pending: HashMap::new(),
                 mcp_started: false,
-                uploads: Arc::new(AtomicUsize::new(0)),
+                transfers: Arc::new(AtomicUsize::new(0)),
             };
             let config = config.clone();
             tokio::spawn(async move {
@@ -269,8 +272,8 @@ struct Conn {
     pending: HashMap<ChannelId, Channel<Msg>>,
     /// The MCP subsystem runs at most once per connection.
     mcp_started: bool,
-    /// Upload channels in progress.
-    uploads: Arc<AtomicUsize>,
+    /// Upload and download channels in progress.
+    transfers: Arc<AtomicUsize>,
 }
 
 impl Conn {
@@ -309,8 +312,8 @@ impl server::Handler for Conn {
         reply: ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        // One MCP channel plus a few upload channels per connection.
-        if self.agent.is_none() || self.pending.len() >= 2 || self.uploads.load(Ordering::SeqCst) >= MAX_UPLOADS {
+        // One MCP channel plus a few transfer channels per connection.
+        if self.agent.is_none() || self.pending.len() >= 2 || self.transfers.load(Ordering::SeqCst) >= MAX_TRANSFERS {
             drop(reply); // not answered = refused
             return Ok(());
         }
@@ -323,18 +326,20 @@ impl server::Handler for Conn {
         let (Some(agent), Some(channel)) = (self.agent.clone(), self.pending.remove(&id)) else {
             return self.deny(id, session, "subsystem");
         };
-        if name == UPLOAD_SUBSYSTEM {
-            if self.uploads.fetch_add(1, Ordering::SeqCst) >= MAX_UPLOADS {
-                self.uploads.fetch_sub(1, Ordering::SeqCst);
-                return self.deny(id, session, "upload (too many at once)");
+        if name == UPLOAD_SUBSYSTEM || name == DOWNLOAD_SUBSYSTEM {
+            if self.transfers.fetch_add(1, Ordering::SeqCst) >= MAX_TRANSFERS {
+                self.transfers.fetch_sub(1, Ordering::SeqCst);
+                return self.deny(id, session, "transfer (too many at once)");
             }
             session.channel_success(id)?;
-            let (svc, peer, uploads) = (self.svc.clone(), self.peer, self.uploads.clone());
+            let (svc, peer, transfers) = (self.svc.clone(), self.peer, self.transfers.clone());
+            let up = name == UPLOAD_SUBSYSTEM;
             tokio::spawn(async move {
-                if let Err(e) = upload(&svc, &agent, channel).await {
-                    tracing::info!(%peer, %agent, "SSH upload channel failed: {e:#}");
+                let r = if up { upload(&svc, &agent, channel).await } else { download(&svc, &agent, channel).await };
+                if let Err(e) = r {
+                    tracing::info!(%peer, %agent, "SSH transfer channel failed: {e:#}");
                 }
-                uploads.fetch_sub(1, Ordering::SeqCst);
+                transfers.fetch_sub(1, Ordering::SeqCst);
             });
             return Ok(());
         }
@@ -427,6 +432,61 @@ async fn upload(svc: &SshService, agent: &str, channel: Channel<Msg>) -> Result<
     out.push('\n');
     let w = r.get_mut();
     w.write_all(out.as_bytes()).await?;
+    w.shutdown().await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct DownloadRequest {
+    download_id: String,
+}
+
+/// One staged download over an `abmpt-download` channel. The client sends a JSON line
+/// `{"download_id": "..."}`. The reply is a JSON line `{"filename", "size", "sha256", "kind"}`
+/// followed by exactly `size` bytes, or `{"error": "..."}`; then the channel closes.
+async fn download(svc: &SshService, agent: &str, channel: Channel<Msg>) -> Result<()> {
+    let mut r = BufReader::new(channel.into_stream());
+    let mut line = Vec::new();
+    let found = async {
+        let mut head = (&mut r).take(MAX_UPLOAD_HEADER);
+        tokio::time::timeout(Duration::from_secs(30), head.read_until(b'\n', &mut line))
+            .await
+            .map_err(|_| "no download request within 30 seconds".to_string())?
+            .map_err(|e| format!("download request interrupted: {e}"))?;
+        let req: DownloadRequest = serde_json::from_slice(&line)
+            .map_err(|e| format!("bad download request (expected {{\"download_id\"}} and a newline): {e}"))?;
+        svc.mgr.downloads.get(&req.download_id).map_err(|e| {
+            let msg = format!("{e:#}");
+            svc.audit.record(agent, None, "download", json!({"download_id": req.download_id}), &Err(msg.clone()));
+            msg
+        })
+    }
+    .await;
+    let w = r.get_mut();
+    let (meta, path) = match found {
+        Ok(x) => x,
+        Err(e) => {
+            w.write_all(format!("{}\n", json!({"error": e})).as_bytes()).await?;
+            w.shutdown().await?;
+            return Ok(());
+        }
+    };
+    let mut file = tokio::fs::File::open(&path).await?;
+    let head = json!({"filename": meta.filename, "size": meta.size, "sha256": meta.sha256, "kind": meta.kind});
+    w.write_all(format!("{head}\n").as_bytes()).await?;
+    let sent = tokio::io::copy(&mut file, w).await;
+    let outcome = match &sent {
+        Ok(n) if *n == meta.size => Ok("sent".to_string()),
+        Ok(n) => Err(format!("sent {n} of {} bytes", meta.size)),
+        Err(e) => Err(format!("interrupted: {e}")),
+    };
+    svc.audit.record(
+        agent,
+        Some(&meta.instance),
+        "download",
+        json!({"download_id": meta.download_id, "filename": meta.filename, "size": meta.size}),
+        &outcome,
+    );
     w.shutdown().await?;
     Ok(())
 }
@@ -696,6 +756,15 @@ mod tests {
         let big = serde_json::json!({"filename": "Big.jar", "size": 2u64 << 20}).to_string();
         assert!(send_upload(&h, &big, b"").await["error"].as_str().unwrap().contains("exceeds"));
         assert!(send_upload(&h, "not json", &jar).await["error"].as_str().unwrap().contains("header"));
+
+        // Downloads: an unknown or malformed id is answered with an error line.
+        let ch = h.channel_open_session().await.unwrap();
+        ch.request_subsystem(true, DOWNLOAD_SUBSYSTEM).await.unwrap();
+        let mut s = ch.into_stream();
+        s.write_all(b"{\"download_id\": \"0123456789abcdef0123456789abcdef\"}\n").await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        assert!(out.contains("not found"), "{out}");
 
         // A second MCP subsystem on the same connection is refused.
         let ch2 = h.channel_open_session().await.unwrap();

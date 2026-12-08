@@ -203,7 +203,7 @@ export component SettingsWindow inherits Window {
                     LineEdit {
                         width: 110px;
                         text <=> root.port;
-                        placeholder-text: "3308";
+                        placeholder-text: "3302";
                         input-type: number;
                         enabled: !root.connected && !root.connecting;
                         edited => { root.address-edited(); }

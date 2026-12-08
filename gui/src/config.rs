@@ -52,7 +52,7 @@ impl Default for Settings {
     }
 }
 
-pub const DEFAULT_PORT: u16 = 3308;
+pub const DEFAULT_PORT: u16 = 3302;
 
 impl Settings {
     pub fn host_id(&self) -> String {
@@ -263,7 +263,7 @@ mod tests {
             serde_json::from_str(r#"{"url":"u","token":"","token_protected":"00","save_token":true,"ca_path":"","appearance":"dark"}"#)
                 .unwrap();
         assert_eq!(s.appearance, "dark");
-        assert_eq!((s.port, s.font.as_str(), s.language.as_str()), (3308, "noto", "system"));
+        assert_eq!((s.port, s.font.as_str(), s.language.as_str()), (3302, "noto", "system"));
         assert!(s.follow_log && s.hide_rcon && s.window.is_none() && s.host.is_empty());
     }
 

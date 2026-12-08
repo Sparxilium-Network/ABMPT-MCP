@@ -4,6 +4,7 @@ services:
   abmpt:
     environment:
       ABMPT_SSH: "on"
+      ABMPT_SSH_LISTEN: "0.0.0.0:${ABMPT_SSH_PORT:-3302}"
     ports:
       # Same bind address as the MCP port: published Docker ports bypass ufw / firewalld.
-      - "${ABMPT_BIND_IP:-0.0.0.0}:${ABMPT_SSH_PORT:-3308}:3308/tcp"   # GUI over SSH
+      - "${ABMPT_BIND_IP:-0.0.0.0}:${ABMPT_SSH_PORT:-3302}:${ABMPT_SSH_PORT:-3302}/tcp"   # GUI over SSH

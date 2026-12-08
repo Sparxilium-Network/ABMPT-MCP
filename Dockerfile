@@ -16,7 +16,7 @@ RUN groupadd --system --gid 10001 abmpt \
 COPY --from=build /src/target/release/abmpt /usr/local/bin/abmpt
 
 ENV ABMPT_DATA_DIR=/data \
-    ABMPT_LISTEN=0.0.0.0:3307 \
+    ABMPT_LISTEN=0.0.0.0:3301 \
     ABMPT_GAME_PORTS=65000-65100 \
     ABMPT_RCON_PORT_BASE=35000 \
     ABMPT_JAVA_25=/opt/java/openjdk/bin/java \
@@ -25,6 +25,6 @@ ENV ABMPT_DATA_DIR=/data \
 
 USER abmpt
 VOLUME ["/data"]
-EXPOSE 3307 65000-65100
+EXPOSE 3301 65000-65100
 ENTRYPOINT ["/usr/local/bin/abmpt"]
 CMD ["serve"]

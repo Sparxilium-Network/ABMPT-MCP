@@ -571,7 +571,7 @@ mod tests {
         let _ = rustls::crypto::ring::default_provider().install_default();
         crate::config::Config {
             data_dir: dir.to_path_buf(),
-            listen: "127.0.0.1:3307".parse().unwrap(),
+            listen: "127.0.0.1:3301".parse().unwrap(),
             game_port_min: 65000,
             game_port_max: 65010,
             rcon_port_base: 35000,
@@ -680,7 +680,7 @@ mod tests {
         let r = client.call_tool(call("token_create", serde_json::json!({"name": "ai1"}))).await.unwrap();
         let text = serde_json::to_string(&r).unwrap();
         assert!(text.contains("abmpt_"), "{text}");
-        assert!(text.contains("https://192.168.1.10:3307/mcp"), "{text}");
+        assert!(text.contains("https://192.168.1.10:3301/mcp"), "{text}");
         let r = client.call_tool(call("token_list", serde_json::json!({}))).await.unwrap();
         assert!(serde_json::to_string(&r).unwrap().contains("ai1"));
         client.call_tool(call("instance_list", serde_json::json!({}))).await.unwrap();

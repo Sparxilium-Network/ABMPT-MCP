@@ -27,12 +27,15 @@ services:
       context: ..
     container_name: abmpt
     env_file: .env
+    environment:
+      # The service listens on the published port, so the URLs it prints in its help are right.
+      ABMPT_LISTEN: "0.0.0.0:${ABMPT_MCP_PORT:-3301}"
     volumes:
       - ./data:/data
     ports:
       # Published Docker ports bypass ufw / firewalld. ABMPT_BIND_IP limits them to one host
       # address (e.g. the LAN IP); 0.0.0.0 publishes on every interface.
-      - "${ABMPT_BIND_IP:-0.0.0.0}:3307:3307/tcp"                  # MCP over HTTPS
+      - "${ABMPT_BIND_IP:-0.0.0.0}:${ABMPT_MCP_PORT:-3301}:${ABMPT_MCP_PORT:-3301}/tcp"   # MCP
       - "${ABMPT_BIND_IP:-0.0.0.0}:65000-65100:65000-65100/tcp"    # game ports (= ABMPT_GAME_PORTS)
       # RCON stays inside the container and is never published.
     # Start with the Docker daemon after a host reboot, and after crashes.

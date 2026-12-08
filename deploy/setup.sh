@@ -21,7 +21,9 @@
 set -euo pipefail
 
 SERVICE_UID=10001
-PORT=3307
+DEFAULT_MCP_PORT=3301   # ABMPT_MCP_PORT in .env; PORT is set from it after .env is read
+DEFAULT_SSH_PORT=3302   # ABMPT_SSH_PORT
+GAME_PORTS=65000-65100  # published 1:1 by docker-compose.yml
 SERVICE=abmpt
 PROJECT=abmpt   # must match `name:` in docker-compose.yml
 SSH_KEYS=data/ssh/admin_keys
@@ -36,7 +38,7 @@ fi
 ENV_FILE=.env
 ENV_EXAMPLE=.env.example
 # .env format version this script writes
-CONFIG_VERSION=4
+CONFIG_VERSION=5
 MODE=
 case ${1:-} in
   "") ;;
@@ -387,8 +389,15 @@ while [ "$config_version" -lt "$CONFIG_VERSION" ]; do
   case $config_version in
     1) set_env ABMPT_TLS on ;;   # version 2: optional plain HTTP mode, existing installs keep TLS
     2) set_env ABMPT_HOST_READERS ""; set_env ABMPT_HOST_WRITERS "" ;;   # version 3: host access
-    3) set_env ABMPT_SSH off; set_env ABMPT_SSH_PORT 3308
+    3) set_env ABMPT_SSH off; set_env ABMPT_SSH_PORT "$DEFAULT_SSH_PORT"
        set_env COMPOSE_PATH_SEPARATOR :; set_env COMPOSE_FILE docker-compose.yml ;;   # version 4: GUI over SSH, off
+    4) # version 5: MCP port configurable; the defaults moved from 3307/3308 to 3301/3302
+       set_env ABMPT_MCP_PORT "$DEFAULT_MCP_PORT"
+       warn "The MCP port is now $DEFAULT_MCP_PORT (was 3307): change the URL in every AI client to :$DEFAULT_MCP_PORT."
+       if [ "$(get_env ABMPT_SSH_PORT)" = 3308 ]; then
+         set_env ABMPT_SSH_PORT "$DEFAULT_SSH_PORT"
+         warn "The GUI's SSH port is now $DEFAULT_SSH_PORT (was 3308): change the port in the GUI's connection settings."
+       fi ;;
     *) fail "No upgrade step from ABMPT_CONFIG_VERSION=$config_version." ;;
   esac
   config_version=$((config_version + 1))
@@ -397,6 +406,7 @@ while [ "$config_version" -lt "$CONFIG_VERSION" ]; do
 done
 
 tls_on() { [ "$(get_env ABMPT_TLS)" != off ]; }
+PORT=$(get_env ABMPT_MCP_PORT); PORT=${PORT:-$DEFAULT_MCP_PORT}
 ssh_on() { [ "$(get_env ABMPT_SSH)" = on ]; }
 
 # installed -> exit status 0 when EULA consent and network settings are in place
@@ -413,6 +423,47 @@ admin_key_count() {
   fi
 }
 
+# port_holder LO HI BIND -> prints "PORT PROGRAM" for the first listener on a port in LO-HI
+# that would stop Docker from publishing it on BIND; exit status 1 when there is none. Ports
+# the abmpt container publishes now do not count: it is recreated and frees them first.
+port_holder() {
+  local lo=$1 hi=$2 bind=$3 ours line
+  ours=" $(docker port "$SERVICE" 2>/dev/null | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p' | sort -u | tr '\n' ' ') "
+  if [ "$lo" = "$hi" ] && [[ $ours != *" $lo "* ]]; then
+    # other containers (also catches Docker without its userland proxy, where ss shows nothing)
+    line=$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null \
+      | awk -v p=":$lo->" -v me="$SERVICE" '$1 != me && index($0, p) {print "container " $1; exit}') || true
+    [ -n "$line" ] && { printf '%s %s' "$lo" "$line"; return 0; }
+  fi
+  command -v ss >/dev/null || return 1
+  line=$({ ss -ltnpH 2>/dev/null || true; } | awk -v lo="$lo" -v hi="$hi" -v bind="$bind" -v ours="$ours" '
+    { n = split($4, a, ":"); port = a[n] + 0; host = substr($4, 1, length($4) - length(a[n]) - 1)
+      if (port < lo || port > hi || index(ours, " " port " ")) next
+      if (bind != "0.0.0.0" && host != bind && host != "0.0.0.0" && host != "*" && host != "[::]") next
+      who = $0; sub(/.*users:\(\("/, "", who); sub(/".*/, "", who); if (who == $0) who = "unknown program"
+      print port, who; exit }') || true
+  [ -n "$line" ] && { printf '%s' "$line"; return 0; }
+  return 1
+}
+
+# ask_port "Prompt" DEFAULT OTHER_PORT -> a port that is free on $bind, is not OTHER_PORT and is
+# outside the game ports
+ask_port() {
+  local p who
+  while true; do
+    p=$(ask_text "$1" "$2")
+    if ! [[ $p =~ ^[0-9]+$ ]] || [ "$p" -lt 1 ] || [ "$p" -gt 65535 ] || [ "$p" = "${3:-}" ] \
+       || { [ "$p" -ge "${GAME_PORTS%-*}" ] && [ "$p" -le "${GAME_PORTS#*-}" ]; }; then
+      warn "Enter a port from 1 to 65535${3:+, not $3,} and not in $GAME_PORTS." >&2
+    elif who=$(port_holder "$p" "$p" "$bind"); then
+      warn "Port $p is already in use on $bind by ${who#* }; pick another." >&2
+    else
+      printf '%s' "$p"
+      return
+    fi
+  done
+}
+
 ssh_summary() {
   if ssh_on; then
     echo "on, port $(get_env ABMPT_SSH_PORT), $(admin_key_count) admin key(s)"
@@ -425,6 +476,7 @@ ssh_summary() {
 if installed; then
   if [ -z "$MODE" ]; then
     summary="Bind address: $(get_env ABMPT_BIND_IP)
+MCP port:     $PORT
 Protocol:     $(tls_on && echo 'HTTPS (self-signed CA)' || echo 'plain HTTP (unencrypted)')
 Host names:   $(get_env ABMPT_TLS_SANS)
 EULA:         accepted $(get_env ABMPT_EULA_ACCEPTED_AT)
@@ -480,7 +532,7 @@ mapfile -t ips < <(lan_ips)
 default_ip=${ips[0]:-}
 cur_bind=$(get_env ABMPT_BIND_IP)
 [ "$cur_bind" = 0.0.0.0 ] && [ -n "$default_ip" ] && cur_bind=$default_ip
-bind_text="Host address to publish the MCP port $PORT and the game ports 65000-65100 on
+bind_text="Host address to publish the MCP port and the game ports $GAME_PORTS on
 (and the GUI's SSH port, if enabled later).
 Ports published by Docker bypass ufw/firewalld: prefer the LAN IP over 0.0.0.0."
 if [ -n "$TUI" ]; then
@@ -520,6 +572,9 @@ if [ "$bind" != 0.0.0.0 ] && [ -n "$TUI" ] && ! printf '%s\n' "${ips[@]}" | grep
 fi
 set_env ABMPT_BIND_IP "$bind"
 ok "Bind address: $bind"
+PORT=$(ask_port "MCP port (AI clients connect to it)" "$PORT" "$(ssh_on && get_env ABMPT_SSH_PORT || true)")
+set_env ABMPT_MCP_PORT "$PORT"
+ok "MCP port: $PORT"
 
 proto_text="HTTPS (recommended): the service creates its own CA; every AI client machine must
                      install and trust ca.crt.
@@ -744,15 +799,9 @@ of the service, like a token, and can also create and revoke tokens.
 Without admin keys the SSH port stays closed. Admin keys can only be changed here.
 SSH uses ML-KEM key exchange; supported keys: Ed25519, ECDSA P-384 and P-521."
   if ask_yes "Allow the desktop GUI to connect over SSH?" "$(ssh_on && echo Y || echo N)" "$gui_text" "5/6  Desktop GUI (SSH)"; then
-    cur_port=$(get_env ABMPT_SSH_PORT); cur_port=${cur_port:-3308}
-    while true; do
-      ssh_port=$(ask_text "SSH port for the GUI" "$cur_port" "" "5/6  Desktop GUI (SSH)")
-      if [[ $ssh_port =~ ^[0-9]+$ ]] && [ "$ssh_port" -ge 1 ] && [ "$ssh_port" -le 65535 ] \
-         && [ "$ssh_port" != "$PORT" ] && { [ "$ssh_port" -lt 65000 ] || [ "$ssh_port" -gt 65100 ]; }; then
-        break
-      fi
-      warn "Enter a port from 1 to 65535, not $PORT and not in 65000-65100."
-    done
+    cur_port=$(get_env ABMPT_SSH_PORT); cur_port=${cur_port:-$DEFAULT_SSH_PORT}
+    bind=$(get_env ABMPT_BIND_IP)
+    ssh_port=$(ask_port "SSH port for the GUI" "$cur_port" "$PORT")
     collect_keys
     keys_text="Admin keys: public keys allowed to manage the service from the GUI.
 Listed: keys in the authorized_keys files of this host's users, and keys already allowed."
@@ -880,6 +929,22 @@ health() {
 # project "deploy" (the directory name). Their container keeps the fixed name abmpt, so the
 # renamed project cannot create its own until the old one is gone. Stop it gracefully (every
 # server saves and shuts down; data/ is a bind mount and is kept) and remove it.
+# check_ports: before anything is stopped, make sure Docker can publish every port; otherwise
+# compose up would fail after the old container is gone and the service would stay down
+check_ports() {
+  local bind who p
+  bind=$(get_env ABMPT_BIND_IP)
+  for p in "$PORT" $(ssh_on && get_env ABMPT_SSH_PORT || true); do
+    if who=$(port_holder "$p" "$p" "$bind"); then
+      fail "Port $p is already in use on $bind by ${who#* }. The service was not touched. Free the port, or pick another one with sudo ./setup.sh (Setup: step 2 for the MCP port, step 5 for SSH)."
+    fi
+  done
+  if who=$(port_holder "${GAME_PORTS%-*}" "${GAME_PORTS#*-}" "$bind"); then
+    fail "Game port ${who%% *} ($GAME_PORTS) is already in use on $bind by ${who#* }. The service was not touched. Free the port and run again."
+  fi
+  return 0
+}
+
 migrate_project() {
   local project dir
   project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$SERVICE" 2>/dev/null) || return 0
@@ -903,6 +968,7 @@ if [ "$MODE" = setup ] && ! ask_yes "Start (or restart) the service now?" Y "" "
   exit 0
 fi
 echo
+check_ports
 migrate_project
 compose up -d --build --force-recreate --remove-orphans
 printf '  Waiting for %s://%s:%s/healthz ' "$scheme" "$health_host" "$PORT"

@@ -334,7 +334,7 @@ impl AbmptMcp {
                 "boot_timeout_secs": c.boot_timeout.as_secs(),
                 "stop_timeout_secs": c.stop_timeout.as_secs(),
                 "max_upload_mb": c.max_upload_bytes / 1024 / 1024,
-                "upload": upload_help(c.tls_enabled),
+                "upload": upload_help(c.tls_enabled, c.listen.port()),
                 "workflow": WORKFLOW_HELP,
             }))
         })
@@ -782,12 +782,13 @@ impl AbmptMcp {
     }
 }
 
-pub fn upload_help(tls: bool) -> String {
+/// `port`: the MCP port; the container listens on the published host port (compose maps it 1:1).
+pub fn upload_help(tls: bool, port: u16) -> String {
     let (cacert, scheme) = if tls { ("--cacert <ca.crt> ", "https") } else { ("", "http") };
     format!(
         "Jars are uploaded with an HTTP PUT, not through tool arguments: \
 curl --fail {cacert}-H \"Authorization: Bearer $ABMPT_TOKEN\" --upload-file <file.jar> \
-\"{scheme}://<host>:3307/upload?filename=<file.jar>\" . The JSON response contains upload_id \
+\"{scheme}://<host>:{port}/upload?filename=<file.jar>\" . The JSON response contains upload_id \
 (valid 24h) for core_jar_import or plugin_deploy. Files are fetched from instances with file_download then GET /download/<id> with the same token. Keep the token in the ABMPT_TOKEN environment \
 variable; never print it."
     )
@@ -862,7 +863,7 @@ impl ServerHandler for AbmptMcp {
                  RCON passwords are handled internally and never needed. State-changing operations on one \
                  instance are exclusive: if another agent is busy with it you get an error naming them. \
                  {} Typical workflow: {WORKFLOW_HELP}",
-                upload_help(self.mgr.cfg.tls_enabled)
+                upload_help(self.mgr.cfg.tls_enabled, self.mgr.cfg.listen.port())
             ),
         )
     }

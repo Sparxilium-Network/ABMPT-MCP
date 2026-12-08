@@ -303,6 +303,7 @@ impl Manager {
         util::write_atomic(&dl.meta_path(&id), &serde_json::to_vec_pretty(&meta)?)?;
 
         let (cacert, scheme) = if self.cfg.tls_enabled { ("--cacert <ca.crt> ", "https") } else { ("", "http") };
+        let port = self.cfg.listen.port();
         let mut note = String::new();
         if masked > 0 {
             note.push_str(&format!(
@@ -315,7 +316,7 @@ impl Manager {
         }
         Ok(DownloadReport {
             how_to_download: format!(
-                "curl --fail {cacert}-H \"Authorization: Bearer $ABMPT_TOKEN\" -o '{filename}' \"{scheme}://<host>:3307/download/{id}\""
+                "curl --fail {cacert}-H \"Authorization: Bearer $ABMPT_TOKEN\" -o '{filename}' \"{scheme}://<host>:{port}/download/{id}\""
             ),
             meta,
             contents,

@@ -45,7 +45,7 @@ fn env_secs(key: &str, default: u64) -> Result<Duration> {
 impl Config {
     pub fn from_env() -> Result<Self> {
         let data_dir = PathBuf::from(env_or("ABMPT_DATA_DIR", "/data"));
-        let listen: SocketAddr = env_or("ABMPT_LISTEN", "0.0.0.0:3307")
+        let listen: SocketAddr = env_or("ABMPT_LISTEN", "0.0.0.0:3301")
             .parse()
             .context("ABMPT_LISTEN must be host:port")?;
 
@@ -125,7 +125,7 @@ impl Config {
                 "off" | "false" | "0" | "no" | "" => false,
                 other => bail!("ABMPT_SSH must be on or off, got '{other}'"),
             },
-            ssh_listen: env_or("ABMPT_SSH_LISTEN", "0.0.0.0:3308")
+            ssh_listen: env_or("ABMPT_SSH_LISTEN", "0.0.0.0:3302")
                 .parse()
                 .context("ABMPT_SSH_LISTEN must be host:port")?,
         })

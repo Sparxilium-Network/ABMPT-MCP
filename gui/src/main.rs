@@ -21,7 +21,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use tokio::sync::mpsc;
 
 use config::Settings;
@@ -658,6 +658,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
         Cmd::HideRcon(hide) => {
             st.show_rcon = !hide;
             st.logs.clear();
+            st.log_serial += 1;
         }
         Cmd::Notice(n) => st.message = n,
         // The loop pushes everything after each command.
@@ -936,6 +937,7 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                     if is_selected(st, &name) {
                         st.selected = None;
                         st.logs.clear();
+                        st.log_serial += 1;
                         st.deselect = true;
                     }
                 }
@@ -1083,6 +1085,7 @@ fn disconnect(st: &mut State, message: String) {
     st.list.clear();
     st.stats = Value::Null;
     st.logs.clear();
+    st.log_serial += 1;
     st.selected = None;
     st.action_running = false;
     st.plugin_busy = false;
@@ -1134,6 +1137,7 @@ async fn refresh(st: &mut State, sample: bool) {
         if !st.list.iter().any(|i| i["name"] == name.as_str()) {
             st.selected = None;
             st.logs.clear();
+            st.log_serial += 1;
             return;
         }
         // Polled like the log: plugin_list from the GUI is not audited.
@@ -1260,8 +1264,16 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>) {
         ui.set_files_note(files_note.into());
         ui.set_files_note_error(files_err);
         ui.set_charts(model(charts));
-        ui.set_log_lines(model(logs));
-        ui.set_transcript(model(transcript));
+        // Replace the lines only when they changed: a new model lays the list out again,
+        // which moves it while the user is scrolling.
+        if ui.get_log_serial() != serial {
+            ui.set_log_lines(model(logs));
+        }
+        let shown = ui.get_transcript();
+        let last = shown.row_count().checked_sub(1).and_then(|i| shown.row_data(i)).map(|l| l.text);
+        if shown.row_count() != transcript.len() || last != transcript.last().map(|l| l.text.clone()) {
+            ui.set_transcript(model(transcript));
+        }
         ui.set_action_running(running);
         ui.set_message(message.into());
         if !connected {

@@ -84,19 +84,29 @@ export struct Chart {
     line-color: color,
 }
 
-// Lines with colors; keeps the end in view while `follow` is set.
+// Lines with colors; keeps the end in view while `follow` is set and the user has not
+// scrolled up. Scrolling back to the end follows again.
 component LogView inherits Rectangle {
     in property <[LogLine]> lines;
     in property <int> serial;
     in property <bool> follow: true;
+    // false after the user scrolled away from the end
+    property <bool> pinned: true;
+    function at-end() -> bool {
+        return lv.content-y <= lv.visible-height - lv.content-height + 4px;
+    }
     function to-end() {
-        if (root.follow) {
+        if (root.follow && root.pinned) {
             lv.content-y = min(0px, lv.visible-height - lv.content-height);
         }
     }
     changed serial => { root.to-end(); }
-    changed follow => { root.to-end(); }
+    changed follow => {
+        root.pinned = true;
+        root.to-end();
+    }
     lv := ListView {
+        scrolled => { root.pinned = root.at-end(); }
         // The new height is known only after the lines are laid out.
         changed content-height => { root.to-end(); }
         changed visible-height => { root.to-end(); }

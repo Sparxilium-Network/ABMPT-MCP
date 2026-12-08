@@ -128,3 +128,21 @@
 ### 驗證
 - GUI 測試 23 項、clippy（含 capture）無警告；capture 截圖可見實例列表與設定頁右側的軌道。
 - 未驗證：內容溢出時的滑塊拖曳、點軌道翻頁、主控台實際捲動（需要手動）。
+
+## server.properties 說明翻譯（2026-12-09，`feat/gui-prop-translations`）
+使用者：「這裡原版設定有些沒翻譯 如果涉及到版本 可能需要列出/用wiki等驗證」。
+
+### 做法
+- 說明原本直接顯示服務 `properties_get` 的英文 `description`。GUI 語系檔新增 `propdesc.<key>`（中英各 54 項），`view::prop_rows` 優先使用；切換語言時 `retranslate_props` 就地更新已顯示的表單。
+- 測試 `property_descriptions_match_the_service` 讀取服務的 `src/instance/properties.rs`，確認 `propdesc.*` 與服務可設定的參數完全一致；服務新增參數時測試會失敗，提醒補翻譯。
+
+### 版本查證（minecraft.wiki 的 Server.properties 頁，2026-12-09；後段內容為摘要，非逐字）
+- 25w35a（1.21.9）：`pvp` → 遊戲規則 `pvp`；`spawn-monsters` → `spawnMonsters`；`allow-nether` → `allowEnteringNetherUsingPortals`；`enable-command-block` → `enableCommandBlocks`。
+- 24w33a（1.21.2）：移除 `spawn-animals`、`spawn-npcs`（wiki 未列替代）；新增 `pause-when-empty-seconds`。
+- 26.3：`white-list` 預設改為 true。
+- `spawn-protection`：伺服器沒有 OP 時自動停用。
+- difficulty 存在世界中：wiki 未寫，依本專案在 Folia 26.3 的實測（`server-properties-api.md`）。
+- 服務端英文說明有過時之處（`allow-nether`、`enable-command-block` 未註明已移除；`spawn-*` 寫成都改為遊戲規則），本次只改 GUI，未改服務。
+
+### 驗證
+- GUI 測試 24 項、clippy（含 capture）無警告。未截圖（capture 選取實例會對伺服器送 `list`），需手動看表單。

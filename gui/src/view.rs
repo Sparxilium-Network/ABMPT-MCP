@@ -190,6 +190,19 @@ pub fn deploy_summary(name: &str, v: &Value) -> String {
 
 /// Rows of the server.properties form from `properties_get`'s `settable` list. The type
 /// label is `boolean`, `integer LO..HI`, `one of: a, b` or `text (...)`.
+/// After a language change: the property descriptions shown in the form, in the new language.
+pub fn retranslate_props(props: &ModelRc<PropRow>) {
+    use slint::Model;
+    for i in 0..props.row_count() {
+        if let Some(mut row) = props.row_data(i)
+            && let Some(desc) = crate::i18n::prop_desc(&row.key)
+        {
+            row.desc = desc.into();
+            props.set_row_data(i, row);
+        }
+    }
+}
+
 pub fn prop_rows(v: &Value) -> Vec<PropRow> {
     v["settable"]
         .as_array()
@@ -220,7 +233,10 @@ pub fn prop_rows(v: &Value) -> Vec<PropRow> {
                 options: ModelRc::from(std::rc::Rc::new(VecModel::from(options))),
                 hint: hint.into(),
                 new_world: p["effect"] == "new_world",
-                desc: p["description"].as_str().unwrap_or("").into(),
+                desc: crate::i18n::prop_desc(p["key"].as_str().unwrap_or(""))
+                    .or(p["description"].as_str())
+                    .unwrap_or("")
+                    .into(),
             }
         })
         .collect()

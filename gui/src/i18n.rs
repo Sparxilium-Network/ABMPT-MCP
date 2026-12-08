@@ -73,6 +73,16 @@ pub fn text(language: Language, key: &str) -> &str {
     catalog(language).get(key).or_else(|| catalog(Language::ZhTw).get(key)).map_or(key, String::as_str)
 }
 
+/// The text of a key made at run time, in the current language; `None` when no catalog has it.
+pub fn lookup(key: &str) -> Option<&'static str> {
+    catalog(current()).get(key).or_else(|| catalog(Language::ZhTw).get(key)).map(String::as_str)
+}
+
+/// Description of a server.properties key, as translated here (the service sends English).
+pub fn prop_desc(key: &str) -> Option<&'static str> {
+    lookup(&format!("propdesc.{key}"))
+}
+
 /// The text of `key` in the current language.
 pub fn tr(key: &'static str) -> &'static str {
     catalog(current())
@@ -191,9 +201,24 @@ mod tests {
         for k in &used {
             assert!(zh.contains_key(k), "missing translation: {k}");
         }
-        for k in zh.keys() {
+        // propdesc.<key> is looked up with the property name; checked against the service below.
+        for k in zh.keys().filter(|k| !k.starts_with("propdesc.")) {
             assert!(used.contains(k), "unused translation: {k}");
         }
+    }
+
+    /// Every server.properties key the service lets the GUI set has a description here, and no other.
+    #[test]
+    fn property_descriptions_match_the_service() {
+        let src = include_str!("../../src/instance/properties.rs");
+        let mut service: Vec<&str> =
+            src.split("
+    s(\"").skip(1).filter_map(|p| p.split('"').next()).collect();
+        service.sort();
+        let ours: Vec<&str> =
+            catalog(Language::ZhTw).keys().filter_map(|k| k.strip_prefix("propdesc.")).collect();
+        assert!(service.len() > 40, "service keys not found");
+        assert_eq!(ours, service);
     }
 
     #[test]

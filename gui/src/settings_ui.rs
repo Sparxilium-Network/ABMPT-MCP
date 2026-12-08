@@ -337,6 +337,7 @@ pub fn init(ctx: &Ctx, ui: &AppWindow, s: &Settings) {
             apply_language(&ui, &c.prefs.borrow().language);
             // Texts made in Rust: key facts here, the rest from the worker.
             show_key_info(&sw);
+            crate::view::retranslate_props(&ui.get_props());
             let _ = c.tx.send(Cmd::Repaint);
         }
         c.save();

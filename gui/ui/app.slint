@@ -3,6 +3,7 @@ import "../../assets/fonts/NotoSansTC-VariableFont_wght.ttf";
 import { Button, LineEdit, CheckBox, ComboBox, ListView, TabWidget, VerticalBox, ScrollView, TextEdit, Palette } from "std-widgets.slint";
 import { Theme, AppearanceSync, WindowCtl, T } from "theme.slint";
 import { TitleBar } from "title_bar.slint";
+import { SideScrollBar } from "scroll_bar.slint";
 export { Theme, WindowCtl, T }
 export { SettingsState, TokenRow, CoreJarRow } from "settings.slint";
 import { SettingsPage } from "settings.slint";
@@ -105,17 +106,26 @@ component LogView inherits Rectangle {
         root.pinned = true;
         root.to-end();
     }
-    lv := ListView {
-        scrolled => { root.pinned = root.at-end(); }
-        // The new height is known only after the lines are laid out.
-        changed content-height => { root.to-end(); }
-        changed visible-height => { root.to-end(); }
-        for l in root.lines: Text {
-            text: l.text;
-            color: LogColors.of(l.level);
-            font-family: "Consolas";
-            font-size: 12px;
-            wrap: word-wrap;
+    HorizontalLayout {
+        lv := ListView {
+            vertical-scrollbar-policy: always-off;
+            scrolled => { root.pinned = root.at-end(); }
+            // The new height is known only after the lines are laid out.
+            changed content-height => { root.to-end(); }
+            changed visible-height => { root.to-end(); }
+            for l in root.lines: Text {
+                text: l.text;
+                color: LogColors.of(l.level);
+                font-family: "Consolas";
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        SideScrollBar {
+            content-height: lv.content-height;
+            visible-height: lv.visible-height;
+            value <=> lv.content-y;
+            scrolled => { root.pinned = root.at-end(); }
         }
     }
 }
@@ -373,56 +383,66 @@ export component AppWindow inherits Window {
                         Text { text: T.get("list.memory"); width: 60px; font-weight: 700; vertical-alignment: center; }
                         Text { text: "TPS"; font-weight: 700; vertical-alignment: center; }
                     }
-                    ListView {
-                        for inst in root.instances: Rectangle {
-                            height: 44px;
-                            background: inst.name == root.selected ? Palette.selection-background.transparentize(60%) : (ta.has-hover ? Palette.alternate-background : transparent);
-                            ta := TouchArea {
-                                clicked => {
-                                    if (inst.name == root.selected) {
-                                        return;
-                                    }
-                                    if (root.edit-dirty || root.props-dirty) {
-                                        root.ask-discard(inst.name, "");
-                                    } else {
-                                        root.do-select(inst.name);
-                                    }
-                                }
-                            }
-                            // Separator between groups; tree lines from a proxy's dot to its backends' dots.
-                            if inst.group-start: Rectangle { x: 4px; y: 0; width: parent.width - 8px; height: 1px; background: Palette.border; }
-                            if inst.has-children: Rectangle { x: 13px; y: parent.height / 2 + 5px; width: 1px; height: parent.height / 2 - 5px; background: Palette.border; }
-                            if inst.depth > 0: Rectangle { x: 13px; y: 0; width: 1px; height: inst.last-child ? parent.height / 2 : parent.height; background: Palette.border; }
-                            if inst.depth > 0: Rectangle { x: 13px; y: parent.height / 2; width: 17px; height: 1px; background: Palette.border; }
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 0px;
-                                HorizontalLayout {
-                                    width: 160px;
-                                    spacing: 6px;
-                                    padding-left: inst.depth * 22px;
-                                    Dot { background: inst.status-color; y: (parent.height - self.height) / 2; }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Text { text: inst.name; overflow: elide; font-weight: inst.proxy ? 700 : 400; }
-                                        HorizontalLayout {
-                                            spacing: 4px;
-                                            if inst.proxy: Rectangle {
-                                                width: 36px;
-                                                border-radius: 3px;
-                                                background: #7a5cc0;
-                                                Text { text: "PROXY"; font-size: 9px; font-weight: 700; color: white; }
-                                            }
-                                            Text { text: inst.status; font-size: 10px; color: inst.status-color; overflow: elide; }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        sv1 := ListView {
+                            vertical-scrollbar-policy: always-off;
+                            for inst in root.instances: Rectangle {
+                                height: 44px;
+                                background: inst.name == root.selected ? Palette.selection-background.transparentize(60%) : (ta.has-hover ? Palette.alternate-background : transparent);
+                                ta := TouchArea {
+                                    clicked => {
+                                        if (inst.name == root.selected) {
+                                            return;
+                                        }
+                                        if (root.edit-dirty || root.props-dirty) {
+                                            root.ask-discard(inst.name, "");
+                                        } else {
+                                            root.do-select(inst.name);
                                         }
                                     }
                                 }
-                                Text { text: inst.players; width: 52px; vertical-alignment: center; }
-                                Text { text: inst.cpu; width: 52px; vertical-alignment: center; }
-                                Text { text: inst.mem; width: 60px; vertical-alignment: center; }
-                                Text { text: inst.tps; vertical-alignment: center; }
+                                // Separator between groups; tree lines from a proxy's dot to its backends' dots.
+                                if inst.group-start: Rectangle { x: 4px; y: 0; width: parent.width - 8px; height: 1px; background: Palette.border; }
+                                if inst.has-children: Rectangle { x: 13px; y: parent.height / 2 + 5px; width: 1px; height: parent.height / 2 - 5px; background: Palette.border; }
+                                if inst.depth > 0: Rectangle { x: 13px; y: 0; width: 1px; height: inst.last-child ? parent.height / 2 : parent.height; background: Palette.border; }
+                                if inst.depth > 0: Rectangle { x: 13px; y: parent.height / 2; width: 17px; height: 1px; background: Palette.border; }
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 0px;
+                                    HorizontalLayout {
+                                        width: 160px;
+                                        spacing: 6px;
+                                        padding-left: inst.depth * 22px;
+                                        Dot { background: inst.status-color; y: (parent.height - self.height) / 2; }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text { text: inst.name; overflow: elide; font-weight: inst.proxy ? 700 : 400; }
+                                            HorizontalLayout {
+                                                spacing: 4px;
+                                                if inst.proxy: Rectangle {
+                                                    width: 36px;
+                                                    border-radius: 3px;
+                                                    background: #7a5cc0;
+                                                    Text { text: "PROXY"; font-size: 9px; font-weight: 700; color: white; }
+                                                }
+                                                Text { text: inst.status; font-size: 10px; color: inst.status-color; overflow: elide; }
+                                            }
+                                        }
+                                    }
+                                    Text { text: inst.players; width: 52px; vertical-alignment: center; }
+                                    Text { text: inst.cpu; width: 52px; vertical-alignment: center; }
+                                    Text { text: inst.mem; width: 60px; vertical-alignment: center; }
+                                    Text { text: inst.tps; vertical-alignment: center; }
+                                }
                             }
+                        }
+                        SideScrollBar {
+                            content-height: sv1.content-height;
+                            visible-height: sv1.visible-height;
+                            value <=> sv1.content-y;
                         }
                     }
                     if root.instances.length == 0: Text {
@@ -544,26 +564,36 @@ export component AppWindow inherits Window {
                     }
                     Tab {
                         title: T.get("tab.status");
-                        ScrollView {
-                            VerticalLayout {
-                                padding: 4px;
-                                spacing: 8px;
-                                GridLayout {
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            vertical-stretch: 1;
+                            sv2 := ScrollView {
+                                vertical-scrollbar-policy: always-off;
+                                VerticalLayout {
+                                    padding: 4px;
                                     spacing: 8px;
-                                    Row {
-                                        ChartBox { chart: root.charts[0]; }
-                                        ChartBox { chart: root.charts[1]; }
+                                    GridLayout {
+                                        spacing: 8px;
+                                        Row {
+                                            ChartBox { chart: root.charts[0]; }
+                                            ChartBox { chart: root.charts[1]; }
+                                        }
+                                        Row {
+                                            ChartBox { chart: root.charts[2]; }
+                                            ChartBox { chart: root.charts[3]; }
+                                        }
                                     }
-                                    Row {
-                                        ChartBox { chart: root.charts[2]; }
-                                        ChartBox { chart: root.charts[3]; }
+                                    for f in root.facts: HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: f.key; width: 210px; color: Palette.foreground.transparentize(35%); }
+                                        Text { text: f.value; wrap: word-wrap; horizontal-stretch: 1; }
                                     }
                                 }
-                                for f in root.facts: HorizontalLayout {
-                                    spacing: 8px;
-                                    Text { text: f.key; width: 210px; color: Palette.foreground.transparentize(35%); }
-                                    Text { text: f.value; wrap: word-wrap; horizontal-stretch: 1; }
-                                }
+                            }
+                            SideScrollBar {
+                                content-height: sv2.content-height;
+                                visible-height: sv2.visible-height;
+                                value <=> sv2.content-y;
                             }
                         }
                     }
@@ -591,38 +621,48 @@ export component AppWindow inherits Window {
                                 Text { text: T.get("plugins.col_version"); width: 130px; font-weight: 700; }
                                 Text { text: T.get("common.file"); horizontal-stretch: 1; font-weight: 700; }
                             }
-                            ListView {
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
                                 vertical-stretch: 1;
-                                for p in root.plugins: HorizontalLayout {
-                                    padding: 4px;
-                                    spacing: 8px;
-                                    Text { text: p.name; width: 190px; vertical-alignment: center; overflow: elide; }
-                                    Text { text: p.version; width: 130px; vertical-alignment: center; overflow: elide; }
-                                    Text { text: p.file; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; color: Palette.foreground.transparentize(35%); }
-                                    Button {
-                                        text: T.get("plugins.config");
-                                        clicked => {
-                                            root.files-dir = "plugins/" + p.name;
-                                            root.detail-tab = 3;
-                                            root.load-files();
+                                sv3 := ListView {
+                                    vertical-scrollbar-policy: always-off;
+                                    vertical-stretch: 1;
+                                    for p in root.plugins: HorizontalLayout {
+                                        padding: 4px;
+                                        spacing: 8px;
+                                        Text { text: p.name; width: 190px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: p.version; width: 130px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: p.file; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; color: Palette.foreground.transparentize(35%); }
+                                        Button {
+                                            text: T.get("plugins.config");
+                                            clicked => {
+                                                root.files-dir = "plugins/" + p.name;
+                                                root.detail-tab = 3;
+                                                root.load-files();
+                                            }
+                                        }
+                                        Button {
+                                            text: T.get("plugins.rollback");
+                                            enabled: !root.plugin-busy && p.backups > 0;
+                                            clicked => {
+                                                root.confirm-target = p.name;
+                                                root.confirm-action = "plugin-rollback";
+                                            }
+                                        }
+                                        Button {
+                                            text: T.get("plugins.remove");
+                                            enabled: !root.plugin-busy;
+                                            clicked => {
+                                                root.confirm-target = p.name;
+                                                root.confirm-action = "plugin-remove";
+                                            }
                                         }
                                     }
-                                    Button {
-                                        text: T.get("plugins.rollback");
-                                        enabled: !root.plugin-busy && p.backups > 0;
-                                        clicked => {
-                                            root.confirm-target = p.name;
-                                            root.confirm-action = "plugin-rollback";
-                                        }
-                                    }
-                                    Button {
-                                        text: T.get("plugins.remove");
-                                        enabled: !root.plugin-busy;
-                                        clicked => {
-                                            root.confirm-target = p.name;
-                                            root.confirm-action = "plugin-remove";
-                                        }
-                                    }
+                                }
+                                SideScrollBar {
+                                    content-height: sv3.content-height;
+                                    visible-height: sv3.visible-height;
+                                    value <=> sv3.content-y;
                                 }
                             }
                             if root.plugins.length == 0: Text {
@@ -658,29 +698,39 @@ export component AppWindow inherits Window {
                                     vertical-stretch: 1;
                                     border-width: 1px;
                                     border-color: Palette.border;
-                                    ListView {
-                                        for f in root.files: Rectangle {
-                                            height: 26px;
-                                            background: f.path == root.edit-path ? Palette.selection-background.transparentize(60%) : (fta.has-hover ? Palette.alternate-background : transparent);
-                                            fta := TouchArea {
-                                                clicked => {
-                                                    if (f.path == root.edit-path) {
-                                                        return;
-                                                    }
-                                                    if (root.edit-dirty) {
-                                                        root.ask-discard("", f.path);
-                                                    } else {
-                                                        root.open-file(f.path);
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        vertical-stretch: 1;
+                                        sv4 := ListView {
+                                            vertical-scrollbar-policy: always-off;
+                                            for f in root.files: Rectangle {
+                                                height: 26px;
+                                                background: f.path == root.edit-path ? Palette.selection-background.transparentize(60%) : (fta.has-hover ? Palette.alternate-background : transparent);
+                                                fta := TouchArea {
+                                                    clicked => {
+                                                        if (f.path == root.edit-path) {
+                                                            return;
+                                                        }
+                                                        if (root.edit-dirty) {
+                                                            root.ask-discard("", f.path);
+                                                        } else {
+                                                            root.open-file(f.path);
+                                                        }
                                                     }
                                                 }
+                                                HorizontalLayout {
+                                                    padding-left: 6px;
+                                                    padding-right: 6px;
+                                                    spacing: 6px;
+                                                    Text { text: f.path; font-size: 12px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                                                    Text { text: f.size; font-size: 11px; color: Palette.foreground.transparentize(40%); vertical-alignment: center; }
+                                                }
                                             }
-                                            HorizontalLayout {
-                                                padding-left: 6px;
-                                                padding-right: 6px;
-                                                spacing: 6px;
-                                                Text { text: f.path; font-size: 12px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
-                                                Text { text: f.size; font-size: 11px; color: Palette.foreground.transparentize(40%); vertical-alignment: center; }
-                                            }
+                                        }
+                                        SideScrollBar {
+                                            content-height: sv4.content-height;
+                                            visible-height: sv4.visible-height;
+                                            value <=> sv4.content-y;
                                         }
                                     }
                                 }
@@ -761,46 +811,56 @@ export component AppWindow inherits Window {
                                 Button { text: T.get("common.reload"); enabled: !root.props-busy; clicked => { if (root.props-dirty) { root.ask-discard("", ""); } else { root.load-props(); } } }
                                 Button { text: T.get("common.save"); primary: true; enabled: root.props-dirty && !root.props-busy; clicked => { root.save-props(); } }
                             }
-                            ListView {
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
                                 vertical-stretch: 1;
-                                for p in root.props: HorizontalLayout {
-                                    padding: 4px;
-                                    spacing: 10px;
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            Text { text: p.key; font-weight: 700; vertical-alignment: center; }
-                                            if p.new-world: Rectangle {
-                                                width: nw.preferred-width + 8px;
-                                                border-radius: 3px;
-                                                background: #c08020;
-                                                nw := Text { text: T.get("props.new_world"); font-size: 10px; color: white; }
+                                sv5 := ListView {
+                                    vertical-scrollbar-policy: always-off;
+                                    vertical-stretch: 1;
+                                    for p in root.props: HorizontalLayout {
+                                        padding: 4px;
+                                        spacing: 10px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                Text { text: p.key; font-weight: 700; vertical-alignment: center; }
+                                                if p.new-world: Rectangle {
+                                                    width: nw.preferred-width + 8px;
+                                                    border-radius: 3px;
+                                                    background: #c08020;
+                                                    nw := Text { text: T.get("props.new_world"); font-size: 10px; color: white; }
+                                                }
+                                                Rectangle { }
                                             }
-                                            Rectangle { }
+                                            Text { text: p.desc; font-size: 11px; wrap: word-wrap; color: Palette.foreground.transparentize(35%); }
                                         }
-                                        Text { text: p.desc; font-size: 11px; wrap: word-wrap; color: Palette.foreground.transparentize(35%); }
+                                        VerticalLayout {
+                                            width: 220px;
+                                            alignment: center;
+                                            if p.kind == 0: CheckBox {
+                                                text: p.unset ? T.get("props.default") : "";
+                                                checked: p.value == "true";
+                                                toggled => { root.prop-edited(p.key, p.kind, self.checked ? "true" : "false"); }
+                                            }
+                                            if p.kind == 1: ComboBox {
+                                                model: p.options;
+                                                current-value: p.value;
+                                                selected(v) => { root.prop-edited(p.key, p.kind, v); }
+                                            }
+                                            if p.kind >= 2: LineEdit {
+                                                text: p.value;
+                                                placeholder-text: p.unset ? T.get("props.server_default") : p.hint;
+                                                edited(t) => { root.prop-edited(p.key, p.kind, t); }
+                                            }
+                                            if p.kind == 2 && p.hint != "": Text { text: p.hint; font-size: 10px; color: Palette.foreground.transparentize(40%); }
+                                        }
                                     }
-                                    VerticalLayout {
-                                        width: 220px;
-                                        alignment: center;
-                                        if p.kind == 0: CheckBox {
-                                            text: p.unset ? T.get("props.default") : "";
-                                            checked: p.value == "true";
-                                            toggled => { root.prop-edited(p.key, p.kind, self.checked ? "true" : "false"); }
-                                        }
-                                        if p.kind == 1: ComboBox {
-                                            model: p.options;
-                                            current-value: p.value;
-                                            selected(v) => { root.prop-edited(p.key, p.kind, v); }
-                                        }
-                                        if p.kind >= 2: LineEdit {
-                                            text: p.value;
-                                            placeholder-text: p.unset ? T.get("props.server_default") : p.hint;
-                                            edited(t) => { root.prop-edited(p.key, p.kind, t); }
-                                        }
-                                        if p.kind == 2 && p.hint != "": Text { text: p.hint; font-size: 10px; color: Palette.foreground.transparentize(40%); }
-                                    }
+                                }
+                                SideScrollBar {
+                                    content-height: sv5.content-height;
+                                    visible-height: sv5.visible-height;
+                                    value <=> sv5.content-y;
                                 }
                             }
                         }

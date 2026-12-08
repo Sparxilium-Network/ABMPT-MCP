@@ -116,3 +116,15 @@
 ### 驗證
 - GUI `cargo test` 23 項、clippy（含 capture）無警告。capture 截圖（連到實際服務 3302）：實例頁與設定頁四頁的分頁狀態、標題列主機資訊、狀態列都正常。
 - 未驗證：手動點擊切換、切換時有未儲存編輯的情況、指紋確認提示在設定頁中的顯示、英文與淺色外觀。焦點留在被蓋住的主畫面輸入框時，鍵盤輸入仍會進到該輸入框（未處理）。
+
+## 主控台捲動彈跳與常駐捲軸（2026-12-09）
+使用者回報「我滑動時會一直彈跳無法看日誌」，之後附 RustRover 捲軸截圖要求「永遠保持顯示 不要隱藏覆蓋」。
+
+### 做法
+- 彈跳（`fix/gui-log-scroll`）：push_ui 每次都以新 model 取代 log，且「跟隨日誌」在 content-height 改變時就捲到底；ListView 捲動時會重估高度，於是被拉回。改為只在 log_serial 改變時換 model、LogView 加 pinned（使用者往上捲就暫停跟隨，捲回底部恢復）。
+- 捲軸（`feat/gui-side-scrollbars`）：Fluent 的 ScrollBar 疊在內容上、平常只有 2px 細線，且無法換樣式。新增 `ui/scroll_bar.slint` 的 `SideScrollBar`（12px 軌道、常駐、可拖曳滑塊、點軌道翻頁、滾輪），所有 ListView／ScrollView 改成 `vertical-scrollbar-policy: always-off` 並在右側並排這條捲軸，`value <=> content-y`。
+- TextEdit（設定檔編輯器、新 token 的設定片段）沒有開放捲軸政策，仍是 Fluent 的覆蓋式捲軸。
+
+### 驗證
+- GUI 測試 23 項、clippy（含 capture）無警告；capture 截圖可見實例列表與設定頁右側的軌道。
+- 未驗證：內容溢出時的滑塊拖曳、點軌道翻頁、主控台實際捲動（需要手動）。

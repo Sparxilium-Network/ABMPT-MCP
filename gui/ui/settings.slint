@@ -3,6 +3,7 @@
 // Its state is the SettingsState global, so Rust sets it on the main window.
 import { Button, LineEdit, TextEdit, ComboBox, ScrollView, Palette } from "std-widgets.slint";
 import { Theme, AppearanceSync, T } from "theme.slint";
+import { SideScrollBar } from "scroll_bar.slint";
 
 export struct TokenRow {
     name: string,
@@ -178,363 +179,393 @@ export component SettingsPage inherits Rectangle {
         }
 
         // ------------------------------------------------------------ connection
-        if SettingsState.page == 0: ScrollView {
+        if SettingsState.page == 0: HorizontalLayout {
             horizontal-stretch: 1;
-            VerticalLayout {
-                padding: 16px;
-                spacing: 10px;
-                alignment: start;
-                Heading { text: T.get("settings.nav_connection"); }
-                Hint { text: T.get("conn.description"); }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Label { text: T.get("conn.address"); }
-                    LineEdit {
-                        text <=> SettingsState.host;
-                        placeholder-text: "192.168.1.10";
-                        enabled: !root.connected && !root.connecting;
-                        accepted => { SettingsState.connect(); }
-                        edited => { SettingsState.address-edited(); }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Label { text: T.get("conn.port"); }
-                    LineEdit {
-                        width: 110px;
-                        text <=> SettingsState.port;
-                        placeholder-text: "3302";
-                        input-type: number;
-                        enabled: !root.connected && !root.connecting;
-                        edited => { SettingsState.address-edited(); }
-                    }
-                    Rectangle { }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Label { text: T.get("conn.private_key"); }
-                    ComboBox {
-                        horizontal-stretch: 1;
-                        model: SettingsState.key-labels;
-                        current-index <=> SettingsState.key-index;
-                        current-value <=> SettingsState.key-label;
-                        enabled: !root.connected && !root.connecting && SettingsState.key-labels.length > 0;
-                        selected => {
-                            SettingsState.key-path = SettingsState.key-paths[self.current-index];
-                            SettingsState.passphrase = "";
-                            SettingsState.key-path-edited();
+            vertical-stretch: 1;
+            sv1 := ScrollView {
+                vertical-scrollbar-policy: always-off;
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: start;
+                    Heading { text: T.get("settings.nav_connection"); }
+                    Hint { text: T.get("conn.description"); }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: T.get("conn.address"); }
+                        LineEdit {
+                            text <=> SettingsState.host;
+                            placeholder-text: "192.168.1.10";
+                            enabled: !root.connected && !root.connecting;
+                            accepted => { SettingsState.connect(); }
+                            edited => { SettingsState.address-edited(); }
                         }
                     }
-                    Button {
-                        text: T.get("conn.browse");
-                        enabled: !root.connected && !root.connecting;
-                        clicked => { SettingsState.browse-key(); }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: T.get("conn.port"); }
+                        LineEdit {
+                            width: 110px;
+                            text <=> SettingsState.port;
+                            placeholder-text: "3302";
+                            input-type: number;
+                            enabled: !root.connected && !root.connecting;
+                            edited => { SettingsState.address-edited(); }
+                        }
+                        Rectangle { }
                     }
-                    Button {
-                        text: T.get("conn.rescan");
-                        enabled: !root.connected && !root.connecting;
-                        clicked => { SettingsState.rescan-keys(); }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: T.get("conn.private_key"); }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: SettingsState.key-labels;
+                            current-index <=> SettingsState.key-index;
+                            current-value <=> SettingsState.key-label;
+                            enabled: !root.connected && !root.connecting && SettingsState.key-labels.length > 0;
+                            selected => {
+                                SettingsState.key-path = SettingsState.key-paths[self.current-index];
+                                SettingsState.passphrase = "";
+                                SettingsState.key-path-edited();
+                            }
+                        }
+                        Button {
+                            text: T.get("conn.browse");
+                            enabled: !root.connected && !root.connecting;
+                            clicked => { SettingsState.browse-key(); }
+                        }
+                        Button {
+                            text: T.get("conn.rescan");
+                            enabled: !root.connected && !root.connecting;
+                            clicked => { SettingsState.rescan-keys(); }
+                        }
                     }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Label { text: ""; }
-                    LineEdit {
-                        text <=> SettingsState.key-path;
-                        placeholder-text: T.get("conn.key_path_hint");
-                        font-family: "Consolas";
-                        enabled: !root.connected && !root.connecting;
-                        edited => {
-                            SettingsState.passphrase = "";
-                            SettingsState.key-path-edited();
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: ""; }
+                        LineEdit {
+                            text <=> SettingsState.key-path;
+                            placeholder-text: T.get("conn.key_path_hint");
+                            font-family: "Consolas";
+                            enabled: !root.connected && !root.connecting;
+                            edited => {
+                                SettingsState.passphrase = "";
+                                SettingsState.key-path-edited();
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: ""; }
+                        Hint {
+                            text: SettingsState.key-info;
+                            color: SettingsState.key-info-error ? Theme.error : Theme.muted;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: T.get("conn.passphrase"); }
+                        LineEdit {
+                            text <=> SettingsState.passphrase;
+                            input-type: password;
+                            enabled: SettingsState.key-encrypted && !root.connected && !root.connecting;
+                            placeholder-text: SettingsState.key-encrypted ? T.get("conn.passphrase_needed") : T.get("conn.passphrase_not_needed");
+                            accepted => { SettingsState.connect(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: T.get("conn.host_key"); }
+                        Mono {
+                            text: SettingsState.known-fingerprint != "" ? SettingsState.known-fingerprint : T.get("conn.host_key_untrusted");
+                            color: SettingsState.known-fingerprint != "" ? Palette.foreground : Theme.muted;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: T.get("conn.forget");
+                            enabled: SettingsState.known-fingerprint != "" && !root.connected && !root.connecting;
+                            clicked => { SettingsState.forget-fingerprint(); }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Palette.border; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Dot {
+                            y: (parent.height - self.height) / 2;
+                            background: root.connected ? Theme.ok : root.connecting ? Theme.warn : SettingsState.conn-state == 3 ? Theme.error : #b0b0b0;
+                        }
+                        Text {
+                            text: SettingsState.conn-text;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            color: SettingsState.conn-state == 3 ? Theme.error : Palette.foreground;
+                        }
+                        if !root.connected: Button {
+                            text: T.get("conn.connect");
+                            primary: true;
+                            enabled: !root.connecting;
+                            clicked => { SettingsState.connect(); }
+                        }
+                        if root.connected: Button {
+                            text: T.get("conn.disconnect");
+                            clicked => { SettingsState.disconnect(); }
                         }
                     }
                 }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Label { text: ""; }
-                    Hint {
-                        text: SettingsState.key-info;
-                        color: SettingsState.key-info-error ? Theme.error : Theme.muted;
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Label { text: T.get("conn.passphrase"); }
-                    LineEdit {
-                        text <=> SettingsState.passphrase;
-                        input-type: password;
-                        enabled: SettingsState.key-encrypted && !root.connected && !root.connecting;
-                        placeholder-text: SettingsState.key-encrypted ? T.get("conn.passphrase_needed") : T.get("conn.passphrase_not_needed");
-                        accepted => { SettingsState.connect(); }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Label { text: T.get("conn.host_key"); }
-                    Mono {
-                        text: SettingsState.known-fingerprint != "" ? SettingsState.known-fingerprint : T.get("conn.host_key_untrusted");
-                        color: SettingsState.known-fingerprint != "" ? Palette.foreground : Theme.muted;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                    }
-                    Button {
-                        text: T.get("conn.forget");
-                        enabled: SettingsState.known-fingerprint != "" && !root.connected && !root.connecting;
-                        clicked => { SettingsState.forget-fingerprint(); }
-                    }
-                }
-                Rectangle { height: 1px; background: Palette.border; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Dot {
-                        y: (parent.height - self.height) / 2;
-                        background: root.connected ? Theme.ok : root.connecting ? Theme.warn : SettingsState.conn-state == 3 ? Theme.error : #b0b0b0;
-                    }
-                    Text {
-                        text: SettingsState.conn-text;
-                        wrap: word-wrap;
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                        color: SettingsState.conn-state == 3 ? Theme.error : Palette.foreground;
-                    }
-                    if !root.connected: Button {
-                        text: T.get("conn.connect");
-                        primary: true;
-                        enabled: !root.connecting;
-                        clicked => { SettingsState.connect(); }
-                    }
-                    if root.connected: Button {
-                        text: T.get("conn.disconnect");
-                        clicked => { SettingsState.disconnect(); }
-                    }
-                }
+            }
+            SideScrollBar {
+                content-height: sv1.content-height;
+                visible-height: sv1.visible-height;
+                value <=> sv1.content-y;
             }
         }
 
         // ------------------------------------------------------------ tokens
         // A scroll view: the new-token box and the list together can be taller than the window.
-        if SettingsState.page == 1: ScrollView {
-          horizontal-stretch: 1;
-          VerticalLayout {
-            padding: 16px;
-            spacing: 10px;
-            alignment: start;
-            Heading { text: T.get("settings.nav_tokens"); }
-            Hint { text: T.get("token.description"); }
-            if !root.connected: Text {
-                text: T.get("token.connect_first");
-                color: Theme.muted;
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                new-name := LineEdit {
-                    text <=> SettingsState.new-token-name;
-                    placeholder-text: T.get("token.name_hint");
-                    enabled: root.connected && !SettingsState.token-busy;
-                    accepted => {
-                        if (self.text != "") { SettingsState.create-token(self.text); }
+        if SettingsState.page == 1: HorizontalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            sv2 := ScrollView {
+                vertical-scrollbar-policy: always-off;
+              horizontal-stretch: 1;
+              VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                alignment: start;
+                Heading { text: T.get("settings.nav_tokens"); }
+                Hint { text: T.get("token.description"); }
+                if !root.connected: Text {
+                    text: T.get("token.connect_first");
+                    color: Theme.muted;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    new-name := LineEdit {
+                        text <=> SettingsState.new-token-name;
+                        placeholder-text: T.get("token.name_hint");
+                        enabled: root.connected && !SettingsState.token-busy;
+                        accepted => {
+                            if (self.text != "") { SettingsState.create-token(self.text); }
+                        }
+                    }
+                    Button {
+                        text: T.get("token.create");
+                        primary: true;
+                        enabled: root.connected && !SettingsState.token-busy && SettingsState.new-token-name != "";
+                        clicked => { SettingsState.create-token(SettingsState.new-token-name); }
                     }
                 }
-                Button {
-                    text: T.get("token.create");
-                    primary: true;
-                    enabled: root.connected && !SettingsState.token-busy && SettingsState.new-token-name != "";
-                    clicked => { SettingsState.create-token(SettingsState.new-token-name); }
+                if SettingsState.created-token != "": Rectangle {
+                    border-width: 1px;
+                    border-color: Theme.ok;
+                    border-radius: 6px;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+                        Text {
+                            text: T.format("token.new_notice", ["name", SettingsState.created-name]);
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            token-text := LineEdit {
+                                text: SettingsState.created-token;
+                                read-only: true;
+                                font-family: "Consolas";
+                            }
+                            Button {
+                                text: T.get("common.copy");
+                                clicked => {
+                                    token-text.select-all();
+                                    token-text.copy();
+                                }
+                            }
+                        }
+                        Hint { text: T.get("token.entry_label"); }
+                        entry-text := TextEdit {
+                            height: 130px;
+                            text: SettingsState.created-entry;
+                            read-only: true;
+                            font-size: 12px;
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            Button {
+                                text: T.get("token.copy_entry");
+                                clicked => {
+                                    entry-text.select-all();
+                                    entry-text.copy();
+                                }
+                            }
+                            Button {
+                                text: T.get("common.done");
+                                clicked => {
+                                    SettingsState.created-token = "";
+                                    SettingsState.created-entry = "";
+                                    SettingsState.created-name = "";
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-            if SettingsState.created-token != "": Rectangle {
-                border-width: 1px;
-                border-color: Theme.ok;
-                border-radius: 6px;
-                VerticalLayout {
-                    padding: 10px;
-                    spacing: 6px;
-                    Text {
-                        text: T.format("token.new_notice", ["name", SettingsState.created-name]);
-                        font-weight: 700;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: T.get("common.name"); width: 200px; font-weight: 700; }
+                    Text { text: T.get("token.col_created"); font-weight: 700; horizontal-stretch: 1; }
+                    Button {
+                        text: T.get("common.refresh");
+                        enabled: root.connected && !SettingsState.token-busy;
+                        clicked => { SettingsState.refresh-tokens(); }
+                    }
+                }
+                if root.connected && SettingsState.tokens.length == 0: Text {
+                    text: T.get("token.empty");
+                    color: Theme.muted;
+                }
+                for t in SettingsState.tokens: HorizontalLayout {
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    spacing: 8px;
+                    Text { text: t.name; width: 200px; vertical-alignment: center; overflow: elide; }
+                    if SettingsState.revoke-pending != t.name: Text { text: t.created; vertical-alignment: center; horizontal-stretch: 1; color: Theme.muted; overflow: elide; }
+                    if SettingsState.revoke-pending != t.name: Button {
+                        text: T.get("token.revoke_ask");
+                        enabled: root.connected && !SettingsState.token-busy;
+                        clicked => { SettingsState.revoke-pending = t.name; }
+                    }
+                    if SettingsState.revoke-pending == t.name: Text {
+                        text: T.get("token.revoke_warning");
+                        color: Theme.error;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
                         wrap: word-wrap;
                     }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        token-text := LineEdit {
-                            text: SettingsState.created-token;
-                            read-only: true;
-                            font-family: "Consolas";
-                        }
-                        Button {
-                            text: T.get("common.copy");
-                            clicked => {
-                                token-text.select-all();
-                                token-text.copy();
-                            }
-                        }
+                    if SettingsState.revoke-pending == t.name: Button {
+                        text: T.get("common.cancel");
+                        clicked => { SettingsState.revoke-pending = ""; }
                     }
-                    Hint { text: T.get("token.entry_label"); }
-                    entry-text := TextEdit {
-                        height: 130px;
-                        text: SettingsState.created-entry;
-                        read-only: true;
-                        font-size: 12px;
-                    }
-                    HorizontalLayout {
-                        alignment: end;
-                        spacing: 8px;
-                        Button {
-                            text: T.get("token.copy_entry");
-                            clicked => {
-                                entry-text.select-all();
-                                entry-text.copy();
-                            }
-                        }
-                        Button {
-                            text: T.get("common.done");
-                            clicked => {
-                                SettingsState.created-token = "";
-                                SettingsState.created-entry = "";
-                                SettingsState.created-name = "";
-                            }
+                    if SettingsState.revoke-pending == t.name: Button {
+                        text: T.get("token.revoke");
+                        primary: true;
+                        enabled: !SettingsState.token-busy;
+                        clicked => {
+                            SettingsState.revoke-token(t.name);
+                            SettingsState.revoke-pending = "";
                         }
                     }
                 }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                Text { text: T.get("common.name"); width: 200px; font-weight: 700; }
-                Text { text: T.get("token.col_created"); font-weight: 700; horizontal-stretch: 1; }
-                Button {
-                    text: T.get("common.refresh");
-                    enabled: root.connected && !SettingsState.token-busy;
-                    clicked => { SettingsState.refresh-tokens(); }
-                }
-            }
-            if root.connected && SettingsState.tokens.length == 0: Text {
-                text: T.get("token.empty");
-                color: Theme.muted;
-            }
-            for t in SettingsState.tokens: HorizontalLayout {
-                padding-top: 3px;
-                padding-bottom: 3px;
-                spacing: 8px;
-                Text { text: t.name; width: 200px; vertical-alignment: center; overflow: elide; }
-                if SettingsState.revoke-pending != t.name: Text { text: t.created; vertical-alignment: center; horizontal-stretch: 1; color: Theme.muted; overflow: elide; }
-                if SettingsState.revoke-pending != t.name: Button {
-                    text: T.get("token.revoke_ask");
-                    enabled: root.connected && !SettingsState.token-busy;
-                    clicked => { SettingsState.revoke-pending = t.name; }
-                }
-                if SettingsState.revoke-pending == t.name: Text {
-                    text: T.get("token.revoke_warning");
-                    color: Theme.error;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
+                Text {
+                    text: SettingsState.token-message;
+                    color: SettingsState.token-message-error ? Theme.error : Theme.muted;
                     wrap: word-wrap;
                 }
-                if SettingsState.revoke-pending == t.name: Button {
-                    text: T.get("common.cancel");
-                    clicked => { SettingsState.revoke-pending = ""; }
-                }
-                if SettingsState.revoke-pending == t.name: Button {
-                    text: T.get("token.revoke");
-                    primary: true;
-                    enabled: !SettingsState.token-busy;
-                    clicked => {
-                        SettingsState.revoke-token(t.name);
-                        SettingsState.revoke-pending = "";
-                    }
-                }
+              }
             }
-            Text {
-                text: SettingsState.token-message;
-                color: SettingsState.token-message-error ? Theme.error : Theme.muted;
-                wrap: word-wrap;
+            SideScrollBar {
+                content-height: sv2.content-height;
+                visible-height: sv2.visible-height;
+                value <=> sv2.content-y;
             }
-          }
         }
 
         // ------------------------------------------------------------ core jars
-        if SettingsState.page == 4: ScrollView {
-          horizontal-stretch: 1;
-          VerticalLayout {
-            padding: 16px;
-            spacing: 10px;
-            alignment: start;
-            Heading { text: T.get("settings.nav_core_jars"); }
-            Hint { text: T.get("core.description"); }
-            if !root.connected: Text {
-                text: T.get("token.connect_first");
-                color: Theme.muted;
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                LineEdit {
-                    text <=> SettingsState.new-core-name;
-                    placeholder-text: T.get("core.name_hint");
-                    enabled: root.connected && !SettingsState.core-busy;
+        if SettingsState.page == 4: HorizontalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            sv3 := ScrollView {
+                vertical-scrollbar-policy: always-off;
+              horizontal-stretch: 1;
+              VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                alignment: start;
+                Heading { text: T.get("settings.nav_core_jars"); }
+                Hint { text: T.get("core.description"); }
+                if !root.connected: Text {
+                    text: T.get("token.connect_first");
+                    color: Theme.muted;
                 }
-                Button {
-                    text: T.get("core.upload");
-                    primary: true;
-                    enabled: root.connected && !SettingsState.core-busy;
-                    clicked => { SettingsState.upload-core-jar(SettingsState.new-core-name); }
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                Text { text: T.get("common.name"); width: 170px; font-weight: 700; }
-                Text { text: T.get("common.file"); width: 170px; font-weight: 700; }
-                Text { text: T.get("core.col_size"); width: 70px; font-weight: 700; }
-                Rectangle { horizontal-stretch: 1; }
-                Button {
-                    text: T.get("common.refresh");
-                    enabled: root.connected && !SettingsState.core-busy;
-                    clicked => { SettingsState.refresh-core-jars(); }
-                }
-            }
-            if root.connected && SettingsState.core-jars.length == 0: Text {
-                text: T.get("core.empty");
-                color: Theme.muted;
-            }
-            for j in SettingsState.core-jars: HorizontalLayout {
-                padding-top: 3px;
-                padding-bottom: 3px;
-                spacing: 8px;
-                Text { text: j.name; width: 170px; vertical-alignment: center; overflow: elide; }
-                Text { text: j.label; width: 170px; vertical-alignment: center; overflow: elide; color: Theme.muted; }
-                Text { text: j.size; width: 70px; vertical-alignment: center; color: Theme.muted; }
-                if SettingsState.core-delete-pending != j.name: Rectangle { horizontal-stretch: 1; }
-                if SettingsState.core-delete-pending != j.name: Button {
-                    text: T.get("detail.delete");
-                    enabled: root.connected && !SettingsState.core-busy;
-                    clicked => { SettingsState.core-delete-pending = j.name; }
-                }
-                if SettingsState.core-delete-pending == j.name: Text {
-                    text: T.get("core.delete_prompt");
-                    color: Theme.error;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    wrap: word-wrap;
-                }
-                if SettingsState.core-delete-pending == j.name: Button {
-                    text: T.get("common.cancel");
-                    clicked => { SettingsState.core-delete-pending = ""; }
-                }
-                if SettingsState.core-delete-pending == j.name: Button {
-                    text: T.get("common.delete");
-                    primary: true;
-                    enabled: !SettingsState.core-busy;
-                    clicked => {
-                        SettingsState.delete-core-jar(j.name);
-                        SettingsState.core-delete-pending = "";
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        text <=> SettingsState.new-core-name;
+                        placeholder-text: T.get("core.name_hint");
+                        enabled: root.connected && !SettingsState.core-busy;
+                    }
+                    Button {
+                        text: T.get("core.upload");
+                        primary: true;
+                        enabled: root.connected && !SettingsState.core-busy;
+                        clicked => { SettingsState.upload-core-jar(SettingsState.new-core-name); }
                     }
                 }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: T.get("common.name"); width: 170px; font-weight: 700; }
+                    Text { text: T.get("common.file"); width: 170px; font-weight: 700; }
+                    Text { text: T.get("core.col_size"); width: 70px; font-weight: 700; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        text: T.get("common.refresh");
+                        enabled: root.connected && !SettingsState.core-busy;
+                        clicked => { SettingsState.refresh-core-jars(); }
+                    }
+                }
+                if root.connected && SettingsState.core-jars.length == 0: Text {
+                    text: T.get("core.empty");
+                    color: Theme.muted;
+                }
+                for j in SettingsState.core-jars: HorizontalLayout {
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    spacing: 8px;
+                    Text { text: j.name; width: 170px; vertical-alignment: center; overflow: elide; }
+                    Text { text: j.label; width: 170px; vertical-alignment: center; overflow: elide; color: Theme.muted; }
+                    Text { text: j.size; width: 70px; vertical-alignment: center; color: Theme.muted; }
+                    if SettingsState.core-delete-pending != j.name: Rectangle { horizontal-stretch: 1; }
+                    if SettingsState.core-delete-pending != j.name: Button {
+                        text: T.get("detail.delete");
+                        enabled: root.connected && !SettingsState.core-busy;
+                        clicked => { SettingsState.core-delete-pending = j.name; }
+                    }
+                    if SettingsState.core-delete-pending == j.name: Text {
+                        text: T.get("core.delete_prompt");
+                        color: Theme.error;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                    if SettingsState.core-delete-pending == j.name: Button {
+                        text: T.get("common.cancel");
+                        clicked => { SettingsState.core-delete-pending = ""; }
+                    }
+                    if SettingsState.core-delete-pending == j.name: Button {
+                        text: T.get("common.delete");
+                        primary: true;
+                        enabled: !SettingsState.core-busy;
+                        clicked => {
+                            SettingsState.delete-core-jar(j.name);
+                            SettingsState.core-delete-pending = "";
+                        }
+                    }
+                }
+                Text {
+                    text: SettingsState.core-message;
+                    color: SettingsState.core-message-error ? Theme.error : Theme.muted;
+                    wrap: word-wrap;
+                }
+              }
             }
-            Text {
-                text: SettingsState.core-message;
-                color: SettingsState.core-message-error ? Theme.error : Theme.muted;
-                wrap: word-wrap;
+            SideScrollBar {
+                content-height: sv3.content-height;
+                visible-height: sv3.visible-height;
+                value <=> sv3.content-y;
             }
-          }
         }
 
         // ------------------------------------------------------------ preferences

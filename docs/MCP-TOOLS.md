@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`cde40cb`
+> 最後修改：2026-12-08 ｜ 基於 commit：`b3314fa`
 
 服務在 `https://<主機>:3301/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
@@ -197,6 +197,8 @@ instances/
 - **世界生成**：`level-name`、`level-seed`、`level-type`、`generator-settings`、`generate-structures`、`initial-enabled-packs`、`initial-disabled-packs`
 - **資源包**：`resource-pack`、`resource-pack-sha1`、`resource-pack-id`、`resource-pack-prompt`、`require-resource-pack`
 - **其他**：`text-filtering-config`、`bug-report-link`
+
+部分參數在新版已移除，寫入後伺服器會忽略（說明中有註明）：`spawn-animals`、`spawn-npcs` 於 1.21.2 移除；`pvp`、`allow-nether`、`spawn-monsters`、`enable-command-block` 於 1.21.9 改為遊戲規則（`pvp`、`allowEnteringNetherUsingPortals`、`spawnMonsters`、`enableCommandBlocks`），請用主控台的 `/gamerule` 修改。
 
 生效時機（回傳的 `effect`）：
 

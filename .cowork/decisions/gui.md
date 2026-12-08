@@ -1,6 +1,6 @@
 # 桌面 GUI（abmpt-gui）
 
-> **連線方式已改變（2026-12-08，分支 `feat/gui-ssh`）**：GUI 改用 SSH 與管理金鑰連線，HTTPS + token、指定 CA、`X-Abmpt-Client` header 與 DPAPI 儲存 token 都已移除；新增設定視窗、無邊框主視窗與中英雙語。見 `gui-ssh.md`。以下為之前的紀錄。
+> **連線方式已改變（2026-12-08，`feat/gui-ssh`，已合併 main）**：GUI 改用 SSH 與管理金鑰連線，HTTPS + token、指定 CA、`X-Abmpt-Client` header 與 DPAPI 儲存 token 都已移除；新增設定視窗、無邊框主視窗與中英雙語。見 `gui-ssh.md`。以下為之前的紀錄。
 
 日期：2026-12-07，分支 `feat/gui-man`，2026-12-08 依使用者指示 fast-forward 合併 main（沒有 push）。使用者先要求可行性評估，比較原生程式（egui）、服務內建網頁、沿用 TUI 三案後，指示「做看看 1+2 階段」：第 1 階段為狀態儀表板，第 2 階段為 CPU／記憶體／TPS 工具與趨勢圖。指定使用 Slint（訊息寫成「silent」，確認後為 Slint），token 使用完整權限，重點是能在 GUI 直接輸入主控台指令。
 

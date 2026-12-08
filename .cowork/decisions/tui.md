@@ -1,6 +1,6 @@
 # 終端機介面（TUI）
 
-> **已移除（2026-12-08，分支 `feat/gui-ssh`）**：使用者要求刪除容器內的 TUI，管理介面改為透過 SSH 連線的桌面 GUI。`abmpt tui`、ratatui、`data/admin.sock` 與身分 `human:tui` 都已不存在，見 `gui-ssh.md`。以下為當時的紀錄。
+> **已移除（2026-12-08，`feat/gui-ssh`，已合併 main）**：使用者要求刪除容器內的 TUI，管理介面改為透過 SSH 連線的桌面 GUI。`abmpt tui`、ratatui、`data/admin.sock` 與身分 `human:tui` 都已不存在，見 `gui-ssh.md`。TUI 有而 GUI 原本沒有的插件移除／退回、重置世界、刪除實例，之後都已在 GUI 補上（同樣要輸入實例名稱確認）。以下為當時的紀錄。
 
 日期：2026-11-27。使用者問「TUI 能不能有個人用的介面去管理實例」，同意提案「照這個做」。
 

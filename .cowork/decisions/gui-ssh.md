@@ -1,6 +1,12 @@
-# 桌面 GUI 改走 SSH、移除 TUI、setup.sh 全螢幕畫面
+# 桌面 GUI 改走 SSH、移除 TUI、setup.sh 全螢幕畫面，以及之後的 GUI 管理功能
 
-日期：2026-12-08，分支 `feat/gui-ssh`（未合併、未 push）。使用者附上 WHAT Plus 與 MISF 的截圖，要求：「把內部的TUI實例管理刪除 已連接顯示在 設定按鈕做在左上角 點下後開啟設定視窗 可以拉動大小 拉出 不是卡在主視窗內 做中英雙語 UI可以參考 管理UI做成SSH形式 預設不生成 setup.sh會抓主機上的ssh authorized_keys 用TUI方式可以選擇金鑰」。之後以多輪問答確定細節（使用者要求用繁體中文、問題可以超過 4 個）。
+日期：2026-12-08，在 `feat/gui-ssh` 分支開發，同日依使用者指示快轉合併 main（沒有 push）。
+
+內容：使用者的決定 → 服務端 → setup.sh → GUI → 實測與驗證；之後兩段追加功能各自有決定、做法、實測與驗證：
+- 插件與設定檔管理（上傳／移除／退回插件、編輯設定檔，`abmpt-upload` 子系統）。
+- 實例管理、核心 jar、下載、server.properties 表單（`abmpt-download` 子系統）。
+
+緣起：使用者附上 WHAT Plus 與 MISF 的截圖，要求：「把內部的TUI實例管理刪除 已連接顯示在 設定按鈕做在左上角 點下後開啟設定視窗 可以拉動大小 拉出 不是卡在主視窗內 做中英雙語 UI可以參考 管理UI做成SSH形式 預設不生成 setup.sh會抓主機上的ssh authorized_keys 用TUI方式可以選擇金鑰」。之後以多輪問答確定細節（使用者要求用繁體中文、問題可以超過 4 個）。
 
 ## 使用者的決定（依問答編號）
 - 1A／13：管理介面就是現有的 GUI，改用 SSH 連線。2A：GUI 只用 SSH，拿掉 token 登入與 DPAPI。

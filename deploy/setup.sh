@@ -201,7 +201,9 @@ choose() {
     gum_items descs shown
     for i in "${!tags[@]}"; do [ "${tags[$i]}" = "$def" ] && pre=${shown[$i]}; done
     say "$text"
-    answer=$(gum choose --header "$title" ${pre:+--selected "$pre"} "${shown[@]}") || cancelled
+    local -a selarg=()
+    [ -n "$pre" ] && selarg=(--selected "$pre")
+    answer=$(gum choose --header "$title" ${selarg[@]+"${selarg[@]}"} "${shown[@]}") || cancelled
     for i in "${!shown[@]}"; do
       [ "${shown[$i]}" = "$answer" ] && { printf '%s' "${tags[$i]}"; return; }
     done
@@ -233,13 +235,15 @@ checklist() {
   local -n _tags=$3 _descs=$4 _sel=$5
   local i line tok answer
   if [ -n "$TUI" ]; then
-    local -a shown=() pre=()
+    local -a shown=() pre=() selarg=()
     [ ${#_tags[@]} -eq 0 ] && return 0
     gum_items _descs shown
     for i in "${!_tags[@]}"; do [ -n "${_sel[${_tags[$i]}]:-}" ] && pre+=("${shown[$i]}"); done
+    # one --selected argument holding the comma-joined lines (built as an array: an unquoted
+    # ${x+--selected ...} would be split by IFS, and IFS=, would keep the flag and value as one word)
+    [ ${#pre[@]} -gt 0 ] && selarg=(--selected "$(IFS=,; printf '%s' "${pre[*]}")")
     say "$text"
-    answer=$(IFS=,; gum choose --no-limit --header "$title" \
-      ${pre[0]+--selected "${pre[*]}"} "${shown[@]}") || cancelled
+    answer=$(gum choose --no-limit --header "$title" ${selarg[@]+"${selarg[@]}"} "${shown[@]}") || cancelled
     _sel=()
     local -a picked=()
     while IFS= read -r tok; do

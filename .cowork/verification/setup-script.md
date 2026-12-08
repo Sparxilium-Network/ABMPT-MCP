@@ -60,3 +60,8 @@ whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單�
 - 修正的問題：`apt-cache policy gum | grep -q` 在 `pipefail` 下因 SIGPIPE 判斷為沒有套件，改成不加 `-q`；apt 的 debconf 訊息改以 `DEBIAN_FRONTEND=noninteractive` 並導向 /dev/null。
 - 替身測試（文字模式）104 項全部通過。
 - 未測：真實主機（不碰 .206）；arm64 的下載與雜湊（只比對了 checksums.txt）；沒有 apt 的發行版。
+
+## gum 勾選清單預選失敗（2026-12-08，分支 `fix/setup-gum-selected`）
+使用者在主機上選 Setup，Host access 步驟出現 `gum: error: unknown flag --selected muti-misc-hl` 並中止。原因：checklist 在 `$(IFS=,; …)` 裡用未加引號的 `${pre[0]+--selected "…"}`，以逗號為 IFS 時旗標與值不會被空白拆開，變成同一個參數。之前的 tmux 測試是全新安裝，清單沒有預選項目，所以沒測到。
+修正：`--selected` 與逗號串接的值先放進陣列再展開；`choose` 也改成同樣寫法。
+驗證：Debian 13（gum 0.14.4）與 Debian 12（gum 2.0.2）以既有安裝（readers alice,bob、writers bob）選 Setup，兩份清單都正確預選，取消 bob 後寫入 `ABMPT_HOST_READERS=alice`；替身測試 104 項全部通過。

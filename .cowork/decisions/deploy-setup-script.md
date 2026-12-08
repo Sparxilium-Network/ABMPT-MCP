@@ -31,3 +31,17 @@
 
 ## whiptail 畫面與 GUI（SSH）步驟（2026-12-08）
 使用者要求整個 setup.sh 改成方向鍵、空白鍵、Enter 操作的 console UI，並在最後詢問是否啟用桌面 GUI（SSH）。改用 whiptail（沒有時退回文字提問），步驟變成 6 步，`.env` 升到第 4 版，SSH port 以疊加檔 `docker-compose.ssh.yml` 經 `COMPOSE_FILE` 發佈。細節見 `gui-ssh.md`。
+
+## 改用 gum（2026-12-08，分支 `feat/setup-gum`）
+使用者問「TUI有沒有更簡潔 類似GIT STATUS的管理UI 同時有現成LIB可用的」。比較 gum、fzf、smenu、dialog 並附上實際畫面後，使用者決定「使用GUM」、whiptail「移除」，以及「沒裝GUM就先自動裝」。安裝方式依使用者指示：
+- 官方套件庫有 gum（Debian 13 的 0.14.4）：一律 `apt-get install gum`。
+- 沒有（Debian 12）：先問要不要透過 APT 安裝；是 → gum README 的 Charm APT 套件庫（`/etc/apt/keyrings/charm.gpg` + `signed-by`）；否 → 下載 GitHub 固定版本並驗證 SHA-256。
+- 版本與雜湊取自 GitHub release v2.0.2 的 `checksums.txt`（x86_64 `d842e06d…`、arm64 `8ebf8b54…`），寫死在腳本中；升級 gum 版本要同時更新兩個雜湊。
+
+做法：
+- 包裝函式介面不變（`ask_yes`、`ask_text`、`choose`、`checklist`、`show`），內部改呼叫 `gum confirm`、`gum input`、`gum choose`、`gum choose --no-limit`；說明文字以 `say` 印到 stderr（`$(choose …)` 只取答案）。`show` 兩種模式都直接印出；原本 whiptail 才用的錯誤訊息框改成 `warn`。移除 `wt`、`tui_size`、`fit_list`、`BACKTITLE` 與 `clear`。
+- gum 回答後會清掉選項，`ask_yes` 與 `checklist` 另印一行結果（`choose`、`ask_text` 的呼叫端本來就印 OK 行）。
+- gum 的 `--selected` 以逗號分隔，金鑰註解可能有逗號：顯示時把逗號換成外觀相同的 U+201A，答案依位置對回原值。
+- 綁定位址選單只顯示說明，因此說明改為含 IP（whiptail 原本另有標籤欄）。
+- 結束代碼：`gum confirm` 1 為否、130（Ctrl+C）中止；其他提問非 0 一律中止。gum 0.14 的 Esc 不會結束 choose／confirm，2.0 會回 1，因此只把 Ctrl+C 寫進說明。
+- 建置快取詢問與 token 區段仍強制文字模式（使用者要求輸入 y；token 名稱逐行輸入、明文留在畫面上）。

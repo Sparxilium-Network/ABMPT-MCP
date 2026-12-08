@@ -5,7 +5,7 @@
 | 檔案 | 摘要 | 關鍵字 |
 |------|------|--------|
 | `decisions/initial-architecture.md` | 語言 Rust、同埠 HTTP 上傳、自簽 CA TLS、容器內 CLI 管 token、bridge 網路、初始化綁 127.0.0.1、EULA 改由 setup.sh 取得同意 | architecture, rust, tls, token, upload, docker, network, init, eula |
-| `decisions/deploy-setup-script.md` | deploy/ 目錄與 setup.sh 參照 GitStatus 的做法、刻意不同之處（.env、BIND_IP、HTTPS 健康檢查）、可選的純 HTTP 模式，以及 Compose 專案名稱固定為 abmpt（orphan 警告與舊容器移轉） | deploy, setup.sh, install, upgrade, env, compose, http, tls, orphan, project name |
+| `decisions/deploy-setup-script.md` | deploy/ 目錄與 setup.sh 參照 GitStatus 的做法、刻意不同之處（.env、BIND_IP、HTTPS 健康檢查）、可選的純 HTTP 模式、Compose 專案名稱固定為 abmpt（orphan 警告與舊容器移轉）、舊映像清理與建置快取、改用 gum 並自動安裝（官方套件／Charm APT／GitHub＋SHA-256） | deploy, setup.sh, install, upgrade, env, compose, http, tls, orphan, project name, prune, gum, sha256 |
 | `decisions/host-access.md` | setup.sh 以 POSIX ACL 讓主機使用者唯讀／讀寫 instances、jars、backups；勾選清單選使用者；data 只給穿過權限、私有資料夾 700、實測結果 | acl, setfacl, permissions, host users, setup.sh, picker |
 | `decisions/default-plugins.md` | 建立實例時從 Modrinth 安裝 FreedomChat／LuckPerms、預設 server.properties（離線、和平）、下載失敗照常建立、enforce-secure-profile 鍵名實測 | modrinth, default plugins, freedomchat, luckperms, online-mode, difficulty |
 | `decisions/server-properties-api.md` | properties_get/properties_set 的參數清單、強制關閉 query 與管理介面、遮蔽與轉義、26.x 難度只在新世界生效等實測結果 | server.properties, properties, difficulty, validation |
@@ -21,5 +21,5 @@
 | 檔案 | 摘要 | 關鍵字 |
 |------|------|--------|
 | `verification/e2e-local-docker.md` | 本機 Docker 依需求書 11 項驗收的結果、修正的問題、尚未驗證的項目 | e2e, acceptance, docker, folia, luckperms, test |
-| `verification/setup-script.md` | setup.sh 替身測試（目前 18 個情境 95 項，含 GUI／SSH 步驟）、expect 驅動 whiptail、HTTP 模式的實際容器測試 | setup.sh, test, install, upgrade, http |
+| `verification/setup-script.md` | setup.sh 替身測試（目前 104 項，含 GUI／SSH 步驟）、tmux 驅動 gum 0.14／2.0 完整流程與自動安裝三種路徑、HTTP 模式的實際容器測試 | setup.sh, test, install, upgrade, http, gum, tmux |
 | `verification/world-reset.md` | world_reset 實作時發現的 26.x 世界格式與真實容器測試結果 | world, reset, folia, dimensions, test |

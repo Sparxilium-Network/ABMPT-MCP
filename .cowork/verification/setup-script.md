@@ -52,3 +52,11 @@ whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單�
 - 替身測試新增 8 項（共 103 項全部通過）：Setup 啟動後呼叫帶標籤的 image prune 並顯示釋放量、列出三項大小、預設不呼叫 builder prune；`upgrade < /dev/null` 也清舊映像但不清快取；`upgrade` 輸入 y 時呼叫 `docker builder prune -f` 並顯示釋放量。
 - 本機 Docker（Docker Desktop，containerd image store）：以 busybox 建兩版帶標籤與不帶標籤的映像，指令正常執行，目前的映像（有名稱）不受影響；但 containerd image store 重建同名映像不會留下未命名的舊映像，所以沒有東西可刪，無法在本機看到實際刪除。
 - 未測：傳統 overlay2 image store（舊版主機常見，重建後舊映像成為 `<none>`）上的實際刪除；真實主機執行（不碰 .206）。加標籤之前建置的舊映像沒有標籤，不會自動刪除。
+
+## gum 畫面與自動安裝（2026-12-08，分支 `feat/setup-gum`）
+- 先在 Debian 13（gum 0.14.4，apt）與 Debian 12（gum 2.0.2，GitHub）以 tmux 測 gum 本身：兩版都有 `--selected`、`--header`、`--no-limit`、`--default`、`--affirmative/--negative`、`--value`、`--char-limit`；`--no-limit` 沒選時按 Enter 回空字串（不會自動選游標項目）；Ctrl+C 一律 130；`confirm` 選否回 1；0.14 的 Esc 不結束 choose／confirm；2.0 的空白鍵不能勾選，只能用 `x`（0.14 兩者皆可）；0.14 的 `--no-limit` 輸出最後沒有換行。
+- 以 tmux 驅動 setup.sh 跑完整 Setup（兩個版本各一次）：EULA、綁定位址、HTTPS、主機名稱、開機啟動、readers 勾選 alice、GUI 開啟並勾選註解含逗號的金鑰（`alice@pc, laptop` 原樣寫入 `admin_keys`）、啟動、token 與建置快取詢問，exit 0。既有安裝的 Upgrade 選單與 Ctrl+C 中止（「Setup cancelled」、exit 1）也確認過。
+- 自動安裝，乾淨容器各跑一次：Debian 13 走官方套件；Debian 12 回答 y 走 repo.charm.sh（裝到 2.0.2，`charm.list` 正確）；回答 n 走 GitHub 並通過 SHA-256；把雜湊改錯時 `sha256sum` 失敗、`/usr/local/bin` 沒有檔案、暫存目錄已刪、改用文字提問。
+- 修正的問題：`apt-cache policy gum | grep -q` 在 `pipefail` 下因 SIGPIPE 判斷為沒有套件，改成不加 `-q`；apt 的 debconf 訊息改以 `DEBIAN_FRONTEND=noninteractive` 並導向 /dev/null。
+- 替身測試（文字模式）104 項全部通過。
+- 未測：真實主機（不碰 .206）；arm64 的下載與雜湊（只比對了 checksums.txt）；沒有 apt 的發行版。

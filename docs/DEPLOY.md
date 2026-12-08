@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`6d155dd`
+> 最後修改：2026-12-08 ｜ 基於 commit：`7c9b2a9`
 
 ## 前置需求
 
@@ -16,9 +16,9 @@ cd abmpt/deploy
 sudo ./setup.sh
 ```
 
-腳本不是用 root 執行時，會自動改用 sudo 重新執行。腳本的提示與訊息都是英文。主機有 `whiptail`（Debian／Ubuntu 預設就有）而且在終端機中執行時，每個問題都是全螢幕畫面：方向鍵移動、空白鍵勾選、Enter 確認、Esc 或 Cancel 中止；沒有 whiptail、輸入不是終端機，或設定 `ABMPT_SETUP_PLAIN=1` 時，改用逐行文字提問。步驟如下：
+腳本不是用 root 執行時，會自動改用 sudo 重新執行。腳本的提示與訊息都是英文。在終端機中執行時，提問使用 [gum](https://github.com/charmbracelet/gum) 直接畫在說明文字下方（不是全螢幕）：方向鍵移動、`x` 勾選（gum 0.14 也可以用空白鍵）、Enter 確認、Ctrl+C 中止；回答後選項會收起，留下一行結果，整個過程可以往上捲動查看。沒有 gum 時會先自動安裝，見下方[設定畫面（gum）](#設定畫面gum)。輸入不是終端機、gum 安裝失敗，或設定 `ABMPT_SETUP_PLAIN=1` 時，改用逐行文字提問。步驟如下：
 
-1. **Minecraft EULA**：說明本程式建立的每一台實例都會**自動接受 [EULA](https://aka.ms/MinecraftEULA)**，必須輸入 `yes` 同意才會繼續。同意的時間與帳號會記錄在 `.env`。
+1. **Minecraft EULA**：說明本程式建立的每一台實例都會**自動接受 [EULA](https://aka.ms/MinecraftEULA)**，必須選「I agree」（文字模式輸入 `yes`）才會繼續。同意的時間與帳號會記錄在 `.env`。
 2. **網路**：
    - 選擇埠要發佈在哪個主機位址。預設是偵測到的區網 IP。
    - 選擇連線方式：HTTPS（預設，自簽 CA）或純 HTTP（見下方[純 HTTP 模式](#純-http-模式)）。選純 HTTP 時要再確認一次。
@@ -43,6 +43,18 @@ sudo ./setup.sh
 網址依設定產生：HTTPS 或 HTTP 依連線方式，主機是主機名稱清單中第一個不是 `localhost`／`127.0.0.1` 的名稱。`Authorization` 的值必須以 `Bearer ` 開頭。這段設定含有 token 明文，存放的檔案不要加入版本控制；也可以改用環境變數，見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
 腳本可以重複執行：按 Enter 會保留原本的值，同時重新修正權限。
+
+### 設定畫面（gum）
+
+第一次在終端機執行 `sudo ./setup.sh`（不是 `upgrade`）而主機沒有 `gum` 時，腳本會先安裝：
+
+1. 系統套件庫有 gum（Debian 13 以後）：直接 `apt-get install gum`。
+2. 套件庫沒有（例如 Debian 12）：詢問是否加入 Charm 的 APT 套件庫（預設是）。
+   - 回答是：依 gum README 的做法，把 `https://repo.charm.sh/apt/gpg.key` 存成 `/etc/apt/keyrings/charm.gpg`，加入 `/etc/apt/sources.list.d/charm.list`（`signed-by` 指向該金鑰），再 `apt-get install gum`。缺少 `curl`、`gnupg`、`ca-certificates` 時一併安裝。之後 gum 會隨 `apt upgrade` 更新。
+   - 回答否：從 GitHub 下載固定版本（腳本中的 `GUM_VERSION`，目前 2.0.2）的 Linux x86_64 或 arm64 壓縮檔，比對腳本內寫死的 SHA-256，相符才安裝到 `/usr/local/bin/gum`；不符時什麼都不裝。需要 `curl`。
+3. 沒有 apt 的系統直接走 GitHub 下載。
+
+安裝失敗時顯示警告並改用文字提問，設定照常進行。不想安裝 gum 時用 `sudo ABMPT_SETUP_PLAIN=1 ./setup.sh`。`upgrade` 不提問，不會安裝 gum。
 
 > **對外連線：** 建立實例時預設會從 Modrinth 下載插件（Velocity 代理為 Velocircon、ViaVersion、ViaBackwards 與 LuckPerms），容器需要能連到 `api.modrinth.com` 與 `cdn.modrinth.com`（HTTPS）。連不上時實例仍會建立，只是不會安裝預設插件。
 
@@ -168,7 +180,7 @@ docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 t
 
 `data/` 權限是 700，預設只有 root 和容器使用者（uid 10001）能開。要讓一般主機使用者直接瀏覽實例資料夾，在 `sudo ./setup.sh` 選 Setup，在 Host access 步驟選擇；或修改 `.env` 的 `ABMPT_HOST_READERS`、`ABMPT_HOST_WRITERS`（逗號分隔）後執行 `sudo ./setup.sh upgrade`。
 
-Host access 步驟會分別列出唯讀與讀寫的勾選清單。whiptail 畫面以方向鍵移動、空白鍵勾選，之後可以再輸入清單外的帳號（逗號分隔）。文字模式時清單如下，`[*]` 表示已選：
+Host access 步驟會分別列出唯讀與讀寫的勾選清單。gum 畫面以方向鍵移動、`x` 勾選、Ctrl+A 全選，之後可以再輸入清單外的帳號（逗號分隔）。文字模式時清單如下，`[*]` 表示已選：
 
 ```
   Readers:

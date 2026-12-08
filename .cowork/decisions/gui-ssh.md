@@ -99,3 +99,20 @@
 - capture（`ABMPT_GUI_CAPTURE_ADMIN`、`_ADMIN_CORE`、`_CORE`、`_DOWNLOAD`）跑三輪：設定視窗上傳 Folia 26.3 並匯入；建立實例（預設插件 FreedomChat、LuckPerms）；`view-distance=99` 被拒並顯示原因、`motd`／`difficulty=hard`／`view-distance=12` 存成功且重新讀取後顯示新值；重置世界（整個、部分維度的對話框，seed 12345）；下載 `server.properties`（295 B）與 `plugins` 資料夾（zip 內兩個 jar）；刪除實例。
 - 稽核：`core_jar_import`、`upload`、`instance_create`、`properties_get`、`properties_set`（失敗與成功各一）、`world_reset`、`file_download`、`download`、`instance_delete` 都記為 `ssh:gui-tester@pc`。
 - 未驗證：手動操作（真的按按鈕、檔案與存檔對話框）、建立時選代理、Velocity 實例的 server.properties 分頁提示、核心 jar 刪除（只截了確認畫面）、英文介面與深色外觀下的新畫面。
+
+## 設定改為主視窗內的頁面（2026-12-08，`feat/gui-inline-settings`）
+使用者附上 WHAT Plus 標題列「分析／管理」切換與 Claude 桌面版標題列的截圖，要求：「GUI的設定頁面改內置不浮空 透過上方切換」。這推翻了最初「設定視窗可以拉動大小 拉出 不是卡在主視窗內」的決定。
+
+### 做法
+- `settings.slint`：`SettingsWindow` 拆成 `SettingsState` global（所有屬性與回呼）與 `SettingsPage` 元件。Rust 一律以 `ui.global::<SettingsState>()` 存取，不再有第二個視窗，`Theme`／`T` 也只要設定一份。
+- 設定頁以 `if WindowCtl.view == 1` 蓋在主畫面上方（標題列 36px 與狀態列 26px 之間），主畫面元件不被銷毀，未儲存的編輯、選取的實例、捲動位置都保留；設定頁底部放一個 TouchArea，點擊不會穿透到下面。
+- 標題列：齒輪按鈕改為「實例」「設定」兩個分頁（圖示＋文字，選取時底色為 selection 色），`WindowCtl.view` 記錄目前頁面，取代 `open-settings` 回呼。
+- 連線失敗或要確認指紋時（`open_settings`），若不在設定頁就切到連線頁。
+- 設定檔移除 `settings_window`（`#[serde(default)]` 且未拒絕未知欄位，舊檔可讀）。capture 的 SaveMain／SaveSettings 先切換頁面再截圖。
+
+### 實測發現與修正
+- 第一次截圖分頁被拉寬到佔滿拖曳區：Rectangle 預設可水平伸展，分頁與外層 layout 設 `horizontal-stretch: 0`。
+
+### 驗證
+- GUI `cargo test` 23 項、clippy（含 capture）無警告。capture 截圖（連到實際服務 3302）：實例頁與設定頁四頁的分頁狀態、標題列主機資訊、狀態列都正常。
+- 未驗證：手動點擊切換、切換時有未儲存編輯的情況、指紋確認提示在設定頁中的顯示、英文與淺色外觀。焦點留在被蓋住的主畫面輸入框時，鍵盤輸入仍會進到該輸入框（未處理）。

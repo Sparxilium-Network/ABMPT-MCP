@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`cde40cb`
+> 最後修改：2026-12-08 ｜ 基於 commit：`a17da1c`
 
 ## 前置需求
 
@@ -140,7 +140,7 @@ docker exec abmpt abmpt token list
 docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 token
 ```
 
-伺服器只保存 token 的 SHA-256 雜湊（`data/tokens.json`）。要換發 token 時，先 revoke 再 create。桌面 GUI 的設定視窗（AI tokens 頁）也可以列出、建立、撤銷 token；AI 透過 HTTPS 連線時沒有這些工具。
+伺服器只保存 token 的 SHA-256 雜湊（`data/tokens.json`）。要換發 token 時，先 revoke 再 create。桌面 GUI 的設定頁（AI token）也可以列出、建立、撤銷 token；AI 透過 HTTPS 連線時沒有這些工具。
 
 ## TLS 憑證
 

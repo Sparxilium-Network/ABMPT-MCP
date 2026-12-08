@@ -1,6 +1,6 @@
 # 桌面 GUI（abmpt-gui）
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`945462a`
+> 最後修改：2026-12-08 ｜ 基於 commit：`28170aa`
 
 `gui/` 是獨立的桌面程式（Rust + [Slint](https://slint.dev)），用來即時查看各實例的狀態、直接輸入主控台指令、上傳／移除插件、編輯設定檔，並管理 AI 的 token。它透過 SSH 以管理金鑰連到服務，可以在任何一台能連到服務的電腦上執行，不需要登入主機。介面有繁體中文與英文。
 
@@ -116,7 +116,7 @@ CPU、記憶體、TPS 與主機資訊來自服務的 `instance_stats` 工具。
 - 以 Skia 渲染（Slint `renderer-skia`，文字比 femtovg 清楚），所有平台都使用 Fluent 樣式。
 - 介面字型為 Noto Sans TC 可變字重（`assets/fonts/`，SIL OFL 1.1），編譯時內嵌進執行檔；log 與主控台用系統的 Consolas。
 - 圖示：Windows 執行檔內嵌 `assets/icons/abmpt.ico`，視窗與標題列圖示使用 `abmpt-256.png`，執行時不需要另外讀取檔案。
-- 翻譯：介面文字在 `gui/lang/zh_TW/LC_MESSAGES/abmpt-gui.po`，編譯時內嵌；程式產生的訊息在 `gui/src/i18n.rs`。
+- 翻譯：所有介面文字（`.slint` 與程式產生的訊息）都在 `gui/locales/zh-tw.json` 與 `en-us.json`，以 `conn.connected` 這類 key 對應文字，編譯時內嵌（做法同 MISF）。切換語言立即生效。
 - release 版約 45 MB（字型約 12 MB，其餘多為 Skia）。第一次建置時 `skia-bindings` 會從 GitHub 下載預先編譯的 Skia。
 
 ## 權限與稽核

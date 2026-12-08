@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`945462a`
+> 最後修改：2026-12-08 ｜ 基於 commit：`28170aa`
 
 相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
 
@@ -112,7 +112,7 @@ abmpt-gui（桌面）──SSH:3308──► russh，子系統 abmpt-mcp：MCP�
 - `src/settings_ui.rs`：設定視窗（連線、AI tokens、偏好設定、關於）的回呼，在 UI 執行緒；設定檔與已信任的指紋也只在 UI 執行緒修改。
 - `src/window.rs`：無邊框主視窗的拖曳、縮放、最大化與 Windows 11 圓角（`slint::winit_030`，做法同 WHAT Plus）。
 - `src/view.rs`：JSON 轉成列表列、資訊欄、圖表路徑（120 × 100 的 SVG path，最新的點在右邊）；有單元測試。
-- `src/i18n.rs` 與 `lang/zh_TW/LC_MESSAGES/abmpt-gui.po`：`.slint` 的文字用 `@tr`（bundled translations，不用 msgctxt），Rust 產生的文字用 `tr`／`trf` 查表。`i18n::apply` 必須在建立第一個視窗之後呼叫：建立視窗時 Slint 會依系統語言選一次翻譯，在那之前呼叫會失敗。新增文字時兩邊都要加翻譯，`i18n` 的測試會檢查表格的 `{}` 數量。
+- `src/i18n.rs` 與 `locales/zh-tw.json`、`locales/en-us.json`（做法同 MISF）：key 為 `群組.名稱`（例如 `conn.connected`、`confirm.stop`），參數用具名的 `{name}`。`.slint` 用 `theme.slint` 的 global `T`：`T.get("key")`，有參數時 `T.format("key", ["name", 值, …])`（名稱與值交錯）；`T` 的 `lookup`／`lookup-format` 由 `settings_ui::install_text` 接到 Rust，`T.language` 改變時所有文字重新求值，所以切換語言立即生效（`apply_language` 要設定兩個視窗）。Rust 用 `tr("key")`、`trf("key", &[("name", &值)])`。找不到的 key 先退回 zh-TW，再顯示 key 本身。語言設定仍是 `system`／`zh-TW`／`en`，`system` 依系統語言決定。新增文字時兩個 JSON 都要加；測試檢查兩邊 key 相同、不為空、參數名稱相同，原始碼中出現的 `"群組.名稱"` 都有翻譯，且每個 key 都有用到。不再使用 Slint 的 `@tr` 與 bundled translations。
 - `ui/`：`app.slint`（主視窗）、`title_bar.slint`、`settings.slint`、`theme.slint`。Slint 的 global 每個視窗各一份，`Theme` 要在兩個視窗分別設定。`LogView` 在 `serial`、`content-height`、`visible-height` 改變時捲到最底；圖表的 `Path` 要設 `fit: fill`。
 - 設定檔：`~/.config/abmpt-gui/config.json`（`ABMPT_GUI_CONFIG` 可覆寫），不含任何秘密：私鑰只存路徑，密語不存。
 - 插件與設定檔：上傳後呼叫 `plugin_deploy`（`restart=false`），移除與退回也不重啟。設定檔分頁用 `file_list`（depth 5，只留可編輯的副檔名）、`file_read`、`file_write`；載入時去掉 `file_read` 加在最上面的 `# [abmpt]` 說明行（`view::strip_read_note`），編輯器內容只在載入新檔時由 Rust 寫入，避免輪詢蓋掉使用者正在打的字。

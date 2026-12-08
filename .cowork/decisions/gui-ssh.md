@@ -42,7 +42,7 @@
 - 用戶端：russh（ring）＋ rmcp client `transport-async-rw`，演算法與服務相同。TOFU：`check_server_key` 記下指紋；沒有已信任的指紋回 `UnknownHost`，不同回 `HostKeyChanged`，兩者都由使用者在設定視窗決定。指紋以 `host:port` 為鍵存在設定檔（IPv6 加方括號）。
 - 私鑰：掃 `~/.ssh`，不解密就讀出型別、註解、指紋；加密的 OpenSSH 私鑰把註解放在加密區，改讀同名 `.pub`（公鑰相同才採用）。密語不存。
 - 視窗：主視窗 `no-frame`，標題列與縮放邊緣照 WHAT Plus（`slint::winit_030` 的 `drag_window`／`drag_resize_window`、Windows 11 圓角）；設定視窗用系統外框，大小另外記住。MISF 的做法：Slint global 每個視窗各一份，`Theme` 兩邊都要設定。
-- 翻譯：`.slint` 用 `@tr` ＋ bundled translations（`.po`，不用 msgctxt），Rust 端用 `i18n.rs` 的表。
+- 翻譯：`.slint` 用 `@tr` ＋ bundled translations（`.po`，不用 msgctxt），Rust 端用 `i18n.rs` 的表。（2026-12-08 之後改為 MISF 式 JSON 與 key，見 `gui-i18n.md`。）
 - Cargo 輸出：`gui/.cargo/config.toml` 改成 `target-dir = "G:/code/ABMPT"`，與服務共用（exe 在 `G:\code\ABMPT\release\abmpt-gui.exe`）。舊的 `G:\code\abmpt-gui` 留給使用者刪除。
 
 ## 實測發現與修正

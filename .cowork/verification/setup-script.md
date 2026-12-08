@@ -40,3 +40,15 @@ whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單�
 - 修正：`fit_list` 先把對話框加寬（最多到終端機寬度 − 4），仍放不下的說明截斷並加 `...`；清單高度改為項目數（不超過原本的 TH − 10）。upgrade 項目改短，細節（修正權限、先 git pull、伺服器會存檔停止、autostart 重新開機）移到選單上方的文字。
 - 驗證：以 setup.sh 自己的畫面函式在 tmux 150 欄與 80 欄繪製 upgrade 選單與含長金鑰說明的 checklist，全部在框內，摘要 7 行都看得到；80 欄時 checklist 的長說明被截斷。替身測試 95 項全部通過（與修改前結果相同）。
 - 未測：在真實主機上重跑（不碰 .206，由使用者確認）。
+
+## 舊映像清理與建置快取（2026-12-08）
+使用者要求在 Dockerfile 加專屬標籤 `io.abmpt.app=abmpt`，升級成功後執行 `docker image prune -f --filter label=io.abmpt.app=abmpt`，只刪 ABMPT 自己的舊映像；並問結束時要不要執行 `docker builder prune` 並列出大小。說明 builder prune 無法依標籤篩選、會清掉整台主機的建置快取，且 ABMPT 每次升級都整個重編、快取幫助不大。使用者決定：
+- 舊映像清理：Upgrade 與 Setup 都做（兩者最後都重建映像），在健康檢查通過後執行。
+- 建置快取：列出大小，最後輸入 y 才清理；預設不清，`upgrade` 不讀輸入時一律不清。
+
+做法：Dockerfile 最終階段加 `LABEL io.abmpt.app=abmpt`；`prune_old_images` 在「Service is up」之後執行，失敗只警告；`disk_report` 在 upgrade 結束前與 Setup 最後列出 ABMPT 映像、`data/`、`docker system df` 的 Build Cache，再以純文字 `ask_yes` 詢問（預設 N）。腳本是 `set -euo pipefail`，查詢大小的指令都加 `|| true`。
+
+驗證：
+- 替身測試新增 8 項（共 103 項全部通過）：Setup 啟動後呼叫帶標籤的 image prune 並顯示釋放量、列出三項大小、預設不呼叫 builder prune；`upgrade < /dev/null` 也清舊映像但不清快取；`upgrade` 輸入 y 時呼叫 `docker builder prune -f` 並顯示釋放量。
+- 本機 Docker（Docker Desktop，containerd image store）：以 busybox 建兩版帶標籤與不帶標籤的映像，指令正常執行，目前的映像（有名稱）不受影響；但 containerd image store 重建同名映像不會留下未命名的舊映像，所以沒有東西可刪，無法在本機看到實際刪除。
+- 未測：傳統 overlay2 image store（舊版主機常見，重建後舊映像成為 `<none>`）上的實際刪除；真實主機執行（不碰 .206）。加標籤之前建置的舊映像沒有標籤，不會自動刪除。

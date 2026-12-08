@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`3515e15`
+> 最後修改：2026-12-08 ｜ 基於 commit：`6d155dd`
 
 ## 前置需求
 
@@ -63,10 +63,18 @@ sudo ./setup.sh upgrade
 - 將 `.env` 升級到新版格式（若有需要）
 - 修正權限
 - 重新建置並重啟容器
+- 服務通過健康檢查後，刪除 ABMPT 自己的舊映像（見下方「舊映像與建置快取」）
+- 列出磁碟用量，並詢問是否清除建置快取（`upgrade` 不讀輸入時一律不清）
 
 在已安裝的主機上直接執行 `sudo ./setup.sh` 時，第一個問題可以選 Upgrade 或 Setup（修改設定）。
 
 重啟容器時，所有伺服器會先正常存檔關機；設為自動啟動的實例之後會再依序開機。
+
+### 舊映像與建置快取
+
+- 服務映像帶有標籤 `io.abmpt.app=abmpt`（`Dockerfile`）。每次重新建置（Upgrade 或 Setup 最後的啟動）且服務通過健康檢查後，`setup.sh` 執行 `docker image prune -f --filter label=io.abmpt.app=abmpt`，只刪除帶這個標籤、已沒有名稱的舊 ABMPT 映像，不影響主機上其他映像。
+- 加上標籤之前建置的舊映像沒有這個標籤，不會被自動刪除；可以用 `docker image ls -f dangling=true` 查看後自行刪除。
+- 最後會列出 ABMPT 映像大小、`data/` 大小，以及 Docker 建置快取的總量（`docker system df`）。建置快取無法依標籤篩選，清除會連主機上**其他專案**的快取一起清掉，所以只有在提示時輸入 `y` 才執行 `docker builder prune -f`；預設不清除。ABMPT 每次升級都會整個重新編譯，保留快取對它的升級速度幫助不大。
 
 > **Compose 專案名稱：** `docker-compose.yml` 固定使用專案名稱 `abmpt`。舊版沒有指定，Compose 會用資料夾名稱 `deploy`；主機上其他同樣放在 `deploy/` 的專案（例如 GitStatus）就會被當成同一個專案，出現 `Found orphan containers (abmpt)` 警告，對方執行 `--remove-orphans` 時還會刪掉 ABMPT 的容器，兩邊也共用 `deploy_default` 網路。從舊版升級時，`setup.sh` 會先正常停止並移除舊容器（伺服器照常存檔，`data/` 不受影響），再以新的專案名稱建立；舊的 `deploy_default` 網路沒有其他容器使用時一併移除。如果主機上有別的資料夾建立的同名容器 `abmpt`，腳本會停止並說明，不會動它。
 

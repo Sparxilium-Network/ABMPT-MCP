@@ -264,6 +264,43 @@ lan_ips() {
 
 compose() { docker compose "$@"; }
 
+# Label of the service image (Dockerfile); old ABMPT images are pruned by it, nothing else.
+IMAGE_LABEL=io.abmpt.app=abmpt
+
+# prune_old_images: after a successful rebuild the previous ABMPT image is left untagged;
+# remove untagged images that carry IMAGE_LABEL. Images of other projects are not touched.
+prune_old_images() {
+  local freed
+  if freed=$(docker image prune -f --filter "label=$IMAGE_LABEL" 2>/dev/null | awk '/Total reclaimed space/ {print $NF}'); then
+    ok "Old ABMPT images removed (${freed:-0B} freed)"
+  else
+    warn "Could not remove old ABMPT images; try: docker image prune -f --filter label=$IMAGE_LABEL"
+  fi
+}
+
+# disk_report: sizes of the ABMPT image, data/ and Docker's build cache, then offer to clear
+# the build cache. The build cache cannot be filtered by label, so it is the whole host's; it
+# is cleared only when the user types y (never in non-interactive upgrade).
+disk_report() {
+  local image data cache saved=$TUI
+  image=$(docker image ls --filter "label=$IMAGE_LABEL" --filter dangling=false --format '{{.Repository}}:{{.Tag}} {{.Size}}' 2>/dev/null | head -n 1) || true
+  data=$(du -sh data 2>/dev/null | awk '{print $1}') || true
+  cache=$(docker system df --format '{{.Type}}|{{.Size}}|{{.Reclaimable}}' 2>/dev/null | awk -F'|' '$1 == "Build Cache" {print $2 " (" $3 " reclaimable)"}') || true
+  bold "Disk usage"
+  echo "  ABMPT image:         ${image:-unknown}"
+  echo "  data/ folder:        ${data:-unknown}  ($PWD/data)"
+  echo "  Docker build cache:  ${cache:-unknown}, all projects on this host"
+  TUI=
+  if ask_yes "Clear Docker's build cache now (docker builder prune -f)? Other projects on this host lose their cache too; the next build of each starts from scratch." N; then
+    local freed
+    freed=$(docker builder prune -f 2>/dev/null | awk '/Total/ {print $NF}') || true
+    ok "Build cache cleared (${freed:-0B} freed)"
+  else
+    echo "  Build cache kept. Clear it later with: docker builder prune -f"
+  fi
+  TUI=$saved
+}
+
 command -v docker >/dev/null || fail "docker not found. Install Docker Engine with the Compose plugin first."
 docker compose version >/dev/null 2>&1 || fail "The docker compose plugin is not installed."
 [ -f "$ENV_EXAMPLE" ] || fail "$ENV_EXAMPLE not found. Run this script from the deploy directory of the project."
@@ -840,6 +877,7 @@ if [ -z "$healthy" ]; then
   exit 1
 fi
 ok "Service is up"
+prune_old_images
 if tls_on; then
   install -m 644 data/tls/ca.crt ca.crt
   ok "CA certificate copied to $PWD/ca.crt (public; give it to the AI clients)"
@@ -852,7 +890,10 @@ if ssh_on && [ "$(admin_key_count)" -gt 0 ] && [ -f data/ssh/host_ed25519 ] && c
   gui_fp=$(ssh-keygen -lf data/ssh/host_ed25519 2>/dev/null | awk '{print $2}' || true)
   ok "GUI over SSH: port $(get_env ABMPT_SSH_PORT), server fingerprint ${gui_fp:-unknown}"
 fi
-[ "$MODE" = setup ] || exit 0
+if [ "$MODE" != setup ]; then
+  disk_report
+  exit 0
+fi
 
 # ---- Tokens ------------------------------------------------------------------
 # Tokens are printed as plain text (not in a dialog) so they can be copied.
@@ -946,3 +987,4 @@ if ssh_on && [ "$(admin_key_count)" -gt 0 ]; then
 else
   echo "    - Desktop GUI: enable it with sudo ./setup.sh (step 5). See ../docs/GUI.md"
 fi
+disk_report

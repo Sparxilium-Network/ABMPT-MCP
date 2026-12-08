@@ -8,6 +8,8 @@ RUN cargo build --release --locked
 
 # Java 25 runtime. More runtimes can be added later as /opt/java/<ver> + ABMPT_JAVA_<ver>.
 FROM eclipse-temurin:25-jre
+# setup.sh removes old images with this label after a rebuild, and only those.
+LABEL io.abmpt.app=abmpt
 RUN groupadd --system --gid 10001 abmpt \
  && useradd --system --uid 10001 --gid abmpt --home-dir /data --no-create-home abmpt \
  && mkdir -p /data && chown abmpt:abmpt /data

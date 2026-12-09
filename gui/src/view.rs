@@ -295,7 +295,8 @@ pub fn jar_name_from_file(file: &str) -> String {
 
 /// Status line after `instance_create`.
 pub fn create_summary(name: &str, v: &Value) -> String {
-    let port = v["instance"]["game_port"].as_u64().unwrap_or(0);
+    // The instance summary is flattened into the reply.
+    let port = v["game_port"].as_u64().unwrap_or(0);
     let mut t = trf("create.done", &[("name", &name), ("port", &port)]);
     let all = v["default_plugins"].as_array().cloned().unwrap_or_default();
     let ok: Vec<String> = all
@@ -560,7 +561,7 @@ mod tests {
 
     #[test]
     fn create_summary_lists_plugins() {
-        let v = json!({"instance": {"game_port": 65001}, "default_plugins": [
+        let v = json!({"game_port": 65001, "default_plugins": [
             {"plugin": "luckperms", "installed": true, "version": "5.5"},
             {"plugin": "freedomchat", "installed": false, "error": "x"},
         ]});

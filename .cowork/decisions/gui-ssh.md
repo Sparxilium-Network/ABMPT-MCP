@@ -146,3 +146,13 @@
 
 ### 驗證
 - GUI 測試 24 項、clippy（含 capture）無警告。未截圖（capture 選取實例會對伺服器送 `list`），需手動看表單。
+
+## 「已建立」狀態不消失、建立後顯示遊戲埠 0（2026-12-09，`fix/instance-created-status`）
+使用者附截圖問「為何有一堆已建立一直存在」。
+
+### 原因與修正
+- 服務只在 `instance_initialize` 把 `initialized` 設為 true；一般 `instance_start` 不會，所以開過機再停止的實例，停止後 `idle_status` 仍回 `created`（文件定義為「剛建立，未開過機」）。改為 `boot_locked` 開機成功就標記（`mark_initialized`，寫入 meta）。已存在的實例：載入時若實例資料夾已有 `logs/`（伺服器開機才會產生）就補標記。
+- GUI 建立成功訊息讀 `v["instance"]["game_port"]`，但 `CreateReport` 以 `#[serde(flatten)]` 攤平，欄位在最上層，所以一直顯示 0。改讀 `v["game_port"]`。
+
+### 驗證
+- 服務測試 53 項、GUI 測試 24 項、clippy 無警告。沒有自動測試涵蓋開機流程；實際狀態變化需在主機升級後確認。

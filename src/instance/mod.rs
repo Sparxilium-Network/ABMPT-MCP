@@ -354,8 +354,16 @@ impl Manager {
                 .map_err(anyhow::Error::from)
                 .and_then(|b| Ok(serde_json::from_slice::<InstanceMeta>(&b)?))
             {
-                Ok(m) => {
+                Ok(mut m) => {
                     self.redactor.add(&m.rcon_password);
+                    // Started before a normal start marked it (older versions only did so in
+                    // instance_initialize): the server writes logs/ when it boots.
+                    if !m.initialized && self.paths.instance_dir(&m.name).join("logs").is_dir() {
+                        m.initialized = true;
+                        if let Err(err) = self.save_meta(&m) {
+                            tracing::warn!("{}: could not mark as initialized: {err:#}", m.name);
+                        }
+                    }
                     if m.kind == Kind::Velocity
                         && let Ok(s) = std::fs::read_to_string(
                             self.paths.instance_dir(&m.name).join(velocity::SECRET_FILE),
@@ -374,6 +382,19 @@ impl Manager {
 
     fn save_meta(&self, m: &InstanceMeta) -> Result<()> {
         util::write_private(&self.meta_path(&m.name), &serde_json::to_vec_pretty(m)?)
+    }
+
+    /// After the first successful boot: the instance is no longer "created" once it stops.
+    fn mark_initialized(&self, inst: &Instance) {
+        let mut m = inst.meta();
+        if m.initialized {
+            return;
+        }
+        m.initialized = true;
+        match self.save_meta(&m) {
+            Ok(()) => *inst.meta.lock().unwrap() = m,
+            Err(err) => tracing::warn!("{}: could not mark as initialized: {err:#}", inst.name),
+        }
     }
 
     pub fn get(&self, name: &str) -> Result<Arc<Instance>> {
@@ -1003,8 +1024,11 @@ impl Manager {
             }
         }
         drop(queue);
-        if failure.is_none() && !init {
-            inst.set_status(Status::Running);
+        if failure.is_none() {
+            self.mark_initialized(inst);
+            if !init {
+                inst.set_status(Status::Running);
+            }
         }
         let (errors, error_count, warning_count) = proc.boot_summary(15);
         let ok = failure.is_none();

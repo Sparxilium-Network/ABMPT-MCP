@@ -169,9 +169,13 @@ impl ProcHandle {
         let _ = self.kill_tx.try_send(());
     }
 
+    /// Resolves once the server reported it finished booting; never, if the process ended
+    /// first (the sender is gone then, which must not count as ready).
     pub async fn wait_ready(&self) {
         let mut rx = self.ready.clone();
-        let _ = rx.wait_for(|v| *v).await;
+        if rx.wait_for(|v| *v).await.is_err() {
+            std::future::pending::<()>().await;
+        }
     }
 
     pub async fn wait_exit(&self) -> String {

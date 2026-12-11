@@ -52,6 +52,8 @@ pub struct CreateReq {
     pub proxy: String,
     pub autostart: bool,
     pub default_plugins: bool,
+    /// "" = auto
+    pub java: String,
 }
 
 pub enum Cmd {
@@ -84,6 +86,10 @@ pub enum Cmd {
     /// jar file, name
     CoreJarUpload(PathBuf, String),
     CoreJarDelete(String),
+    /// project ("paper" | "folia" | "velocity"), include unstable builds
+    CoreVersions(String, bool),
+    /// project, version, allow unstable, name ("" = default)
+    CoreDownload(String, String, bool, String),
     Create(CreateReq),
     /// instance, dimensions (empty = whole world), new seed
     WorldReset(String, Vec<String>, Option<String>),
@@ -109,6 +115,8 @@ enum Event {
     FileSaved(String, String, Result<String, String>),
     CoreJars(Result<Value, String>),
     CoreJarDone(Result<String, String>),
+    /// versions reply, include unstable builds
+    CoreVersions(Result<Value, String>, bool),
     Created(String, Result<Value, String>),
     Deleted(String, Result<String, String>),
     Props(String, Result<Value, String>),
@@ -177,6 +185,8 @@ struct Tokens {
 #[derive(Default)]
 struct Core {
     rows: Option<Vec<CoreJarRow>>,
+    /// Versions to offer for a download and a hint for each; pushed once.
+    versions: Option<(Vec<String>, Vec<String>)>,
     names: Vec<String>,
     busy: bool,
     message: String,
@@ -372,7 +382,7 @@ fn main() -> anyhow::Result<()> {
         let _ = t.send(Cmd::CoreJars);
     });
     let t = tx.clone();
-    ui.on_create_instance(move |name, core, memory, proxy, autostart, plugins| {
+    ui.on_create_instance(move |name, core, memory, proxy, autostart, plugins, java| {
         let _ = t.send(Cmd::Create(CreateReq {
             name: name.trim().to_string(),
             core_jar: core.to_string(),
@@ -380,6 +390,7 @@ fn main() -> anyhow::Result<()> {
             proxy: proxy.to_string(),
             autostart,
             default_plugins: plugins,
+            java: java.to_string(),
         }));
     });
     let (t, w) = (tx.clone(), ui.as_weak());
@@ -541,6 +552,29 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
                 let _ = ev.send(Event::CoreJarDone(r));
             });
         }
+        Cmd::CoreVersions(project, unstable) => {
+            let Some(h) = st.handle.clone() else { return };
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let r = h.call_json("core_jar_versions", json!({"project": project})).await;
+                let _ = ev.send(Event::CoreVersions(r, unstable));
+            });
+        }
+        Cmd::CoreDownload(project, version, unstable, name) => {
+            let Some(h) = st.handle.clone() else { return };
+            st.core.busy = true;
+            st.core.message = trf("core.downloading", &[("project", &project), ("version", &version)]);
+            st.core.error = false;
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let mut args = json!({"project": project, "version": version, "allow_unstable": unstable});
+                if !name.trim().is_empty() {
+                    args["name"] = json!(name.trim());
+                }
+                let r = h.call_json("core_jar_download", args).await.map(|v| view::core_download_summary(&v));
+                let _ = ev.send(Event::CoreJarDone(r));
+            });
+        }
         Cmd::Create(req) => {
             let Some(h) = st.handle.clone() else { return };
             st.create = CreateState { busy: true, ..Default::default() };
@@ -552,6 +586,9 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
                 }
                 if !req.proxy.is_empty() {
                     args["proxy"] = json!(req.proxy);
+                }
+                if !req.java.is_empty() {
+                    args["java"] = json!(req.java);
                 }
                 let r = h.call_json("instance_create", args).await;
                 let _ = ev.send(Event::Created(req.name, r));
@@ -904,6 +941,13 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
                 }
             }
         }
+        Event::CoreVersions(r, unstable) => match r {
+            Ok(v) => st.core.versions = Some(view::core_versions(&v, unstable)),
+            Err(e) => {
+                st.core.message = trf("core.versions_failed", &[("error", &e)]);
+                st.core.error = true;
+            }
+        },
         Event::CoreJarDone(r) => {
             st.core.busy = false;
             match r {
@@ -1178,6 +1222,7 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>) {
     let core_rows = st.core.rows.take();
     let core_names = st.core.names.clone();
     let (core_msg, core_err, core_busy) = (st.core.message.clone(), st.core.error, st.core.busy);
+    let core_versions = st.core.versions.take();
     let mut proxies = vec![tr("create.no_proxy").to_string()];
     proxies.extend(st.list.iter().filter(|i| i["kind"] == "velocity").filter_map(|i| i["name"].as_str().map(String::from)));
     let (create_busy, create_err, create_done) = (st.create.busy, st.create.error.clone(), st.create.done.take());
@@ -1245,6 +1290,11 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>) {
         sw.set_core_message(core_msg.into());
         sw.set_core_message_error(core_err);
         sw.set_core_busy(core_busy);
+        if let Some((versions, hints)) = core_versions {
+            sw.set_dl_versions(model(versions.into_iter().map(SharedString::from).collect()));
+            sw.set_dl_hints(model(hints.into_iter().map(SharedString::from).collect()));
+            sw.set_dl_version(0);
+        }
         ui.set_plugin_busy(plugin_busy);
         if let Some((name, dir, rows, note)) = files_list {
             ui.set_files_for(name.into());

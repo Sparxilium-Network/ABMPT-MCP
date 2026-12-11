@@ -13,6 +13,9 @@ use crate::{
     model, ssh,
 };
 
+/// Index of the project combo box -> PaperMC project.
+const PROJECTS: [&str; 3] = ["paper", "folia", "velocity"];
+
 #[derive(Clone)]
 pub struct Ctx {
     pub ui: Weak<AppWindow>,
@@ -291,9 +294,23 @@ pub fn init(ctx: &Ctx, ui: &AppWindow, s: &Settings) {
         let _ = t.send(Cmd::TokenRevoke(name.to_string()));
     });
 
-    let t = ctx.tx.clone();
+    let (t, w) = (ctx.tx.clone(), ui.as_weak());
     sw.on_refresh_core_jars(move || {
         let _ = t.send(Cmd::CoreJars);
+        // The download list is loaded the first time the page is shown.
+        let ui = w.unwrap();
+        let sw = ui.global::<SettingsState>();
+        if sw.get_dl_versions().row_count() == 0 {
+            let _ = t.send(Cmd::CoreVersions(PROJECTS[sw.get_dl_project().clamp(0, 2) as usize].into(), sw.get_dl_unstable()));
+        }
+    });
+    let t = ctx.tx.clone();
+    sw.on_load_versions(move |project, unstable| {
+        let _ = t.send(Cmd::CoreVersions(PROJECTS[project.clamp(0, 2) as usize].into(), unstable));
+    });
+    let t = ctx.tx.clone();
+    sw.on_download_core(move |project, version, unstable, name| {
+        let _ = t.send(Cmd::CoreDownload(PROJECTS[project.clamp(0, 2) as usize].into(), version.to_string(), unstable, name.to_string()));
     });
     let (t, w) = (ctx.tx.clone(), ui.as_weak());
     sw.on_upload_core_jar(move |name| {

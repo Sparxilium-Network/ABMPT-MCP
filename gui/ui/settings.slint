@@ -1,7 +1,7 @@
 // Settings: a page of the main window, picked in the title bar. Pages: Connection (0),
 // Tokens (1), Core jars (4), Preferences (2), About (3).
 // Its state is the SettingsState global, so Rust sets it on the main window.
-import { Button, LineEdit, TextEdit, ComboBox, ScrollView, Palette } from "std-widgets.slint";
+import { Button, LineEdit, TextEdit, ComboBox, CheckBox, ScrollView, Palette } from "std-widgets.slint";
 import { Theme, AppearanceSync, T } from "theme.slint";
 import { SideScrollBar } from "scroll_bar.slint";
 
@@ -125,6 +125,16 @@ export global SettingsState {
     // name ("" = from the file name); the file is chosen in a dialog
     callback upload-core-jar(string);
     callback delete-core-jar(string);
+    // Download from PaperMC: 0 Paper, 1 Folia, 2 Velocity; versions newest first, with a hint each.
+    in-out property <int> dl-project;
+    in property <[string]> dl-versions;
+    in property <[string]> dl-hints;
+    in-out property <int> dl-version;
+    in-out property <bool> dl-unstable;
+    in-out property <string> dl-name;
+    callback load-versions(int, bool);
+    // project, version, allow unstable, name ("" = default)
+    callback download-core(int, string, bool, string);
 
     // ------------------------------------------------------------ preferences / about
     in-out property <int> appearance;
@@ -490,6 +500,56 @@ export component SettingsPage inherits Rectangle {
                     text: T.get("token.connect_first");
                     color: Theme.muted;
                 }
+                Text { text: T.get("core.download_title"); font-weight: 700; }
+                Hint { text: T.get("core.download_hint"); }
+                HorizontalLayout {
+                    spacing: 8px;
+                    ComboBox {
+                        width: 120px;
+                        model: ["Paper", "Folia", "Velocity"];
+                        current-index <=> SettingsState.dl-project;
+                        enabled: root.connected && !SettingsState.core-busy;
+                        selected => {
+                            SettingsState.dl-version = 0;
+                            SettingsState.load-versions(SettingsState.dl-project, SettingsState.dl-unstable);
+                        }
+                    }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: SettingsState.dl-versions;
+                        current-index <=> SettingsState.dl-version;
+                        enabled: root.connected && !SettingsState.core-busy && SettingsState.dl-versions.length > 0;
+                    }
+                    Button {
+                        text: T.get("core.download");
+                        primary: true;
+                        enabled: root.connected && !SettingsState.core-busy && SettingsState.dl-versions.length > 0;
+                        clicked => {
+                            SettingsState.download-core(SettingsState.dl-project, SettingsState.dl-versions[SettingsState.dl-version],
+                                SettingsState.dl-unstable, SettingsState.dl-name);
+                        }
+                    }
+                }
+                if SettingsState.dl-hints.length > SettingsState.dl-version: Hint { text: SettingsState.dl-hints[SettingsState.dl-version]; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    CheckBox {
+                        text: T.get("core.allow_unstable");
+                        checked <=> SettingsState.dl-unstable;
+                        enabled: root.connected && !SettingsState.core-busy;
+                        toggled => {
+                            SettingsState.dl-version = 0;
+                            SettingsState.load-versions(SettingsState.dl-project, SettingsState.dl-unstable);
+                        }
+                    }
+                    LineEdit {
+                        text <=> SettingsState.dl-name;
+                        placeholder-text: T.get("core.download_name_hint");
+                        enabled: root.connected && !SettingsState.core-busy;
+                    }
+                }
+                Rectangle { height: 1px; background: Palette.border; }
+                Text { text: T.get("core.upload_title"); font-weight: 700; }
                 HorizontalLayout {
                     spacing: 8px;
                     LineEdit {

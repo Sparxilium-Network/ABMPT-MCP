@@ -294,6 +294,46 @@ pub fn jar_name_from_file(file: &str) -> String {
 }
 
 /// Status line after `instance_create`.
+/// Versions offered for a download (newest first; pre-releases only with `unstable`) and a
+/// hint for each: the Java it needs and whether PaperMC still supports it.
+pub fn core_versions(v: &Value, unstable: bool) -> (Vec<String>, Vec<String>) {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| unstable || e["prerelease"] != true)
+        .filter(|e| e["builds"].as_u64().unwrap_or(0) > 0)
+        .filter_map(|e| {
+            let id = e["version"].as_str()?.to_string();
+            let mut hint = e["java_minimum"].as_u64().map(|j| trf("core.hint_java", &[("java", &j)])).unwrap_or_default();
+            if e["support"] == "UNSUPPORTED" {
+                if !hint.is_empty() {
+                    hint.push_str(" · ");
+                }
+                hint.push_str(tr("core.hint_unsupported"));
+            }
+            Some((id, hint))
+        })
+        .unzip()
+}
+
+/// Status line after core_jar_download.
+pub fn core_download_summary(v: &Value) -> String {
+    let name = v["core_jar"]["name"].as_str().unwrap_or("?");
+    if v["already_present"] == true {
+        return trf("core.already_present", &[("name", &name)]);
+    }
+    let b = &v["build"];
+    trf(
+        "core.downloaded",
+        &[
+            ("name", &name),
+            ("project", &b["project"].as_str().unwrap_or("?")),
+            ("version", &b["version"].as_str().unwrap_or("?")),
+            ("build", &b["build"].as_u64().unwrap_or(0)),
+        ],
+    )
+}
+
 pub fn create_summary(name: &str, v: &Value) -> String {
     // The instance summary is flattened into the reply.
     let port = v["game_port"].as_u64().unwrap_or(0);

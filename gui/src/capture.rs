@@ -59,6 +59,7 @@ fn admin_steps(name: String, core: String) -> Vec<Step> {
             "".into(),
             false,
             true,
+            "".into(),
         )
     }));
     v.push(Step::SaveMain("admin-create-busy.png"));

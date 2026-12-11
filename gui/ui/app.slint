@@ -286,6 +286,8 @@ export component AppWindow inherits Window {
     in-out property <int> create-proxy: 0;
     in-out property <bool> create-autostart;
     in-out property <bool> create-plugins: true;
+    // 0 auto (from the core's Minecraft version), then 8, 11, 17, 21, 25
+    in-out property <int> create-java: 0;
     in-out property <bool> reset-whole: true;
     in-out property <bool> reset-overworld;
     in-out property <bool> reset-nether;
@@ -332,7 +334,8 @@ export component AppWindow inherits Window {
     callback save-props();
     callback open-create();
     // name, core jar, memory, proxy ("" = none), autostart, default plugins
-    callback create-instance(string, string, string, string, bool, bool);
+    // ..., java ("" = auto)
+    callback create-instance(string, string, string, string, bool, bool, string);
     // dimensions ("" = whole world, else "overworld,nether,end" subset), new seed?, seed
     callback reset-world(string, bool, string);
     callback delete-instance();
@@ -976,6 +979,10 @@ export component AppWindow inherits Window {
                 Text { text: T.get("create.proxy"); vertical-alignment: center; }
                 ComboBox { model: root.proxies; current-index <=> root.create-proxy; }
             }
+            Row {
+                Text { text: "Java"; vertical-alignment: center; }
+                ComboBox { model: [T.get("create.java_auto"), "8", "11", "17", "21", "25"]; current-index <=> root.create-java; }
+            }
         }
         CheckBox { text: T.get("create.default_plugins"); checked <=> root.create-plugins; }
         CheckBox { text: T.get("create.autostart"); checked <=> root.create-autostart; }
@@ -997,7 +1004,8 @@ export component AppWindow inherits Window {
                 enabled: !root.create-busy && root.create-name != "" && root.create-core >= 0 && root.create-memory != "";
                 clicked => {
                     root.create-instance(root.create-name, root.core-names[root.create-core], root.create-memory,
-                        root.create-proxy > 0 ? root.proxies[root.create-proxy] : "", root.create-autostart, root.create-plugins);
+                        root.create-proxy > 0 ? root.proxies[root.create-proxy] : "", root.create-autostart, root.create-plugins,
+                        root.create-java == 0 ? "" : ["", "8", "11", "17", "21", "25"][root.create-java]);
                 }
             }
         }

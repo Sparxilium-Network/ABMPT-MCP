@@ -30,6 +30,8 @@ pub struct Settings {
     pub window: Option<WindowSize>,
     pub follow_log: bool,
     pub hide_rcon: bool,
+    /// Console commands go to the server's console input (stdin) instead of RCON.
+    pub console_stdin: bool,
 }
 
 impl Default for Settings {
@@ -45,6 +47,7 @@ impl Default for Settings {
             window: None,
             follow_log: true,
             hide_rcon: true,
+            console_stdin: false,
         }
     }
 }

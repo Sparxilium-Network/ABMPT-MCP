@@ -371,6 +371,8 @@ export component AppWindow inherits Window {
     in property <bool> action-running;
     in-out property <bool> follow-log: true;
     in-out property <bool> hide-rcon: true;
+    // send console commands to the server's console input instead of RCON (saved)
+    in-out property <bool> console-stdin;
     in property <string> message;
     in property <int> log-serial;
 
@@ -673,6 +675,11 @@ export component AppWindow inherits Window {
                                             self.text = "";
                                         }
                                     }
+                                }
+                                CheckBox {
+                                    text: T.get("console.via_stdin");
+                                    checked <=> root.console-stdin;
+                                    toggled => { root.prefs-changed(); }
                                 }
                                 Button {
                                     text: T.get("console.send");

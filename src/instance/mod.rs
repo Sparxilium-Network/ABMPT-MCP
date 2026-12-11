@@ -1224,7 +1224,10 @@ impl Manager {
 
     // ---------------------------------------------------------------- console
 
-    pub async fn console(&self, inst: &Arc<Instance>, command: &str) -> Result<String> {
+    /// Runs a console command over RCON (output returned), or with `stdin` writes it to the
+    /// server's console input: the console is then the sender, so replies sent later (e.g. a
+    /// LuckPerms editor link) reach the log too, but nothing is returned.
+    pub async fn console(&self, inst: &Arc<Instance>, command: &str, stdin: bool) -> Result<String> {
         let st = inst.status();
         if st != Status::Running {
             bail!("instance '{}' is not running (status: {st:?}); start it first", inst.name);
@@ -1232,6 +1235,10 @@ impl Manager {
         let cmd = command.trim().trim_start_matches('/');
         if cmd.is_empty() {
             bail!("command is empty");
+        }
+        // One command per call: a line break would let a second (blocked) command through stdin.
+        if cmd.chars().any(char::is_control) {
+            bail!("command must be a single line without control characters");
         }
         let first = cmd.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
         let m = inst.meta();
@@ -1242,10 +1249,15 @@ impl Manager {
         if blocked.contains(&first.as_str()) {
             bail!("use the instance_stop / instance_restart tools instead of the '{first}' console command");
         }
+        if stdin {
+            let proc = inst.proc().context("instance is not running")?;
+            proc.send_line(cmd).await.map_err(|e| anyhow::anyhow!("console command failed: {e}"))?;
+            return Ok("sent to the server console; its output appears in the log (logs_tail)".to_string());
+        }
         if m.kind == Kind::Velocity && !self.has_rcon_plugin(&m.name) {
             bail!(
-                "proxy '{}' has no RCON plugin (velocircon), so console commands are unavailable; read its output with logs_tail. \
-                 To enable them, deploy Velocircon (https://modrinth.com/plugin/velocircon) with plugin_deploy and restart the proxy.",
+                "proxy '{}' has no RCON plugin (velocircon), so console commands over RCON are unavailable; use via=\"stdin\" \
+                 and read the output with logs_tail. To get output returned directly, deploy Velocircon (https://modrinth.com/plugin/velocircon) with plugin_deploy and restart the proxy.",
                 m.name
             );
         }

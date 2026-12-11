@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-12 ｜ 基於 commit：`66eeddb`
+> 最後修改：2026-12-12 ｜ 基於 commit：`40c42a7`
 
 [English](../MCP-TOOLS.md) ｜ 繁體中文
 
@@ -163,7 +163,7 @@ instances/
 - **轉發密鑰**：建立代理時產生隨機的 `forwarding.secret`，每次後端開機前寫進後端的 `config/paper-global.yml`（`proxies.velocity`：`enabled: true`、`online-mode: false`、`secret`）。密鑰和其他機密一樣不會出現在工具回傳中。只支援 modern 轉發，不支援 BungeeCord／legacy。
 - **後端只聽 127.0.0.1**：玩家只能經由代理進入。後端的 `server.properties` 預設值與一般伺服器相同。
 - **新增或刪除後端後要重啟代理**，代理才會更新 `[servers]`。
-- **主控台**：Velocircon 透過環境變數取得 RCON 埠與密碼，密碼不會寫進 `plugins/velocircon/rcon.yml`。不想裝時建立代理帶 `default_plugins: []`，之後 `console_command` 會回錯誤，改用 `logs_tail`。
+- **主控台**：Velocircon 透過環境變數取得 RCON 埠與密碼，密碼不會寫進 `plugins/velocircon/rcon.yml`。不想裝時建立代理帶 `default_plugins: []`，之後經由 RCON 的 `console_command` 會回錯誤，改帶 `via: "stdin"`，再用 `logs_tail` 看輸出。
 - **資料夾隔離**：對代理使用 `file_list`、`file_read`、`file_download` 等工具時，看不到也碰不到 `servers/`；後端的檔案請用後端自己的名稱操作。
 - **不適用於代理的工具**：`properties_get`、`properties_set`、`world_reset`。代理的設定請用 `file_read`／`file_edit` 修改 `velocity.toml`。
 - 刪除代理前要先刪除它的所有後端。
@@ -187,7 +187,7 @@ instances/
 
 | 工具 | 參數 | 說明 |
 |---|---|---|
-| `console_command` | `name`、`command` | 在執行中的實例執行主控台指令（不加 `/`），回傳輸出並移除顏色碼。透過容器內的 RCON 執行，AI 不需要密碼。`stop`、`restart`（Velocity 為 `shutdown`、`end`、`stop`）會被拒絕，請改用對應的工具。Velocity 本身沒有 RCON，需要 Velocircon 插件（預設安裝）；沒有時只能用 `logs_tail` 看輸出。 |
+| `console_command` | `name`、`command`、`via` | 在執行中的實例執行主控台指令（不加 `/`），回傳輸出並移除顏色碼。預設（`via: "rcon"`）透過容器內的 RCON 執行，AI 不需要密碼。`stop`、`restart`（Velocity 為 `shutdown`、`end`、`stop`）會被拒絕，請改用對應的工具。Velocity 本身沒有 RCON，要用 RCON 需要 Velocircon 插件（預設安裝）。RCON 只帶回指令執行當下印出的內容，稍後才送出的回覆（例如 `lp editor`／`lpv editor` 的網址）會遺失。`via: "stdin"` 改把指令寫進伺服器的主控台輸入並立即回傳；下指令的是主控台，所以所有輸出（包含稍後的回覆）都寫進 log，用 `logs_tail` 讀取，沒有 Velocircon 的代理也能用。每次只能一行，換行和其他控制字元會被拒絕。 |
 | `logs_tail` | `name`、`lines`、`level`、`plugin`、`contains`（後四者選填） | 讀取 `logs/latest.log` 最近的紀錄。`lines` 預設 100、最多 1000，堆疊追蹤算一筆。`level` 可為 `all`、`info`、`warn`、`error`（最低等級）。`plugin` 篩選特定插件的紀錄，`contains` 篩選包含某段文字的紀錄（不分大小寫）。 |
 
 ## 插件

@@ -64,7 +64,8 @@ pub enum Cmd {
     Disconnect,
     Select(String),
     Action(String, String),
-    Console(String, String),
+    /// Instance, command, through the console input (stdin) instead of RCON.
+    Console(String, String, bool),
     ClearTranscript(String),
     HideRcon(bool),
     Notice(String),
@@ -289,6 +290,7 @@ fn main() -> anyhow::Result<()> {
 
     ui.set_follow_log(s.follow_log);
     ui.set_hide_rcon(s.hide_rcon);
+    ui.set_console_stdin(s.console_stdin);
     settings_ui::apply_theme(&ui, &s);
     let ctx = settings_ui::Ctx { ui: ui.as_weak(), prefs: prefs.clone(), tx: tx.clone() };
     settings_ui::init(&ctx, &ui, &s);
@@ -304,6 +306,7 @@ fn main() -> anyhow::Result<()> {
         let ui = w.unwrap();
         let mut s = p.borrow_mut();
         s.follow_log = ui.get_follow_log();
+        s.console_stdin = ui.get_console_stdin();
         save_quietly(&s, &ui);
     });
     let t = tx.clone();
@@ -327,8 +330,8 @@ fn main() -> anyhow::Result<()> {
     });
     let (t, w) = (tx.clone(), ui.as_weak());
     ui.on_send_command(move |c| {
-        let name = w.unwrap().get_selected().to_string();
-        let _ = t.send(Cmd::Console(name, c.trim().to_string()));
+        let ui = w.unwrap();
+        let _ = t.send(Cmd::Console(ui.get_selected().to_string(), c.trim().to_string(), ui.get_console_stdin()));
     });
     let (t, w, p) = (tx.clone(), ui.as_weak(), prefs.clone());
     ui.on_hide_rcon_changed(move |hide| {
@@ -694,7 +697,7 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
                 let _ = ev.send(Event::ActionDone(view::action_summary(&action, &name, r)));
             });
         }
-        Cmd::Console(name, command) => {
+        Cmd::Console(name, command, stdin) => {
             let Some(h) = st.handle.clone() else { return };
             if command.is_empty() {
                 return;
@@ -703,14 +706,18 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
             let id = st.next_cmd;
             // Placed after the log line that was last when the command was sent.
             let anchor = if st.selected.as_deref() == Some(name.as_str()) { st.logs.last().map(|l| l.text.to_string()) } else { None };
-            let echo = LogLine { text: format!("> {command}").into(), level: 3 };
+            // Over stdin the output arrives in the log itself, so only the command is shown.
+            let echo = LogLine { text: format!("{} {command}", if stdin { "»" } else { ">" }).into(), level: 3 };
             let blocks = st.transcripts.entry(name.clone()).or_default();
             blocks.push(view::CmdBlock { id, anchor, lines: vec![echo] });
             trim_transcript(blocks);
             st.log_serial += 1;
             let ev = ev.clone();
             tokio::spawn(async move {
-                let r = h.call("console_command", json!({"name": name, "command": command})).await;
+                let via = if stdin { "stdin" } else { "rcon" };
+                let r = h.call("console_command", json!({"name": name, "command": command, "via": via})).await;
+                // The service's "sent" note is not shown; errors are.
+                let r = if stdin { r.map(|_| String::new()) } else { r };
                 let _ = ev.send(Event::ConsoleDone(name, id, r));
             });
         }
@@ -915,7 +922,7 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
             };
             if let Some(blocks) = st.transcripts.get_mut(&name) {
                 if let Some(b) = blocks.iter_mut().find(|b| b.id == id) {
-                    b.lines.extend(text.lines().map(|l| LogLine { text: l.into(), level }));
+                    b.lines.extend(text.lines().filter(|l| !l.is_empty()).map(|l| LogLine { text: l.into(), level }));
                 }
                 trim_transcript(blocks);
                 st.log_serial += 1;

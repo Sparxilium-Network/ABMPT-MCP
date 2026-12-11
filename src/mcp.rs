@@ -172,6 +172,10 @@ pub struct ConsoleArg {
     pub name: String,
     /// Console command without leading slash, e.g. "list" or "lp user Steve info".
     pub command: String,
+    /// "rcon" (default): run over RCON and return the output. "stdin": write the command to the
+    /// server's console input and return at once; the output (including replies sent later, such
+    /// as a LuckPerms editor link) only appears in the log, read it with logs_tail.
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -647,7 +651,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Run a server console command on a running instance and return its output (color codes removed). RCON credentials are handled internally. On a Velocity proxy this needs the velocircon plugin (installed by default); without it use logs_tail.")]
+    #[tool(description = "Run a server console command on a running instance and return its output (color codes removed). RCON credentials are handled internally. On a Velocity proxy RCON needs the velocircon plugin (installed by default). Commands that reply later (asynchronously) lose that reply over RCON; use via=\"stdin\" for them and read the output with logs_tail.")]
     async fn console_command(
         &self,
         Extension(parts): Extension<Parts>,
@@ -657,10 +661,15 @@ impl AbmptMcp {
             &parts,
             "console_command",
             Some(&a.name),
-            json!({"command": a.command}),
+            json!({"command": a.command, "via": a.via}),
             async |_| {
+                let stdin = match a.via.as_deref().unwrap_or("rcon") {
+                    "rcon" => false,
+                    "stdin" => true,
+                    v => anyhow::bail!("via must be \"rcon\" or \"stdin\", not \"{v}\""),
+                };
                 let inst = self.mgr.get(&a.name)?;
-                self.mgr.console(&inst, &a.command).await
+                self.mgr.console(&inst, &a.command, stdin).await
             },
         )
         .await

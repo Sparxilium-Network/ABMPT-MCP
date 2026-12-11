@@ -76,6 +76,7 @@
   "console.hide_rcon": "隱藏 RCON 連線訊息",
   "console.input_hint": "主控台指令，例如 list（按 Enter 送出）",
   "console.needs_running": "實例必須在執行中",
+  "console.via_stdin": "經由主控台輸入",
   "console.send": "送出",
   "core.allow_unstable": "包含不穩定版（ALPHA／預覽版，PaperMC 不建議）",
   "core.already_present": "「{name}」已經存在（同一個檔案）。",

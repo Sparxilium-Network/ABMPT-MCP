@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last modified: 2026-12-12 | Base commit: `66eeddb`
+> Last modified: 2026-12-12 | Base commit: `40c42a7`
 
 English | [繁體中文](zh-tw/MCP-TOOLS.md)
 
@@ -164,7 +164,7 @@ What the service manages:
 - **Forwarding secret**: a random `forwarding.secret` is generated with the proxy and written into each backend's `config/paper-global.yml` before it starts (`proxies.velocity`: `enabled: true`, `online-mode: false`, `secret`). Like other secrets it never appears in tool replies. Only modern forwarding is supported, not BungeeCord / legacy.
 - **Backends listen on 127.0.0.1 only**: players can only enter through the proxy. A backend's `server.properties` defaults are the same as a standalone server's.
 - **Restart the proxy after adding or removing a backend** so it updates `[servers]`.
-- **Console**: Velocircon gets the RCON port and password from environment variables, so the password is never written to `plugins/velocircon/rcon.yml`. Without it (create the proxy with `default_plugins: []`), `console_command` returns an error; use `logs_tail` instead.
+- **Console**: Velocircon gets the RCON port and password from environment variables, so the password is never written to `plugins/velocircon/rcon.yml`. Without it (create the proxy with `default_plugins: []`), `console_command` over RCON returns an error; use `via: "stdin"` and read the output with `logs_tail`.
 - **Folder isolation**: `file_list`, `file_read`, `file_download` and the like on a proxy cannot see or touch `servers/`; work on a backend's files under the backend's own name.
 - **Tools that do not apply to a proxy**: `properties_get`, `properties_set`, `world_reset`. Change the proxy's settings in `velocity.toml` with `file_read` / `file_edit`.
 - A proxy can only be deleted after all its backends.
@@ -188,7 +188,7 @@ What the service manages:
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `console_command` | `name`, `command` | Run a console command (without `/`) on a running instance; returns the output with colour codes removed. Runs through RCON inside the container, so the AI needs no password. `stop` and `restart` (on Velocity `shutdown`, `end`, `stop`) are refused; use the matching tools. Velocity has no RCON of its own and needs the Velocircon plugin (installed by default); without it only `logs_tail` shows output. |
+| `console_command` | `name`, `command`, `via` | Run a console command (without `/`) on a running instance; returns the output with colour codes removed. By default (`via: "rcon"`) it runs through RCON inside the container, so the AI needs no password. `stop` and `restart` (on Velocity `shutdown`, `end`, `stop`) are refused; use the matching tools. Velocity has no RCON of its own and needs the Velocircon plugin (installed by default) for RCON. RCON only returns what the command prints while it runs: a reply sent later (for example the link from `lp editor` / `lpv editor`) is lost. `via: "stdin"` writes the command to the server's console input instead and returns at once; the console is then the sender, so all output, including later replies, goes to the log (read it with `logs_tail`), and it also works on a proxy without Velocircon. One line per call; line breaks and other control characters are refused. |
 | `logs_tail` | `name`, `lines`, `level`, `plugin`, `contains` (last four optional) | Read the latest entries of `logs/latest.log`. `lines` defaults to 100, at most 1000; a stack trace counts as one entry. `level` can be `all`, `info`, `warn`, `error` (the lowest level shown). `plugin` keeps one plugin's entries; `contains` keeps entries containing some text (case-insensitive). |
 
 ## Plugins

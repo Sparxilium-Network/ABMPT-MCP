@@ -76,6 +76,7 @@
   "console.hide_rcon": "Hide RCON connection lines",
   "console.input_hint": "Console command, e.g. list (Enter to send)",
   "console.needs_running": "The instance must be running",
+  "console.via_stdin": "Via console input",
   "console.send": "Send",
   "core.allow_unstable": "Include unstable builds (ALPHA / previews; PaperMC advises against them)",
   "core.already_present": "'{name}' is already there (the same file).",

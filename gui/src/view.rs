@@ -552,24 +552,54 @@ pub fn merge_log(logs: &[LogLine], blocks: &[CmdBlock]) -> Vec<LogLine> {
     out
 }
 
-/// How many lines dropped off the top between two versions of the log: the old last line is
-/// looked up in the new list. None when it is gone (another instance, log cleared).
-pub fn line_shift(old: &[LogLine], new: &[LogLine]) -> Option<usize> {
-    let last = old.last()?;
-    let at = new.iter().rposition(|l| l.text == last.text && l.level == last.level)?;
-    (old.len() - 1).checked_sub(at)
+/// Color of a log line level (1 warning, 2 error, 3 command echo); None = default text color.
+fn level_color(level: i32) -> Option<&'static str> {
+    match level {
+        1 => Some("#d09020"),
+        2 => Some("#e05050"),
+        3 => Some("#4090e0"),
+        _ => None,
+    }
 }
 
-/// Move a line selection [a, b] (-1 = none) up by `shift` lines in a list of `n` lines.
-/// It is cleared when the shift is unknown or every selected line dropped off.
-pub fn shift_selection(a: i32, b: i32, shift: Option<usize>, n: i32) -> (i32, i32) {
-    match shift {
-        Some(k) if a >= 0 && b >= 0 && n > 0 => {
-            let (a, b) = (a - k as i32, b - k as i32);
-            if a.max(b) < 0 { (-1, -1) } else { (a.clamp(0, n - 1), b.clamp(0, n - 1)) }
+/// One log line as markdown text that shows exactly as written: ASCII punctuation is
+/// backslash-escaped (no emphasis, links, HTML or entities), leading spaces and tabs become
+/// no-break spaces (markdown would drop them), and an empty line becomes one no-break space.
+fn escape_markdown(line: &str) -> String {
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut leading = true;
+    for ch in line.chars() {
+        if leading && (ch == ' ' || ch == '\t') {
+            out.push_str(if ch == '\t' { "\u{a0}\u{a0}\u{a0}\u{a0}" } else { "\u{a0}" });
+            continue;
         }
-        _ => (-1, -1),
+        leading = false;
+        if ch.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        if !ch.is_control() {
+            out.push(ch);
+        }
     }
+    if out.is_empty() {
+        out.push('\u{a0}');
+    }
+    out
+}
+
+/// The log as markdown for a `StyledText`: one paragraph per line, colored by level.
+pub fn log_markdown(lines: &[LogLine]) -> String {
+    lines
+        .iter()
+        .map(|l| {
+            let text = escape_markdown(&l.text);
+            match level_color(l.level) {
+                Some(c) => format!("<font color=\"{c}\">{text}</font>"),
+                None => text,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// The verb of an action ("start", "stop", "restart") in the window's language.
@@ -637,18 +667,25 @@ mod tests {
     }
 
     #[test]
-    fn selection_follows_lines_dropping_off() {
-        let old = [ln("a"), ln("b"), ln("c")];
-        assert_eq!(line_shift(&old, &[ln("b"), ln("c"), ln("d")]), Some(1));
-        assert_eq!(line_shift(&old, &[ln("a"), ln("b"), ln("c"), ln("d")]), Some(0));
-        assert_eq!(line_shift(&old, &[ln("x")]), None);
-        assert_eq!(line_shift(&[], &old), None);
-        assert_eq!(shift_selection(1, 2, Some(1), 3), (0, 1));
-        assert_eq!(shift_selection(2, 0, Some(1), 3), (1, 0));
-        assert_eq!(shift_selection(0, 0, Some(1), 3), (-1, -1));
-        assert_eq!(shift_selection(1, 2, None, 3), (-1, -1));
-        assert_eq!(shift_selection(-1, -1, Some(0), 3), (-1, -1));
+    fn log_markdown_keeps_text_as_written() {
+        let plain = |t: &str| slint::StyledText::from_plain_text(t);
+        let md = |t: &str| slint::StyledText::from_markdown(&escape_markdown(t)).expect("parses");
+        let tricky = "[12:00] *a* _b_ <b>c</b> &amp; [d](e) `f` # g 1. h \\ ~~i~~ ---";
+        assert_eq!(md(tricky), plain(tricky));
+        assert_eq!(md("- 1. ==="), plain("- 1. ==="));
+        assert_eq!(md("\tat x.Y(Z.java:1)"), plain("\u{a0}\u{a0}\u{a0}\u{a0}at x.Y(Z.java:1)"));
+        assert_eq!(md(""), plain("\u{a0}"));
+        let lines = [
+            LogLine { text: "warn".into(), level: 1 },
+            LogLine { text: "plain".into(), level: 0 },
+            LogLine { text: "> list".into(), level: 3 },
+        ];
+        let all = log_markdown(&lines);
+        assert_eq!(all, "<font color=\"#d09020\">warn</font>\n\nplain\n\n<font color=\"#4090e0\">\\> list</font>");
+        assert!(slint::StyledText::from_markdown(&all).is_ok());
     }
+
+
 
     #[test]
     fn plugin_rows_count_backups() {

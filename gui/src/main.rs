@@ -21,7 +21,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use tokio::sync::mpsc;
 
 use config::Settings;
@@ -247,8 +247,7 @@ struct State {
     /// Console commands sent per instance, shown inside the log.
     transcripts: HashMap<String, Vec<view::CmdBlock>>,
     next_cmd: u64,
-    /// The merged log last sent to the window, to keep the line selection on the same lines.
-    shown: Vec<LogLine>,
+    /// `log_serial` of the log last sent to the window.
     shown_serial: i32,
     action_running: bool,
     message: String,
@@ -317,16 +316,6 @@ fn main() -> anyhow::Result<()> {
     ui.on_action(move |a| {
         let name = w.unwrap().get_selected().to_string();
         let _ = t.send(Cmd::Action(name, a.to_string()));
-    });
-    let w = ui.as_weak();
-    ui.on_log_text(move |a, b| {
-        let lines = w.unwrap().get_log_lines();
-        (a.max(0)..=b)
-            .filter_map(|i| lines.row_data(i as usize))
-            .map(|l| l.text.to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into()
     });
     let (t, w) = (tx.clone(), ui.as_weak());
     ui.on_send_command(move |c| {
@@ -1277,17 +1266,13 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>) {
         .map(|d| view::charts(d, st.hist.get(&sel), view::stats_of(&st.stats, &sel)))
         .unwrap_or_default();
     let status = detail.as_ref().and_then(|d| d["status"].as_str()).unwrap_or("").to_string();
-    // Merged again only when something changed; `shift` = lines that dropped off the top
-    // (None: unrelated to before, e.g. another instance), to move the selection with the text.
+    // Merged again only when something changed (the window lays the text out again).
     let merged = if st.shown_serial == st.log_serial {
         None
     } else {
         let blocks = st.transcripts.get(&sel).map(Vec::as_slice).unwrap_or_default();
-        let new = view::merge_log(&st.logs, blocks);
-        let shift = view::line_shift(&st.shown, &new);
-        st.shown = new.clone();
         st.shown_serial = st.log_serial;
-        Some((new, shift))
+        Some(view::log_markdown(&view::merge_log(&st.logs, blocks)))
     };
     let (serial, running, message) = (st.log_serial, st.action_running, st.message.clone());
     let (conn_state, conn_text) = (st.conn.state(), st.conn.text());
@@ -1364,12 +1349,9 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>) {
         ui.set_charts(model(charts));
         // Replace the lines only when they changed: a new model lays the list out again,
         // which moves it while the user is scrolling.
-        if let Some((lines, shift)) = merged {
-            let n = lines.len() as i32;
-            ui.set_log_lines(model(lines));
-            let (a, b) = view::shift_selection(ui.get_log_sel_a(), ui.get_log_sel_b(), shift, n);
-            ui.set_log_sel_a(a);
-            ui.set_log_sel_b(b);
+        if let Some(md) = merged {
+            // Escaped, so it always parses; plain text is only a fallback.
+            ui.set_log_text(slint::StyledText::from_markdown(&md).unwrap_or_else(|_| slint::StyledText::from_plain_text(&md)));
         }
         ui.set_action_running(running);
         ui.set_message(message.into());

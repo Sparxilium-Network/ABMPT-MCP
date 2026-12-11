@@ -1,6 +1,6 @@
 # Deployment and operations
 
-> Last modified: 2026-12-12 | Base commit: `66eeddb`
+> Last modified: 2026-12-12 | Base commit: `0d75ca7`
 
 English | [繁體中文](zh-tw/DEPLOY.md)
 
@@ -216,7 +216,7 @@ The Host access step shows one checklist for read-only users and one for read-wr
 How it works, and its limits:
 
 - POSIX ACLs are used, so the host needs the `acl` package (`setfacl`) and a file system with ACL support (ext4 and xfs have it by default). Not needed while the lists are empty.
-- On `data/` itself these users only get traverse (x) permission and cannot list it. `tokens.json`, `tls/`, `meta/`, `uploads/`, `downloads/`, `audit/` and `cache/` stay accessible to the container user only, and the service resets those folders to 700 every time it starts.
+- On `data/` itself these users get list and traverse (r-x) permission, so a file browser (for example Windows Explorer over Samba) can open it. They see the names of everything there, but `tokens.json`, `tls/`, `ssh/`, `meta/`, `uploads/`, `downloads/`, `audit/`, `cache/` and `java/` stay accessible to the container user only; the service resets those folders to 700 every time it starts.
 - The three folders have default ACLs, so files the servers create later (worlds, logs, new instances) get them too. Files created by read-write users remain readable and writable by the service.
 - Every setup.sh run (including `upgrade`) clears the ACLs on those three folders and rebuilds them from the lists, so a user removed from a list loses access immediately.
 - **Both levels can see secrets in clear text**: `rcon.password` in `server.properties`, database passwords in plugin configs and so on. Only add users you trust.

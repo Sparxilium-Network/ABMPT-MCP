@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-12 ｜ 基於 commit：`66eeddb`
+> 最後修改：2026-12-12 ｜ 基於 commit：`0d75ca7`
 
 [English](../DEPLOY.md) ｜ 繁體中文
 
@@ -216,7 +216,7 @@ Host access 步驟會分別列出唯讀與讀寫的勾選清單。gum 畫面以�
 做法與限制：
 
 - 使用 POSIX ACL，主機需要安裝 `acl` 套件（`setfacl`），檔案系統要支援 ACL（ext4、xfs 預設支援）。名單是空的時候不需要。
-- `data/` 本身只給這些使用者「穿過」（x）權限，不能列出內容。`tokens.json`、`tls/`、`meta/`、`uploads/`、`downloads/`、`audit/`、`cache/` 維持只有容器使用者能開。服務每次啟動時也會把這些資料夾重設為 700。
+- `data/` 本身給這些使用者「列出與穿過」（r-x）權限，所以檔案總管（例如 Windows 透過 Samba）可以點進去。裡面所有項目的名稱都看得到，但 `tokens.json`、`tls/`、`ssh/`、`meta/`、`uploads/`、`downloads/`、`audit/`、`cache/`、`java/` 維持只有容器使用者能開。服務每次啟動時也會把這些資料夾重設為 700。
 - 三個資料夾設有預設 ACL，伺服器之後產生的檔案（世界、log、新實例）也會自動套用。讀寫使用者建立的檔案，服務一樣能讀寫。
 - 每次執行 setup.sh（包含 `upgrade`）都會清掉這三個資料夾的 ACL 再依名單重建，從名單移除的使用者會立即失去權限。
 - **兩種權限都看得到明文秘密值**：`server.properties` 的 `rcon.password`、插件設定裡的資料庫密碼等。只加入信任的使用者。

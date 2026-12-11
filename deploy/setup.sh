@@ -642,8 +642,9 @@ fi # MODE=setup
 
 # ---- 4. Host access ----------------------------------------------------------
 # Host users listed here get POSIX ACL entries on data/instances, data/jars and data/backups,
-# so they can open those folders without root. data/ itself only gets traverse (x) for them:
-# they cannot list it or read tokens.json, tls/, ssh/, meta/, uploads/ or audit/.
+# so they can open those folders without root. On data/ itself they get list and traverse (r-x),
+# so file browsers (e.g. over Samba) can open it; they see the names there, but tokens.json,
+# tls/, ssh/, meta/, uploads/, audit/ and the rest stay owner-only (mode 600/700).
 
 # clean_users "a, b,,c" -> "a,b,c" (spaces and empty items removed)
 clean_users() { printf '%s' "$1" | tr -d '[:space:]' | tr -s ',' | sed 's/^,//; s/,$//'; }
@@ -863,7 +864,7 @@ SHARED_DIRS=(data/instances data/jars data/backups)
 mkdir -p "${SHARED_DIRS[@]}"
 chown -R "$SERVICE_UID:$SERVICE_UID" data
 chmod 700 data
-# Host users granted access below can traverse data/; everything except the shared folders
+# Host users granted access below can list and traverse data/; everything except the shared folders
 # must then stay closed on its own (the service also re-applies this to its folders at start).
 find data -mindepth 1 -maxdepth 1 ! -name instances ! -name jars ! -name backups   -exec chmod go-rwx {} +
 chmod 644 "$ENV_FILE"
@@ -887,11 +888,11 @@ else
   traverse=() access=("u:$SERVICE_UID:rwX") defaults=("d:u:$SERVICE_UID:rwx")
   for u in ${readers//,/ }; do
     id -u "$u" >/dev/null 2>&1 || { warn "Host user '$u' no longer exists; skipped"; continue; }
-    traverse+=("u:$u:x"); access+=("u:$u:rX"); defaults+=("d:u:$u:r-x")
+    traverse+=("u:$u:rx"); access+=("u:$u:rX"); defaults+=("d:u:$u:r-x")
   done
   for u in ${writers//,/ }; do
     id -u "$u" >/dev/null 2>&1 || { warn "Host user '$u' no longer exists; skipped"; continue; }
-    traverse+=("u:$u:x"); access+=("u:$u:rwX"); defaults+=("d:u:$u:rwx")
+    traverse+=("u:$u:rx"); access+=("u:$u:rwX"); defaults+=("d:u:$u:rwx")
   done
   join() { local IFS=,; printf '%s' "$*"; }
   # Rebuild from scratch, so users removed from the lists lose access.

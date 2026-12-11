@@ -517,6 +517,61 @@ pub fn log_lines(text: &str, hide_rcon: bool) -> Vec<LogLine> {
         .collect()
 }
 
+/// A console command sent from the window, shown inside the log.
+#[derive(Clone)]
+pub struct CmdBlock {
+    pub id: u64,
+    /// Text of the log line that was last when the command was sent (None: the log was empty).
+    pub anchor: Option<String>,
+    /// The echoed command, then its result.
+    pub lines: Vec<LogLine>,
+}
+
+/// The server log with each command block placed after its anchor line. A block whose anchor
+/// is no longer in the log tail (or was empty) is older than every line shown, so it goes on top.
+pub fn merge_log(logs: &[LogLine], blocks: &[CmdBlock]) -> Vec<LogLine> {
+    // position = number of log lines before the block
+    let mut placed: Vec<(usize, &CmdBlock)> = blocks
+        .iter()
+        .map(|b| {
+            let at = b.anchor.as_deref().and_then(|a| logs.iter().rposition(|l| l.text.as_str() == a)).map_or(0, |i| i + 1);
+            (at, b)
+        })
+        .collect();
+    placed.sort_by_key(|(at, _)| *at);
+    let mut out = Vec::with_capacity(logs.len() + placed.iter().map(|(_, b)| b.lines.len()).sum::<usize>());
+    let mut next = placed.into_iter().peekable();
+    for i in 0..=logs.len() {
+        while let Some((_, b)) = next.next_if(|(at, _)| *at == i) {
+            out.extend(b.lines.iter().cloned());
+        }
+        if let Some(l) = logs.get(i) {
+            out.push(l.clone());
+        }
+    }
+    out
+}
+
+/// How many lines dropped off the top between two versions of the log: the old last line is
+/// looked up in the new list. None when it is gone (another instance, log cleared).
+pub fn line_shift(old: &[LogLine], new: &[LogLine]) -> Option<usize> {
+    let last = old.last()?;
+    let at = new.iter().rposition(|l| l.text == last.text && l.level == last.level)?;
+    (old.len() - 1).checked_sub(at)
+}
+
+/// Move a line selection [a, b] (-1 = none) up by `shift` lines in a list of `n` lines.
+/// It is cleared when the shift is unknown or every selected line dropped off.
+pub fn shift_selection(a: i32, b: i32, shift: Option<usize>, n: i32) -> (i32, i32) {
+    match shift {
+        Some(k) if a >= 0 && b >= 0 && n > 0 => {
+            let (a, b) = (a - k as i32, b - k as i32);
+            if a.max(b) < 0 { (-1, -1) } else { (a.clamp(0, n - 1), b.clamp(0, n - 1)) }
+        }
+        _ => (-1, -1),
+    }
+}
+
 /// The verb of an action ("start", "stop", "restart") in the window's language.
 pub fn action_word(action: &str) -> &'static str {
     match action {
@@ -560,6 +615,40 @@ pub fn action_summary(action: &str, name: &str, r: Result<String, String>) -> St
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn ln(t: &str) -> LogLine {
+        LogLine { text: t.into(), level: 0 }
+    }
+    fn texts(v: &[LogLine]) -> Vec<String> {
+        v.iter().map(|l| l.text.to_string()).collect()
+    }
+
+    #[test]
+    fn command_output_goes_after_its_anchor() {
+        let logs = [ln("a"), ln("b"), ln("c")];
+        let blocks = [
+            CmdBlock { id: 1, anchor: Some("b".into()), lines: vec![ln("> list"), ln("0 players")] },
+            CmdBlock { id: 2, anchor: Some("gone".into()), lines: vec![ln("> old")] },
+            CmdBlock { id: 3, anchor: Some("c".into()), lines: vec![ln("> tps")] },
+            CmdBlock { id: 4, anchor: Some("c".into()), lines: vec![ln("> next")] },
+        ];
+        assert_eq!(texts(&merge_log(&logs, &blocks)), ["> old", "a", "b", "> list", "0 players", "c", "> tps", "> next"]);
+        assert_eq!(texts(&merge_log(&[], &blocks[..1])), ["> list", "0 players"]);
+    }
+
+    #[test]
+    fn selection_follows_lines_dropping_off() {
+        let old = [ln("a"), ln("b"), ln("c")];
+        assert_eq!(line_shift(&old, &[ln("b"), ln("c"), ln("d")]), Some(1));
+        assert_eq!(line_shift(&old, &[ln("a"), ln("b"), ln("c"), ln("d")]), Some(0));
+        assert_eq!(line_shift(&old, &[ln("x")]), None);
+        assert_eq!(line_shift(&[], &old), None);
+        assert_eq!(shift_selection(1, 2, Some(1), 3), (0, 1));
+        assert_eq!(shift_selection(2, 0, Some(1), 3), (1, 0));
+        assert_eq!(shift_selection(0, 0, Some(1), 3), (-1, -1));
+        assert_eq!(shift_selection(1, 2, None, 3), (-1, -1));
+        assert_eq!(shift_selection(-1, -1, Some(0), 3), (-1, -1));
+    }
 
     #[test]
     fn plugin_rows_count_backups() {

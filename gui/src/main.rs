@@ -34,6 +34,7 @@ slint::include_modules!();
 const POLL: Duration = Duration::from_secs(3);
 const HISTORY: usize = 120;
 const LOG_LINES: usize = 300;
+/// Command result lines kept per instance.
 const TRANSCRIPT_MAX: usize = 500;
 
 pub struct ConnectReq {
@@ -103,7 +104,8 @@ pub enum Cmd {
 enum Event {
     Connected(u64, String, Box<Result<Client, ConnectError>>),
     ActionDone(String),
-    ConsoleDone(String, Result<String, String>),
+    /// Instance, command id, result.
+    ConsoleDone(String, u64, Result<String, String>),
     Tokens(Result<Value, String>),
     TokenCreated(String, Result<Value, String>),
     TokenRevoked(String, Result<String, String>),
@@ -241,7 +243,12 @@ struct State {
     hist: HashMap<String, Hist>,
     logs: Vec<LogLine>,
     log_serial: i32,
-    transcripts: HashMap<String, Vec<LogLine>>,
+    /// Console commands sent per instance, shown inside the log.
+    transcripts: HashMap<String, Vec<view::CmdBlock>>,
+    next_cmd: u64,
+    /// The merged log last sent to the window, to keep the line selection on the same lines.
+    shown: Vec<LogLine>,
+    shown_serial: i32,
     action_running: bool,
     message: String,
     show_rcon: bool,
@@ -307,6 +314,16 @@ fn main() -> anyhow::Result<()> {
     ui.on_action(move |a| {
         let name = w.unwrap().get_selected().to_string();
         let _ = t.send(Cmd::Action(name, a.to_string()));
+    });
+    let w = ui.as_weak();
+    ui.on_log_text(move |a, b| {
+        let lines = w.unwrap().get_log_lines();
+        (a.max(0)..=b)
+            .filter_map(|i| lines.row_data(i as usize))
+            .map(|l| l.text.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into()
     });
     let (t, w) = (tx.clone(), ui.as_weak());
     ui.on_send_command(move |c| {
@@ -682,15 +699,24 @@ fn handle_cmd(st: &mut State, cmd: Cmd, ev: &mpsc::UnboundedSender<Event>) {
             if command.is_empty() {
                 return;
             }
-            add_transcript(st, &name, vec![LogLine { text: format!("> {command}").into(), level: 3 }]);
+            st.next_cmd += 1;
+            let id = st.next_cmd;
+            // Placed after the log line that was last when the command was sent.
+            let anchor = if st.selected.as_deref() == Some(name.as_str()) { st.logs.last().map(|l| l.text.to_string()) } else { None };
+            let echo = LogLine { text: format!("> {command}").into(), level: 3 };
+            let blocks = st.transcripts.entry(name.clone()).or_default();
+            blocks.push(view::CmdBlock { id, anchor, lines: vec![echo] });
+            trim_transcript(blocks);
+            st.log_serial += 1;
             let ev = ev.clone();
             tokio::spawn(async move {
                 let r = h.call("console_command", json!({"name": name, "command": command})).await;
-                let _ = ev.send(Event::ConsoleDone(name, r));
+                let _ = ev.send(Event::ConsoleDone(name, id, r));
             });
         }
         Cmd::ClearTranscript(name) => {
             st.transcripts.remove(&name);
+            st.log_serial += 1;
         }
         Cmd::HideRcon(hide) => {
             st.show_rcon = !hide;
@@ -882,13 +908,18 @@ fn handle_event(st: &mut State, ev: Event, tx: &mpsc::UnboundedSender<Event>) {
             st.action_running = false;
             st.message = msg;
         }
-        Event::ConsoleDone(name, r) => {
+        Event::ConsoleDone(name, id, r) => {
             let (text, level) = match r {
                 Ok(t) => (t, 0),
                 Err(e) => (e, 2),
             };
-            let lines = text.lines().map(|l| LogLine { text: l.into(), level }).collect();
-            add_transcript(st, &name, lines);
+            if let Some(blocks) = st.transcripts.get_mut(&name) {
+                if let Some(b) = blocks.iter_mut().find(|b| b.id == id) {
+                    b.lines.extend(text.lines().map(|l| LogLine { text: l.into(), level }));
+                }
+                trim_transcript(blocks);
+                st.log_serial += 1;
+            }
         }
         Event::Tokens(r) => {
             st.tokens.busy = false;
@@ -1112,11 +1143,11 @@ fn token_message(st: &mut State, text: String, error: bool) {
     st.tokens.error = error;
 }
 
-fn add_transcript(st: &mut State, name: &str, lines: Vec<LogLine>) {
-    let t = st.transcripts.entry(name.to_string()).or_default();
-    t.extend(lines);
-    if t.len() > TRANSCRIPT_MAX {
-        t.drain(..t.len() - TRANSCRIPT_MAX);
+/// Drop the oldest commands once their lines pass `TRANSCRIPT_MAX` (the newest is always kept).
+fn trim_transcript(blocks: &mut Vec<view::CmdBlock>) {
+    let mut total: usize = blocks.iter().map(|b| b.lines.len()).sum();
+    while total > TRANSCRIPT_MAX && blocks.len() > 1 {
+        total -= blocks.remove(0).lines.len();
     }
 }
 
@@ -1239,8 +1270,18 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>) {
         .map(|d| view::charts(d, st.hist.get(&sel), view::stats_of(&st.stats, &sel)))
         .unwrap_or_default();
     let status = detail.as_ref().and_then(|d| d["status"].as_str()).unwrap_or("").to_string();
-    let logs = st.logs.clone();
-    let transcript = st.transcripts.get(&sel).cloned().unwrap_or_default();
+    // Merged again only when something changed; `shift` = lines that dropped off the top
+    // (None: unrelated to before, e.g. another instance), to move the selection with the text.
+    let merged = if st.shown_serial == st.log_serial {
+        None
+    } else {
+        let blocks = st.transcripts.get(&sel).map(Vec::as_slice).unwrap_or_default();
+        let new = view::merge_log(&st.logs, blocks);
+        let shift = view::line_shift(&st.shown, &new);
+        st.shown = new.clone();
+        st.shown_serial = st.log_serial;
+        Some((new, shift))
+    };
     let (serial, running, message) = (st.log_serial, st.action_running, st.message.clone());
     let (conn_state, conn_text) = (st.conn.state(), st.conn.text());
     let token_rows = st.tokens.rows.take();
@@ -1316,13 +1357,12 @@ fn push_ui(st: &mut State, ui: &Weak<AppWindow>) {
         ui.set_charts(model(charts));
         // Replace the lines only when they changed: a new model lays the list out again,
         // which moves it while the user is scrolling.
-        if ui.get_log_serial() != serial {
-            ui.set_log_lines(model(logs));
-        }
-        let shown = ui.get_transcript();
-        let last = shown.row_count().checked_sub(1).and_then(|i| shown.row_data(i)).map(|l| l.text);
-        if shown.row_count() != transcript.len() || last != transcript.last().map(|l| l.text.clone()) {
-            ui.set_transcript(model(transcript));
+        if let Some((lines, shift)) = merged {
+            let n = lines.len() as i32;
+            ui.set_log_lines(model(lines));
+            let (a, b) = view::shift_selection(ui.get_log_sel_a(), ui.get_log_sel_b(), shift, n);
+            ui.set_log_sel_a(a);
+            ui.set_log_sel_b(b);
         }
         ui.set_action_running(running);
         ui.set_message(message.into());

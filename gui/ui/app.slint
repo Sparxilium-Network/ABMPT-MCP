@@ -87,12 +87,25 @@ export struct Chart {
 
 // Lines with colors; keeps the end in view while `follow` is set and the user has not
 // scrolled up. Scrolling back to the end follows again.
+// Whole lines can be selected: press and drag across lines, Shift+click extends, Ctrl+A selects
+// all, Ctrl+C or the context menu copies, Esc clears. `sel-a` / `sel-b` are line indexes
+// (-1 = none); the app shifts them when old lines drop off the top.
 component LogView inherits Rectangle {
     in property <[LogLine]> lines;
     in property <int> serial;
     in property <bool> follow: true;
+    in-out property <int> sel-a: -1;
+    in-out property <int> sel-b: -1;
+    // text of lines [from, to], joined with line breaks
+    pure callback text-of(int, int) -> string;
+    out property <bool> has-selection: root.lo >= 0;
+    property <int> lo: min(root.sel-a, root.sel-b);
+    property <int> hi: max(root.sel-a, root.sel-b);
     // false after the user scrolled away from the end
     property <bool> pinned: true;
+    property <bool> dragging;
+    // pointer position while dragging, in list content coordinates
+    property <length> drag-y: -1px;
     function at-end() -> bool {
         return lv.content-y <= lv.visible-height - lv.content-height + 4px;
     }
@@ -101,31 +114,136 @@ component LogView inherits Rectangle {
             lv.content-y = min(0px, lv.visible-height - lv.content-height);
         }
     }
+    public function copy() {
+        if (root.lo >= 0 && root.hi < root.lines.length) {
+            clip.text = root.text-of(root.lo, root.hi);
+            clip.select-all();
+            clip.copy();
+            clip.text = "";
+        }
+    }
+    public function select-all() {
+        if (root.lines.length > 0) {
+            root.sel-a = 0;
+            root.sel-b = root.lines.length - 1;
+        }
+    }
+    public function clear-selection() {
+        root.sel-a = -1;
+        root.sel-b = -1;
+    }
     changed serial => { root.to-end(); }
     changed follow => {
         root.pinned = true;
         root.to-end();
     }
-    HorizontalLayout {
-        lv := ListView {
-            vertical-scrollbar-policy: always-off;
-            scrolled => { root.pinned = root.at-end(); }
-            // The new height is known only after the lines are laid out.
-            changed content-height => { root.to-end(); }
-            changed visible-height => { root.to-end(); }
-            for l in root.lines: Text {
-                text: l.text;
-                color: LogColors.of(l.level);
-                font-family: "Consolas";
-                font-size: 12px;
-                wrap: word-wrap;
+    // Only used to put text on the clipboard.
+    clip := TextInput {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        opacity: 0;
+        read-only: true;
+    }
+    menu := ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: T.get("console.copy");
+                enabled: root.has-selection;
+                activated => { root.copy(); }
+            }
+            MenuItem {
+                title: T.get("console.select_all");
+                activated => { root.select-all(); }
             }
         }
-        SideScrollBar {
-            content-height: lv.content-height;
-            visible-height: lv.visible-height;
-            value <=> lv.content-y;
-            scrolled => { root.pinned = root.at-end(); }
+        keys := FocusScope {
+            key-pressed(e) => {
+                if (e.modifiers.control && (e.text == "c" || e.text == "C" || e.text == "\u{3}")) {
+                    root.copy();
+                    return accept;
+                }
+                if (e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}")) {
+                    root.select-all();
+                    return accept;
+                }
+                if (e.text == Key.Escape && root.has-selection) {
+                    root.clear-selection();
+                    return accept;
+                }
+                return reject;
+            }
+            HorizontalLayout {
+                lv := ListView {
+                    vertical-scrollbar-policy: always-off;
+                    // A mouse drag selects lines instead of panning; the wheel still scrolls.
+                    mouse-drag-pan-enabled: false;
+                    scrolled => { root.pinned = root.at-end(); }
+                    // The new height is known only after the lines are laid out.
+                    changed content-height => { root.to-end(); }
+                    changed visible-height => { root.to-end(); }
+                    for l[i] in root.lines: row := Rectangle {
+                        property <bool> under-drag: root.dragging && root.drag-y >= self.y && root.drag-y < self.y + self.height;
+                        changed under-drag => {
+                            if (self.under-drag) {
+                                root.sel-b = i;
+                            }
+                        }
+                        background: root.lo >= 0 && i >= root.lo && i <= root.hi ? Palette.selection-background.transparentize(0.55) : transparent;
+                        HorizontalLayout {
+                            Text {
+                                text: l.text;
+                                color: LogColors.of(l.level);
+                                font-family: "Consolas";
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        TouchArea {
+                            mouse-cursor: text;
+                            pointer-event(e) => {
+                                if (e.button != PointerEventButton.left) {
+                                    return;
+                                }
+                                if (e.kind == PointerEventKind.down) {
+                                    keys.focus();
+                                    if (e.modifiers.shift && root.sel-a >= 0) {
+                                        root.sel-b = i;
+                                    } else {
+                                        root.sel-a = i;
+                                        root.sel-b = i;
+                                    }
+                                    root.drag-y = row.y + self.mouse-y;
+                                    root.dragging = true;
+                                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                    root.dragging = false;
+                                }
+                            }
+                            moved => {
+                                if (!self.pressed) {
+                                    root.dragging = false;
+                                    return;
+                                }
+                                root.drag-y = row.y + self.mouse-y;
+                                // Dragging past the top or bottom edge scrolls.
+                                if (root.drag-y + lv.content-y < 0px) {
+                                    lv.content-y = min(0px, lv.content-y + 12px);
+                                } else if (root.drag-y + lv.content-y > lv.visible-height) {
+                                    lv.content-y = max(min(0px, lv.visible-height - lv.content-height), lv.content-y - 12px);
+                                }
+                                root.pinned = root.at-end();
+                            }
+                        }
+                    }
+                }
+                SideScrollBar {
+                    content-height: lv.content-height;
+                    visible-height: lv.visible-height;
+                    value <=> lv.content-y;
+                    scrolled => { root.pinned = root.at-end(); }
+                }
+            }
         }
     }
 }
@@ -241,8 +359,11 @@ export component AppWindow inherits Window {
     in property <color> d-status-color;
     in property <[Fact]> facts;
     in property <[Chart]> charts;
+    // server log with the console command results placed where they were sent
     in property <[LogLine]> log-lines;
-    in property <[LogLine]> transcript;
+    in-out property <int> log-sel-a: -1;
+    in-out property <int> log-sel-b: -1;
+    pure callback log-text(int, int) -> string;
     // server (Paper/Folia) or velocity
     in property <string> d-kind;
     in property <[PluginRow]> plugins;
@@ -513,11 +634,14 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             spacing: 4px;
                             padding-top: 4px;
-                            LogView {
-                                vertical-stretch: 3;
+                            log := LogView {
+                                vertical-stretch: 1;
                                 lines: root.log-lines;
                                 serial: root.log-serial;
                                 follow: root.follow-log;
+                                sel-a <=> root.log-sel-a;
+                                sel-b <=> root.log-sel-b;
+                                text-of(a, b) => { return root.log-text(a, b); }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
@@ -528,18 +652,14 @@ export component AppWindow inherits Window {
                                     toggled => { root.hide-rcon-changed(self.checked); }
                                 }
                                 Rectangle { horizontal-stretch: 1; }
-                                Text { text: T.get("console.results"); vertical-alignment: center; }
-                                Button { text: T.get("console.clear"); clicked => { root.clear-transcript(); } }
-                            }
-                            Rectangle {
-                                vertical-stretch: 1;
-                                min-height: 90px;
-                                border-width: 1px;
-                                border-color: Palette.border;
-                                LogView {
-                                    lines: root.transcript;
-                                    serial: root.transcript.length;
+                                Text {
+                                    text: T.get("console.select_hint");
+                                    color: Palette.foreground.transparentize(0.4);
+                                    font-size: 11px;
+                                    vertical-alignment: center;
                                 }
+                                Button { text: T.get("console.copy"); enabled: log.has-selection; clicked => { log.copy(); } }
+                                Button { text: T.get("console.clear"); clicked => { root.clear-transcript(); } }
                             }
                             HorizontalLayout {
                                 spacing: 6px;

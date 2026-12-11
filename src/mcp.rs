@@ -82,6 +82,39 @@ pub struct CreateArg {
     /// is Velocity). The backend lives in the proxy's servers/ folder, listens on 127.0.0.1 only
     /// and uses modern forwarding. Omit for a standalone server or for the proxy itself.
     pub proxy: Option<String>,
+    /// Java feature version: 8, 11, 17, 21 or 25 (see server_info). Omit or "auto" to pick the
+    /// one the core's Minecraft version needs (1.12 and older 8, 1.13-1.16 11, 1.17-1.20.4 17,
+    /// 1.20.5-1.21.x 21, 26.x 25). A missing runtime is downloaded from Adoptium first
+    /// (Eclipse Temurin JRE, SHA-256 and GPG signature checked).
+    pub java: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectArg {
+    /// "paper", "folia" or "velocity".
+    pub project: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CoreDownloadArg {
+    /// "paper", "folia" or "velocity".
+    pub project: String,
+    /// Version id as listed by core_jar_versions, e.g. "1.16.5", "26.3". Omit for the newest
+    /// version that has a STABLE build.
+    pub version: Option<String>,
+    /// Build number. Omit for the newest STABLE build of the version.
+    pub build: Option<u32>,
+    /// Also accept ALPHA/BETA builds. PaperMC strongly advises against unstable builds; only
+    /// set this when the user asks for one. Default false.
+    pub allow_unstable: Option<bool>,
+    /// Core jar name to store it as. Default "<project>-<version>-<build>", e.g. "paper-1-16-5-794".
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct JavaArg {
+    /// Java feature version: 8, 11, 17, 21 or 25.
+    pub version: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -100,6 +133,9 @@ pub struct UpdateArg {
     pub autostart: Option<bool>,
     /// New core jar name (instance must be stopped).
     pub core_jar: Option<String>,
+    /// New Java feature version (8, 11, 17, 21, 25) or "auto" for the one the core jar needs;
+    /// downloaded from Adoptium when missing (instance must be stopped).
+    pub java: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -329,7 +365,8 @@ impl AbmptMcp {
         self.run(&parts, "server_info", None, json!({}), async |_| {
             js(&json!({
                 "game_ports": format!("{}-{}", c.game_port_min, c.game_port_max),
-                "java_runtimes": c.javas.keys().collect::<Vec<_>>(),
+                "java_runtimes": self.mgr.java.installed(),
+                "java_downloadable": self.mgr.java.labels(),
                 "default_java": c.default_java,
                 "boot_timeout_secs": c.boot_timeout.as_secs(),
                 "stop_timeout_secs": c.stop_timeout.as_secs(),
@@ -361,6 +398,46 @@ impl AbmptMcp {
             async |agent| {
                 let (up, path) = self.mgr.uploads.get(&a.upload_id)?;
                 js(&self.mgr.jars.import(&a.name, &path, &up, &agent)?)
+            },
+        )
+        .await
+    }
+
+    #[tool(description = "List the Paper, Folia or Velocity versions PaperMC offers for core_jar_download, newest first: support status, minimum Java, pre-release flag and number of builds.")]
+    async fn core_jar_versions(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<ProjectArg>,
+    ) -> Result<String, String> {
+        self.run(&parts, "core_jar_versions", None, json!({"project": a.project}), async |_| {
+            js(&self.mgr.fill.versions(a.project.trim()).await?)
+        })
+        .await
+    }
+
+    #[tool(description = "Download a Paper, Folia or Velocity jar from PaperMC (fill.papermc.io) and store it as a core jar, instead of uploading one. Takes the newest STABLE build unless a build is given; size and SHA-256 are checked. Returns the stored core jar and the Java version instance_create will pick for it.")]
+    async fn core_jar_download(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<CoreDownloadArg>,
+    ) -> Result<String, String> {
+        self.run(
+            &parts,
+            "core_jar_download",
+            None,
+            json!({"project": a.project, "version": a.version, "build": a.build, "allow_unstable": a.allow_unstable, "name": a.name}),
+            async |agent| {
+                js(&self
+                    .mgr
+                    .download_core(
+                        a.project.trim(),
+                        a.version.as_deref().map(str::trim).filter(|v| !v.is_empty()),
+                        a.build,
+                        a.allow_unstable.unwrap_or(false),
+                        a.name.as_deref(),
+                        &agent,
+                    )
+                    .await?)
             },
         )
         .await
@@ -424,7 +501,7 @@ impl AbmptMcp {
             &parts,
             "instance_create",
             Some(&a.name),
-            json!({"core_jar": a.core_jar, "memory": a.memory, "autostart": a.autostart, "default_plugins": a.default_plugins, "proxy": a.proxy}),
+            json!({"core_jar": a.core_jar, "memory": a.memory, "autostart": a.autostart, "default_plugins": a.default_plugins, "proxy": a.proxy, "java": a.java}),
             async |agent| {
                 let s = self
                     .mgr
@@ -436,6 +513,7 @@ impl AbmptMcp {
                         a.autostart.unwrap_or(false),
                         a.default_plugins.as_deref(),
                         a.proxy.as_deref(),
+                        a.java.as_deref(),
                     )
                     .await?;
                 js(&s)
@@ -456,24 +534,38 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Change memory, autostart or core jar. Memory and core jar require the instance to be stopped; changes apply on next start.")]
+    #[tool(description = "Change memory, autostart, core jar or Java version. Memory, core jar and Java require the instance to be stopped; changes apply on next start. A Java version not yet installed is downloaded from Adoptium first.")]
     async fn instance_update(
         &self,
         Extension(parts): Extension<Parts>,
         Parameters(a): Parameters<UpdateArg>,
     ) -> Result<String, String> {
-        self.run_locked(
+        self.run(
             &parts,
             "instance_update",
-            &a.name,
-            json!({"memory": a.memory, "autostart": a.autostart, "core_jar": a.core_jar}),
-            async |inst| {
+            Some(&a.name),
+            json!({"memory": a.memory, "autostart": a.autostart, "core_jar": a.core_jar, "java": a.java}),
+            async |agent| {
+                let inst = self.mgr.get(&a.name)?;
+                let _guard = inst.acquire(&agent, "instance_update")?;
                 js(&self
                     .mgr
-                    .update(&inst, a.memory.as_deref(), a.autostart, a.core_jar.as_deref())
+                    .update(&inst, a.memory.as_deref(), a.autostart, a.core_jar.as_deref(), a.java.as_deref(), &agent)
                     .await?)
             },
         )
+        .await
+    }
+
+    #[tool(description = "Download a Java runtime (Eclipse Temurin JRE 8, 11, 17, 21 or 25) from Adoptium so instances can use it. Checks the size, SHA-256 and the GPG signature of Adoptium's signing key before unpacking. instance_create / instance_update do this on their own when needed; nothing happens if the version is already there.")]
+    async fn java_install(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<JavaArg>,
+    ) -> Result<String, String> {
+        self.run(&parts, "java_install", None, json!({"version": a.version}), async |agent| {
+            js(&self.mgr.java.ensure(a.version.trim(), &agent).await?)
+        })
         .await
     }
 
@@ -794,7 +886,7 @@ variable; never print it."
     )
 }
 
-pub const WORKFLOW_HELP: &str = "1) upload Paper jar + core_jar_import  2) instance_create (installs FreedomChat + LuckPerms from Modrinth by default)  \
+pub const WORKFLOW_HELP: &str = "1) core_jar_download (or upload a jar + core_jar_import)  2) instance_create (picks the Java the core's version needs and downloads it if missing; installs FreedomChat + LuckPerms from Modrinth by default)  \
 3) upload plugins + plugin_deploy  4) instance_initialize  5) properties_set / file_read / file_edit configs  \
 6) instance_start  7) console_command / logs_tail / plugin_deploy(restart=true) / plugin_rollback  \
 8) world_reset (instance stopped) for a fresh world  9) instance_delete when the user asks.  Velocity network: import a Velocity jar, instance_create the proxy, then instance_create each backend with proxy=<proxy>; start the backends, then the proxy; players join on the proxy game port.";

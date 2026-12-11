@@ -116,7 +116,7 @@ fn safe_filename(name: &str) -> Result<String> {
 impl Modrinth {
     pub fn new(cache: PathBuf) -> Result<Self> {
         let http = reqwest::Client::builder()
-            .user_agent(concat!("ABMPT-MCP/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::util::USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
             .https_only(true)

@@ -168,8 +168,31 @@ pub fn server_jar_info(path: &Path) -> Option<ServerJar> {
         e.take(64 * 1024).read_to_string(&mut s).ok()?;
         return parse_versions_list(&s);
     }
+    let mut props = String::new();
+    let old_paperclip = zip
+        .by_name("patch.properties")
+        .ok()
+        .and_then(|e| e.take(64 * 1024).read_to_string(&mut props).ok())
+        .is_some();
     zip.by_name("META-INF/MANIFEST.MF").ok()?.take(64 * 1024).read_to_string(&mut s).ok()?;
+    if old_paperclip {
+        return parse_old_paperclip(&s, &props);
+    }
     parse_velocity_manifest(&s)
+}
+
+/// Paperclip before 1.17 (e.g. Paper 1.16.5) has no versions.list: the Minecraft version is
+/// in patch.properties and the main class is Paperclip's.
+fn parse_old_paperclip(manifest: &str, props: &str) -> Option<ServerJar> {
+    let main = manifest.lines().find_map(|l| l.strip_prefix("Main-Class:")).map(str::trim)?;
+    if main != "io.papermc.paperclip.Paperclip" {
+        return None;
+    }
+    let version = props.lines().find_map(|l| l.trim().strip_prefix("version=")).map(str::trim)?;
+    if version.is_empty() || !version.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) {
+        return None;
+    }
+    Some(ServerJar { loader: "paper".into(), game_version: version.to_string() })
 }
 
 /// The default `velocity.toml` bundled in a Velocity jar. Written before the first boot so
@@ -230,6 +253,16 @@ pub mod testutil {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_old_paperclip() {
+        let m = "Manifest-Version: 1.0\nMain-Class: io.papermc.paperclip.Paperclip\n";
+        let p = "#comment\npatch=paperMC.patch\nversion=1.16.5\n";
+        let j = parse_old_paperclip(m, p).unwrap();
+        assert_eq!((j.loader.as_str(), j.game_version.as_str()), ("paper", "1.16.5"));
+        assert!(parse_old_paperclip("Main-Class: a.B\n", p).is_none());
+        assert!(parse_old_paperclip(m, "patch=x\n").is_none());
+    }
 
     #[test]
     fn reads_plugin_yml() {

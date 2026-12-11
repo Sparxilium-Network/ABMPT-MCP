@@ -89,6 +89,11 @@ pub fn truncate_head(s: &str, max: usize) -> String {
     format!("{}\n…(truncated at {max} bytes)", &s[..end])
 }
 
+/// User-Agent for outgoing requests (Adoptium, PaperMC, Modrinth): PaperMC requires a
+/// name and a contact URL.
+pub const USER_AGENT: &str =
+    concat!("ABMPT-MCP/", env!("CARGO_PKG_VERSION"), " (https://github.com/Sparxilium-Network/ABMPT-MCP)");
+
 pub fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }

@@ -1,8 +1,8 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`b3314fa`
+> 最後修改：2026-12-11 ｜ 基於 commit：`f44f3bd`
 
-服務在 `https://<主機>:3301/mcp`（純 HTTP 模式為 `http://`）提供以下 27 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
+服務在 `https://<主機>:3301/mcp`（純 HTTP 模式為 `http://`）提供以下 30 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
 相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。桌面 GUI 透過 SSH 呼叫同一組工具，另外多了 token 管理工具（見[最後一節](#token-管理只限桌面-gui)），見 [GUI.md](GUI.md)。
 
@@ -10,8 +10,8 @@
 
 以「AI 寫好插件，在真實伺服器上測試」為例：
 
-1. `PUT /upload` 上傳 Paper／Folia jar，再用 `core_jar_import` 存成伺服器核心（只需做一次）。
-2. `instance_create` 建立實例，預設會從 Modrinth 安裝 FreedomChat 與 LuckPerms。
+1. `core_jar_download` 從 PaperMC 下載 Paper／Folia jar 存成伺服器核心（只需做一次）；也可以 `PUT /upload` 上傳後用 `core_jar_import`。
+2. `instance_create` 建立實例，自動選用該版本需要的 Java（沒有就先從 Adoptium 下載），預設會從 Modrinth 安裝 FreedomChat 與 LuckPerms。
 3. `PUT /upload` 上傳插件 jar，再用 `plugin_deploy` 部署。
 4. `instance_initialize` 開機一次，讓伺服器和插件產生設定檔。
 5. `properties_set` 調整 `server.properties`，`file_read`／`file_edit` 調整其他設定檔。
@@ -63,15 +63,34 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 
 | 工具 | 說明 |
 |---|---|
-| `server_info` | 服務概況：遊戲埠範圍、可用的 Java 版本、逾時設定、上傳上限、上傳方式與建議流程。不確定怎麼用時先呼叫這個。 |
+| `server_info` | 服務概況：遊戲埠範圍、已安裝的 Java 版本（`java_runtimes`）與可下載的版本（`java_downloadable`）、逾時設定、上傳上限、上傳方式與建議流程。不確定怎麼用時先呼叫這個。 |
+| `java_install` | `version` | 從 Adoptium 下載 Java 執行環境（Eclipse Temurin JRE 8、11、17、21、25），見下方 [Java 版本](#java-版本)。已經有了就不做任何事。`instance_create`／`instance_update` 需要時也會自己下載。 |
 
 ## 伺服器核心 jar
 
 | 工具 | 參數 | 說明 |
 |---|---|---|
 | `core_jar_list` | — | 列出已儲存的 Paper／Folia／Velocity 核心 jar。 |
+| `core_jar_versions` | `project` | 列出 PaperMC 提供的版本（`paper`、`folia`、`velocity`），新的在前：支援狀態、最低 Java、是否為預覽版、build 數。 |
+| `core_jar_download` | `project`、`version`、`build`、`allow_unstable`、`name`（除 `project` 外皆選填） | 從 PaperMC 下載並存成核心 jar，不必上傳。見下方說明。 |
 | `core_jar_import` | `upload_id`、`name` | 把上傳的 jar 存成指定名稱的核心，例如 `paper-1.21.10-120`。名稱已存在時會被拒絕。 |
 | `core_jar_delete` | `name` | 刪除核心 jar。仍有實例使用時會被拒絕，並列出使用中的實例。 |
+
+### 從 PaperMC 下載（`core_jar_download`）
+
+- 來源是 PaperMC 的下載服務 Fill（`fill.papermc.io` API v3，檔案在 `fill-data.papermc.io`），下載後核對大小與 SHA-256，再確認 jar 真的是所要求的 Paper／Folia／Velocity。
+- **預設只取 STABLE build**：不填 `build` 時取該版本最新的 STABLE build；不填 `version` 時取最新一個有 STABLE build 的版本。PaperMC 強烈不建議使用不穩定版，只有使用者明確要求時才設 `allow_unstable=true`（例如目前 Paper 26.4 只有 ALPHA）。
+- 名稱預設為 `<project>-<版本>-<build>`，例如 `paper-1-16-5-794`。同名且內容相同時直接回報已存在；同名但內容不同會被拒絕。
+- 回傳的 `java` 是 `instance_create` 會為這個核心自動選用的 Java 版本。
+- 大小上限同上傳（預設 512 MB）。舊版本（PaperMC 標示 `UNSUPPORTED`）也能下載，但不再有安全修補。
+
+### Java 版本
+
+- 映像內建 Java 25。8、11、17、21 第一次需要時從 Adoptium（Eclipse Temurin JRE）下載，存在 `data/java/<版本>/`，之後重複使用。
+- 下載後先核對大小與 SHA-256，再用內建的 Adoptium 簽章公鑰（指紋 `3B04 D753 C905 0D9A 5D34 3F39 843C 48A5 65F8 F04B`）驗證 GPG 簽章，通過才解壓。只接受 `github.com/adoptium/` 的下載網址。
+- `instance_create` 的 `java` 不填（或填 `auto`）時，依核心的 Minecraft 版本選擇：1.12 以前 8、1.13–1.16 11、1.17–1.20.4 17、1.20.5–1.21.x 21、26.x 25；Velocity 與讀不出版本的核心用預設的 25。
+- 已存在的實例可以用 `instance_update` 的 `java` 換版本（例如把 1.16.5 的實例改成 `11`），實例必須停止。
+- 下載只在呼叫工具時發生，服務不會自己在背景下載或更新。要換到較新的修補版，目前要刪除 `data/java/<版本>/` 後重新安裝。
 
 ## 實例生命週期
 
@@ -80,9 +99,9 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261
 | `instance_list` | — | 列出所有實例：類型（`kind`：`server` 是 Paper／Folia、`velocity` 是代理）、所屬代理（`proxy`，後端才有）或後端清單（`backends`，代理才有）、狀態、核心、遊戲埠、記憶體、是否自動啟動、線上玩家、已安裝的插件。 |
 | `instance_get` | `name` | 顯示單一實例，欄位同上。 |
 | `instance_stats` | — | 資源用量：主機的 CPU 數、負載、記憶體，以及每個實例 java 行程的 CPU（自上次呼叫以來，100% 為一個核心；開機後第一次為開機以來的平均）、常駐記憶體、執行緒數、執行時間；執行中的伺服器另有 TPS（以主控台 `tps` 取得）：Paper 為 `tps`（1／5／15 分鐘平均），Folia 為 `region_tps`（各區域 TPS 的最低／中位數／最高），Velocity 沒有。玩家數與 TPS 的 RCON 結果會保留 10 秒。 |
-| `instance_create` | `name`、`core_jar`、`memory`、`autostart`（選填，預設 false）、`default_plugins`（選填）、`proxy`（選填） | 建立實例，不會開機。核心 jar 決定類型：Paper／Folia 伺服器或 Velocity 代理。`proxy` 指定要建立在哪個代理後面，見 [Velocity 群組](#velocity-群組)。遊戲埠自動分配。預設會安裝插件並寫入預設設定，見下方說明。EULA 依安裝時操作者的同意自動接受。`memory` 例如 `2G`、`1536M`，最少 512M。 |
+| `instance_create` | `name`、`core_jar`、`memory`、`autostart`（選填，預設 false）、`default_plugins`（選填）、`proxy`（選填）、`java`（選填） | 建立實例，不會開機。`java` 見 [Java 版本](#java-版本)，需要下載時先下載再建立，下載失敗就不建立。核心 jar 決定類型：Paper／Folia 伺服器或 Velocity 代理。`proxy` 指定要建立在哪個代理後面，見 [Velocity 群組](#velocity-群組)。遊戲埠自動分配。預設會安裝插件並寫入預設設定，見下方說明。EULA 依安裝時操作者的同意自動接受。`memory` 例如 `2G`、`1536M`，最少 512M。 |
 | `instance_initialize` 🔒 | `name` | 開機一次再正常關機，讓伺服器與所有插件產生設定檔。期間綁定在 127.0.0.1，玩家連不進來。回傳產生的檔案與開機錯誤。部署新插件後可以再執行。實例必須是停止狀態。 |
-| `instance_update` 🔒 | `name`、`memory`、`autostart`、`core_jar`（皆選填） | 修改設定。`memory` 與 `core_jar` 需要實例停止，下次開機生效。 |
+| `instance_update` 🔒 | `name`、`memory`、`autostart`、`core_jar`、`java`（皆選填） | 修改設定。`memory`、`core_jar`、`java` 需要實例停止，下次開機生效。`java` 可填 `auto`，依目前的核心重新選擇。 |
 | `instance_start` 🔒 | `name` | 開機並等待完成，回傳成功與否和開機期間的錯誤。 |
 | `instance_stop` 🔒 | `name` | 正常關機（會存檔），逾時才強制結束。 |
 | `instance_restart` 🔒 | `name` | 正常關機後再開機，回傳兩個階段的結果。 |
@@ -130,7 +149,7 @@ instances/
 
 步驟：
 
-1. 上傳 Velocity jar，`core_jar_import` 存成核心，例如 `velocity-431`。
+1. `core_jar_download`（`project=velocity`）下載 Velocity，或上傳後 `core_jar_import`，例如存成 `velocity-431`。
 2. `instance_create` 建立代理：`{"name": "velocity-1", "core_jar": "velocity-431", "memory": "512M"}`。
 3. `instance_create` 建立後端，加上 `proxy`：`{"name": "velocity-1-server0", "core_jar": "folia-263", "memory": "2G", "proxy": "velocity-1"}`。
 4. 各自 `instance_initialize`、`instance_start`，**先開後端，再開代理**。開關機都是個別操作，沒有群組指令。

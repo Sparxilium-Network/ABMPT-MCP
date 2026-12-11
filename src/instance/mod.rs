@@ -29,6 +29,8 @@ use process::{ProcHandle, SpawnSpec};
 use crate::{
     config::{Config, DataPaths},
     jarinfo,
+    fill::{self, Fill},
+    java::{self as javas, Javas},
     modrinth::{DefaultPluginResult, Modrinth, default_plugins_for},
     props,
     redact::Redactor,
@@ -265,6 +267,17 @@ pub const DEFAULT_PROPS: &[(&str, &str)] = &[
 ];
 
 #[derive(Debug, Serialize)]
+pub struct CoreDownloadReport {
+    pub core_jar: crate::store::CoreJar,
+    pub build: fill::Build,
+    /// The same file was already stored under this name.
+    pub already_present: bool,
+    /// Java feature version instance_create will pick for this core ("auto").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub java: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct CreateReport {
     #[serde(flatten)]
     pub instance: InstanceSummary,
@@ -280,6 +293,10 @@ pub struct Manager {
     pub downloads: Downloads,
     pub redactor: Redactor,
     modrinth: Modrinth,
+    /// Java runtimes: built in, or downloaded from Adoptium on first use.
+    pub java: Javas,
+    /// Paper / Folia / Velocity jars from PaperMC.
+    pub fill: Fill,
     instances: RwLock<BTreeMap<String, Arc<Instance>>>,
     /// Serialises server boots so only one instance starts at a time.
     boot_queue: tokio::sync::Mutex<()>,
@@ -327,6 +344,8 @@ impl Manager {
             uploads: Uploads::new(paths.uploads_dir()),
             downloads: Downloads::new(paths.downloads_dir()),
             modrinth: Modrinth::new(paths.modrinth_cache_dir())?,
+            java: Javas::new(cfg.javas.clone(), paths.java_dir())?,
+            fill: Fill::new()?,
             paths,
             cfg,
             redactor,
@@ -337,6 +356,67 @@ impl Manager {
         };
         mgr.load()?;
         Ok(Arc::new(mgr))
+    }
+
+    /// Download a Paper, Folia or Velocity build from PaperMC and store it as a core jar.
+    pub async fn download_core(
+        &self,
+        project: &str,
+        version: Option<&str>,
+        build: Option<u32>,
+        allow_unstable: bool,
+        name: Option<&str>,
+        agent: &str,
+    ) -> Result<CoreDownloadReport> {
+        let b = self.fill.resolve(project, version, build, allow_unstable).await?;
+        let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(n) => n.to_string(),
+            None => fill::default_name(&b),
+        };
+        validate_name("core jar", &name)?;
+        let java = if project == "velocity" { None } else { javas::feature_for_minecraft(&b.version) };
+        if self.jars.exists(&name) {
+            let same = self.jars.list().into_iter().find(|j| j.name == name).filter(|j| j.sha256 == b.sha256);
+            return match same {
+                Some(core_jar) => Ok(CoreDownloadReport { core_jar, build: b, already_present: true, java }),
+                None => bail!("core jar '{name}' already exists with other content; choose another name"),
+            };
+        }
+        let id = self.uploads.new_id();
+        let tmp = self.uploads.temp_path(&id);
+        let result = async {
+            self.fill.download(&b, &tmp, self.cfg.max_upload_bytes).await?;
+            let info = jarinfo::server_jar_info(&tmp).context("the downloaded file is not a Paper, Folia or Velocity jar")?;
+            if info.loader != project {
+                bail!("the downloaded jar is {}, not {project}", info.loader);
+            }
+            let up = crate::store::UploadMeta {
+                upload_id: id.clone(),
+                filename: b.file.clone(),
+                size: b.size,
+                sha256: b.sha256.clone(),
+                uploaded_by: agent.to_string(),
+                uploaded_at: util::now_rfc3339(),
+            };
+            self.jars.import(&name, &tmp, &up, agent)
+        }
+        .await;
+        let _ = std::fs::remove_file(&tmp);
+        Ok(CoreDownloadReport { core_jar: result?, build: b, already_present: false, java })
+    }
+
+    /// The Java to use: as requested, or for "auto"/none the one the core's Minecraft version
+    /// needs (Velocity and unknown versions: the default).
+    fn pick_java(&self, requested: Option<&str>, server: Option<&jarinfo::ServerJar>) -> String {
+        match requested.map(str::trim) {
+            Some(l) if !l.is_empty() && !l.eq_ignore_ascii_case("auto") => l.to_string(),
+            _ => server
+                .filter(|s| !s.is_velocity())
+                .and_then(|s| javas::feature_for_minecraft(&s.game_version))
+                .map(|f| f.to_string())
+                .filter(|l| self.java.check_label(l).is_ok())
+                .unwrap_or_else(|| self.cfg.default_java.clone()),
+        }
     }
 
     fn meta_path(&self, name: &str) -> PathBuf {
@@ -511,6 +591,7 @@ impl Manager {
         autostart: bool,
         default_plugins: Option<&[String]>,
         proxy: Option<&str>,
+        java: Option<&str>,
     ) -> Result<CreateReport> {
         validate_name("instance", name)?;
         if !self.cfg.eula_accepted {
@@ -529,6 +610,9 @@ impl Manager {
         } else {
             Kind::Server
         };
+        // Before anything is written: a failed Java download leaves no half-made instance.
+        let java = self.pick_java(java, server.as_ref());
+        let java_install = self.java.ensure(&java, agent).await?;
         if let Some(p) = proxy {
             let pi = self
                 .get(p)
@@ -633,7 +717,7 @@ impl Manager {
             game_port,
             rcon_port: self.cfg.rcon_port_for(game_port),
             rcon_password: hex::encode(pw),
-            java: self.cfg.default_java.clone(),
+            java: java.clone(),
             initialized: false,
             created_at: util::now_rfc3339(),
             created_by: agent.to_string(),
@@ -719,6 +803,9 @@ impl Manager {
                 "Defaults written to server.properties: online-mode=false, enforce-secure-profile=false, difficulty=peaceful (change with properties_set before first boot).",
             ),
         };
+        if let Some(rel) = &java_install.release {
+            note.push_str(&format!(" Java {java} ({rel}) was downloaded from Adoptium and verified."));
+        }
         if results.iter().any(|r| !r.installed) {
             note.push_str(" Some default plugins were not installed; see default_plugins[].error.");
         }
@@ -862,10 +949,12 @@ impl Manager {
         memory: Option<&str>,
         autostart: Option<bool>,
         core_jar: Option<&str>,
+        java: Option<&str>,
+        agent: &str,
     ) -> Result<InstanceSummary> {
-        if (memory.is_some() || core_jar.is_some()) && inst.proc().is_some() {
+        if (memory.is_some() || core_jar.is_some() || java.is_some()) && inst.proc().is_some() {
             bail!(
-                "instance '{}' is {:?}; stop it before changing memory or core jar",
+                "instance '{}' is {:?}; stop it before changing memory, core jar or java",
                 inst.name,
                 inst.status()
             );
@@ -891,6 +980,12 @@ impl Manager {
         }
         if let Some(a) = autostart {
             m.autostart = a;
+        }
+        if let Some(j) = java {
+            let server = jarinfo::server_jar_info(&self.jars.path(&m.core_jar));
+            let label = self.pick_java(Some(j), server.as_ref());
+            self.java.ensure(&label, agent).await?;
+            m.java = label;
         }
         self.save_meta(&m)?;
         *inst.meta.lock().unwrap() = m;
@@ -955,11 +1050,9 @@ impl Manager {
 
         let m = inst.meta();
         let result = (|| -> Result<Arc<ProcHandle>> {
-            let java = self
-                .cfg
-                .javas
-                .get(&m.java)
-                .with_context(|| format!("java runtime '{}' is not available", m.java))?;
+            let java = &self.java.path(&m.java).with_context(|| {
+                format!("java runtime '{}' is not installed; choose another with instance_update java", m.java)
+            })?;
             let jar = self.jars.path(&m.core_jar);
             if !jar.exists() {
                 bail!("core jar '{}' is missing", m.core_jar);

@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`a17da1c`
+> 最後修改：2026-12-11 ｜ 基於 commit：`f44f3bd`
 
 ## 前置需求
 
@@ -57,7 +57,12 @@ sudo ./setup.sh
 
 安裝失敗時顯示警告並改用文字提問，設定照常進行。不想安裝 gum 時用 `sudo ABMPT_SETUP_PLAIN=1 ./setup.sh`。`upgrade` 不提問，不會安裝 gum。
 
-> **對外連線：** 建立實例時預設會從 Modrinth 下載插件（Velocity 代理為 Velocircon、ViaVersion、ViaBackwards 與 LuckPerms），容器需要能連到 `api.modrinth.com` 與 `cdn.modrinth.com`（HTTPS）。連不上時實例仍會建立，只是不會安裝預設插件。
+> **對外連線（都是 HTTPS，只在呼叫相關工具時發生）：**
+> - Modrinth 預設插件（Velocity 代理為 Velocircon、ViaVersion、ViaBackwards 與 LuckPerms）：`api.modrinth.com`、`cdn.modrinth.com`。連不上時實例仍會建立，只是不會安裝預設插件。
+> - PaperMC 核心 jar（`core_jar_download`、GUI「從 PaperMC 下載」）：`fill.papermc.io`、`fill-data.papermc.io`。
+> - Paper 伺服器第一次開機時，Paperclip 會向 Mojang 下載原版伺服器 jar 再套用修補（例如 1.16.5 從 `launcher.mojang.com`），結果快取在實例的 `cache/`。這是 Paper 本身的行為，不經過 ABMPT。
+> - Java 8／11／17／21（第一次用到時）：`api.adoptium.net`、`github.com`、`release-assets.githubusercontent.com`。下載會驗證 Adoptium 的 GPG 簽章。連不上時，需要這些 Java 的實例無法建立或改版本。
+> - 請求的 User-Agent 是 `ABMPT-MCP/<版本> (https://github.com/Sparxilium-Network/ABMPT-MCP)`（PaperMC 要求附上聯絡網址）。
 
 > **Docker 發佈的埠會略過 ufw／firewalld。** 綁定 `0.0.0.0` 時，所有網路介面都能連到這兩組埠。建議只綁定區網 IP。
 
@@ -177,6 +182,7 @@ docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 t
 | `backups/<name>/` | 設定檔與插件的舊版本備份。刪除實例時一併刪除 |
 | `audit/audit.jsonl` | 稽核紀錄 |
 | `cache/modrinth/` | 從 Modrinth 下載的預設插件快取（以 sha512 分資料夾），可以隨時刪除 |
+| `java/<版本>/` | 從 Adoptium 下載的 Java（解壓後 Java 11 約 126 MB），`abmpt-java.json` 記錄版本、SHA-256 與下載者。沒有實例使用時可以刪除，需要時會再下載 |
 | `tokens.json` | token 的雜湊 |
 | `tls/` | CA 與伺服器憑證 |
 | `ssh/` | 桌面 GUI 用：`admin_keys`（管理金鑰，setup.sh 寫入）與 `host_ed25519`（SSH 主機金鑰） |

@@ -1,9 +1,11 @@
 mod audit;
 mod auth;
 mod config;
+mod fill;
 mod fsguard;
 mod instance;
 mod jarinfo;
+mod java;
 mod logs;
 mod mask;
 mod mcp;

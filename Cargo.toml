@@ -36,6 +36,9 @@ http = "1"
 # SSH entry for the GUI; ring as for TLS (no aws-lc build).
 russh = { version = "0.65", default-features = false, features = ["ring"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json"] }
+pgp = "0.22.0"
+flate2 = "1.1.11"
+tar = "0.4.46"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

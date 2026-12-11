@@ -6,7 +6,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN cargo build --release --locked
 
-# Java 25 runtime. More runtimes can be added later as /opt/java/<ver> + ABMPT_JAVA_<ver>.
+# Built-in Java 25. Java 8/11/17/21 are downloaded from Adoptium on first use (into
+# /data/java, GPG-checked); ABMPT_JAVA_<ver>=<path> can still register other runtimes.
 FROM eclipse-temurin:25-jre
 # setup.sh removes old images with this label after a rebuild, and only those.
 LABEL io.abmpt.app=abmpt

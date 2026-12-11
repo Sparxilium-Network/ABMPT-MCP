@@ -184,6 +184,10 @@ impl DataPaths {
     pub fn audit_file(&self) -> PathBuf {
         self.root.join("audit").join("audit.jsonl")
     }
+    /// Java runtimes downloaded on demand from Adoptium: `java/<feature>/bin/java`.
+    pub fn java_dir(&self) -> PathBuf {
+        self.root.join("java")
+    }
     /// Cache of jars downloaded from Modrinth (default plugins), keyed by sha512.
     pub fn modrinth_cache_dir(&self) -> PathBuf {
         self.root.join("cache").join("modrinth")
@@ -196,7 +200,7 @@ impl DataPaths {
         [self.instances_dir(), self.jars_dir(), self.root.join("backups")]
     }
 
-    fn private_dirs(&self) -> [PathBuf; 7] {
+    fn private_dirs(&self) -> [PathBuf; 8] {
         [
             self.tls_dir(),
             self.ssh_dir(),
@@ -205,6 +209,7 @@ impl DataPaths {
             self.meta_dir(),
             self.root.join("audit"),
             self.root.join("cache"),
+            self.java_dir(),
         ]
     }
 

@@ -1,20 +1,22 @@
-# 設定 AI 用戶端
+# Setting up AI clients
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`cde40cb`
+> Last modified: 2026-12-12 | Base commit: `66eeddb`
 
-以下以 `192.168.75.206` 為主機位址，並以 HTTPS 模式為例。
+English | [繁體中文](zh-tw/CLIENT-SETUP.md)
 
-> **純 HTTP 模式**（`ABMPT_TLS=off`）：把下面所有網址的 `https://` 改成 `http://`，略過「信任 CA」一節，上傳時也不需要 `--cacert`。注意 token 會以明文傳送，見 [DEPLOY.md](DEPLOY.md#純-http-模式)。
+The examples below use `192.168.75.206` as the host and HTTPS mode.
 
-每台用戶端機器需要準備：
+> **Plain HTTP mode** (`ABMPT_TLS=off`): change `https://` to `http://` in every URL below, skip "Trusting the CA", and leave out `--cacert` when uploading. Tokens then travel in clear text; see [DEPLOY.md](DEPLOY.md#plain-http-mode).
 
-1. **信任 CA**（只有 HTTPS 模式）：取得伺服器上的 `deploy/ca.crt`（由 `setup.sh` 複製出來），例如執行 `scp user@192.168.75.206:<專案路徑>/deploy/ca.crt .`。
-2. **token**：放在環境變數 `ABMPT_TOKEN`，或直接使用 `setup.sh` 建立 token 時印出的 MCP 設定（含 token 明文）。不要寫進任何會進版本控制的檔案，也不要貼進對話。
-3. **工具逾時**：開機與初始化會等伺服器真正開完機才回傳。第一次啟動 Paper 可能要好幾分鐘，建議把 MCP 工具逾時設為 15 分鐘以上。
+Each client machine needs:
 
-## 信任 CA
+1. **The CA trusted** (HTTPS mode only): get `deploy/ca.crt` from the server (`setup.sh` copies it there), for example with `scp user@192.168.75.206:<project path>/deploy/ca.crt .`.
+2. **A token**: in the `ABMPT_TOKEN` environment variable, or use the MCP entry `setup.sh` printed when it created the token (it contains the token in clear text). Never put it in a file under version control, and never paste it into a conversation.
+3. **A tool timeout**: starting and initializing wait until the server has really finished booting. The first start of a Paper server can take several minutes, so set the MCP tool timeout to 15 minutes or more.
 
-建議直接加入作業系統的信任儲存區，所有用戶端都能使用：
+## Trusting the CA
+
+Adding it to the operating system's trust store works for every client:
 
 ```sh
 # Debian / Ubuntu
@@ -22,7 +24,7 @@ sudo cp ca.crt /usr/local/share/ca-certificates/abmpt-ca.crt && sudo update-ca-c
 ```
 
 ```powershell
-# Windows（系統管理員）
+# Windows (as administrator)
 certutil -addstore -f Root ca.crt
 ```
 
@@ -31,7 +33,7 @@ certutil -addstore -f Root ca.crt
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.crt
 ```
 
-以 Node.js 實作的用戶端，也可以只對該程式設定 `NODE_EXTRA_CA_CERTS=/path/to/ca.crt`。
+For clients written in Node.js you can instead set `NODE_EXTRA_CA_CERTS=/path/to/ca.crt` for that program only.
 
 ## Claude Code
 
@@ -40,7 +42,7 @@ claude mcp add --transport http abmpt https://192.168.75.206:3301/mcp \
   --header 'Authorization: Bearer ${ABMPT_TOKEN}'
 ```
 
-也可以寫進專案的 `.mcp.json`（`${ABMPT_TOKEN}` 會在執行時從環境變數展開）：
+Or put it in the project's `.mcp.json` (`${ABMPT_TOKEN}` is expanded from the environment at run time):
 
 ```json
 {
@@ -54,11 +56,11 @@ claude mcp add --transport http abmpt https://192.168.75.206:3301/mcp \
 }
 ```
 
-工具逾時：設定環境變數 `MCP_TOOL_TIMEOUT=900000`（毫秒）。
+Tool timeout: set the environment variable `MCP_TOOL_TIMEOUT=900000` (milliseconds).
 
 ## Codex CLI
 
-`~/.codex/config.toml`：
+`~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.abmpt]
@@ -69,7 +71,7 @@ tool_timeout_sec = 900
 
 ## Gemini CLI
 
-`~/.gemini/settings.json`：
+`~/.gemini/settings.json`:
 
 ```json
 {
@@ -83,11 +85,11 @@ tool_timeout_sec = 900
 }
 ```
 
-> 各用戶端的設定鍵名可能隨版本調整，請以該工具的官方文件為準。
+> Setting names may change between client versions; the client's own documentation is authoritative.
 
-## 上傳 jar
+## Uploading jars
 
-MCP 工具參數無法承載大型檔案，因此 jar 檔要先用 HTTP PUT 上傳，再把回傳的 `upload_id` 交給工具使用：
+MCP tool arguments cannot carry large files, so jars are first uploaded with an HTTP PUT, and the returned `upload_id` is then handed to a tool:
 
 ```sh
 curl --fail --cacert ca.crt \
@@ -96,12 +98,13 @@ curl --fail --cacert ca.crt \
   "https://192.168.75.206:3301/upload?filename=LuckPerms-Bukkit-5.4.jar"
 ```
 
-已把 CA 加入系統信任時，可以省略 `--cacert`。Windows 內建的 curl（Schannel）可能回報「revocation status is unknown」，因為自簽 CA 沒有撤銷清單，加上 `--ssl-no-revoke` 即可。回傳的 JSON 含 `upload_id`（24 小時內有效），之後交給 `core_jar_import`（伺服器核心）或 `plugin_deploy`（插件）使用。所有工具的說明見 [MCP-TOOLS.md](MCP-TOOLS.md)。
+`--cacert` can be left out once the CA is trusted by the system. The curl built into Windows (Schannel) may report "revocation status is unknown", because a self-signed CA has no revocation list; add `--ssl-no-revoke`. The JSON reply contains an `upload_id` (valid for 24 hours) for `core_jar_import` (server cores) or `plugin_deploy` (plugins). Server cores can also be downloaded from PaperMC with `core_jar_download`, without an upload. All tools are described in [MCP-TOOLS.md](MCP-TOOLS.md).
 
-## 下載檔案
+## Downloading files
 
-反方向也一樣：AI 呼叫 `file_download` 指定實例內的路徑，回傳 `download_id` 與下載指令，再用 HTTP GET 取回（多個檔案或資料夾會是 zip，24 小時內有效）：
+The other direction works the same way: the AI calls `file_download` with paths inside an instance and gets a `download_id` and a download command back, then fetches the file with an HTTP GET (several files or a folder come as a zip; valid for 24 hours):
 
 ```sh
-curl --fail --cacert ca.crt   -H "Authorization: Bearer $ABMPT_TOKEN"   -o latest.log "https://192.168.75.206:3301/download/<download_id>"
+curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
+  -o latest.log "https://192.168.75.206:3301/download/<download_id>"
 ```

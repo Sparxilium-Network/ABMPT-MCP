@@ -16,6 +16,7 @@
 | `decisions/gui-ssh.md` | 桌面 GUI 改走 SSH（已合併 main）：服務內 russh、只用 ML-KEM、管理金鑰（setup.sh 管理）、TOFU、token 工具只在 SSH 通道、稽核身分 ssh:<註解>；移除 TUI；setup.sh 改 whiptail；無邊框主視窗、設定（後改為主視窗內以標題列分頁切換的設定頁）、中英雙語。之後追加：主控台捲動不再彈跳、常駐並排捲軸；插件上傳／移除／退回與設定檔編輯（abmpt-upload、file_read 說明行修正）；建立／刪除實例、重置世界（不備份、輸入名稱確認）、核心 jar 頁、下載（abmpt-download）、server.properties 表單 | ssh, russh, ml-kem, admin keys, tofu, token tools, whiptail, setup.sh, compose overlay, settings window, i18n, plugin upload, abmpt-upload, config editor, redacted note, world reset, instance create, instance delete, core jar, abmpt-download, server.properties, combobox, settings page, view tabs, log scroll, scroll bar |
 | `decisions/gui-i18n.md` | GUI 翻譯改為 MISF 式 JSON（locales/zh-tw.json、en-us.json）與 `群組.名稱` key、具名參數；Slint global T（get／format）、保留跟隨系統、文字不改；與 MISF 的差異、轉換時的問題與驗證 | i18n, translation, json, locales, misf, slint global, T.get, T.format, named placeholders |
 | `decisions/on-demand-downloads.md` | 按需下載：Java 8／11／17／21 從 Adoptium 下載（SHA-256＋內建公鑰驗 GPG 簽章、data/java、依核心版本自動選）、Paper／Folia／Velocity 從 PaperMC Fill v3 下載（預設只取 STABLE、SHA-256）、User-Agent、GUI 下載區與 Java 選單；實測結果 | java, adoptium, temurin, gpg, rpgp, signature, papermc, fill, download, stable, user-agent, core jar, 1.16.5 |
+| `decisions/docs-bilingual.md` | 文件改為英文為主、中文放 docs/zh-tw 與 README.zh-TW.md、README 改為置中圖示與語言切換（參照 AdvancedDummy）、錨點與標頭格式、翻譯時修正的過時內容 | docs, readme, english, zh-tw, translation, bilingual, anchors |
 
 ## 驗證（verification/）
 

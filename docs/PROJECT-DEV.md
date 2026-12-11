@@ -1,129 +1,136 @@
-# 開發說明
+# Development guide
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`a17da1c`
+> Last modified: 2026-12-12 | Base commit: `66eeddb`
 
-相關文件：[部署與維運](DEPLOY.md)、[設定 AI 用戶端](CLIENT-SETUP.md)、[MCP 工具一覽](MCP-TOOLS.md)。新增或修改工具時，要同步更新 MCP-TOOLS.md。需求來源：[`mcp-server-requirements.md`](../mcp-server-requirements.md)。
+English | [繁體中文](zh-tw/PROJECT-DEV.md)
 
-## 架構
+See also: [Deployment and operations](DEPLOY.md), [Setting up AI clients](CLIENT-SETUP.md), [MCP tools](MCP-TOOLS.md). When adding or changing a tool, update MCP-TOOLS.md (both languages) too. Requirements: [`mcp-server-requirements.md`](../mcp-server-requirements.md) (Chinese).
 
-單一 Docker 容器，內含一個 Rust 執行檔 `abmpt`：
+Documentation is kept in two languages: English in `README.md` and `docs/*.md`, Traditional Chinese in `README.zh-TW.md` and `docs/zh-tw/*.md`. Change both together.
+
+## Architecture
+
+A single Docker container with one Rust executable, `abmpt`:
 
 ```
-AI 用戶端 ──HTTPS:3301──► axum   （ABMPT_TLS=off 時為純 HTTP）
-                           ├─ /healthz           （不需驗證）
-                           ├─ /mcp    Streamable HTTP MCP（rmcp）  ┐
-                           ├─ PUT /upload  jar 上傳                  │ Bearer token
-                           └─ GET /download/{id}  下載暫存檔          ┘ 中介層驗證
-abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP（同一組工具 + token_*，身分 ssh:<金鑰註解>）
-                                    子系統 abmpt-upload：jar 上傳（同 PUT /upload）
-                                    子系統 abmpt-download：取回 file_download 的暫存檔（同 GET /download）
+AI client ──HTTPS:3301──► axum   (plain HTTP when ABMPT_TLS=off)
+                           ├─ /healthz           (no authentication)
+                           ├─ /mcp    Streamable HTTP MCP (rmcp)   ┐
+                           ├─ PUT /upload  jar uploads              │ Bearer token
+                           └─ GET /download/{id}  prepared files    ┘ middleware
+abmpt-gui (desktop) ──SSH:3302──► russh, subsystem abmpt-mcp: MCP (same tools + token_*, identity ssh:<key comment>)
+                                         subsystem abmpt-upload: jar upload (like PUT /upload)
+                                         subsystem abmpt-download: fetch a file_download result (like GET /download)
                                     │
-                               Manager ──► java 子程序 × N（Paper／Folia／Velocity）
-                                    │            ▲ stdin "stop"、stdout 解析
-                                    └── RCON（127.0.0.1，容器內；Velocity 經 Velocircon 插件）
+                               Manager ──► java child processes × N (Paper / Folia / Velocity)
+                                    │            ▲ stdin "stop", stdout parsing
+                                    └── RCON (127.0.0.1, inside the container; Velocity through the Velocircon plugin)
 ```
 
-- 伺服器是 `abmpt` 的子程序。服務會從 stdout 偵測 `Done (…)!`（Paper 後面接 `For help`，Velocity 沒有）判斷開機完成，並以 stdin `stop` 正常關機，逾時才 kill。
-- 主控台指令走 RCON。RCON 埠與密碼只存在 `meta/<name>.json`，所有輸出都會經過 `Redactor` 清除。
-- SSH 只在 `ABMPT_SSH=on` 且 `data/ssh/admin_keys` 有支援的金鑰時啟動（`ssh::SshService::spawn`），見下方 [GUI](#gui)。
-- `ABMPT_TLS=off` 時不呼叫 `tls::ensure`，改用 `axum_server::bind`；`ABMPT_TLS_SANS` 在兩種模式下都是 MCP 端點允許的 Host 名稱。給 AI 的上傳說明（`mcp::upload_help`）會依模式切換 `https`／`http` 與 `--cacert`。
-- `enable-query`、`management-server-enabled` 每次開機強制為 `false`（`properties::FORCED_PROPS`），因為所有實例共用容器的網路，這些額外的埠會互相衝突。
-- `setup.sh` 可以用 POSIX ACL 讓主機使用者開啟 `instances/`、`jars/`、`backups/`（`DataPaths::shared_dirs`），這時資料根目錄對他們有穿過權限。因此 `DataPaths::ensure` 每次啟動都把其他資料夾（`private_dirs`）設為 700；`tokens.json`、`meta/*.json`、TLS 私鑰另外是 600。在資料根目錄新增資料夾時，要加進 `private_dirs` 或 `shared_dirs`，並同步 `setup.sh` 的 `find ... ! -name` 清單。
-- 每次開機前，服務會強制寫入 `server.properties` 中受管理的欄位（`server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`）。初始化時把 `server-ip` 設為 `127.0.0.1`，讓玩家連不進來。Velocity 代理改寫 `velocity.toml`，見下方 [Velocity](#velocity)。
+- Servers are child processes of `abmpt`. The service detects `Done (…)!` on stdout (followed by `For help` on Paper, not on Velocity) to know a boot finished, shuts down cleanly with `stop` on stdin, and kills only after a timeout. If the process ends before that line, the boot is reported as failed.
+- Console commands go through RCON. RCON ports and passwords live only in `meta/<name>.json`, and all output passes through the `Redactor`.
+- SSH only starts with `ABMPT_SSH=on` and a supported key in `data/ssh/admin_keys` (`ssh::SshService::spawn`); see [GUI](#gui) below.
+- With `ABMPT_TLS=off`, `tls::ensure` is not called and `axum_server::bind` is used instead; in both modes `ABMPT_TLS_SANS` lists the Host names the MCP endpoint accepts. The upload help given to AIs (`mcp::upload_help`) switches `https` / `http` and `--cacert` by mode.
+- `enable-query` and `management-server-enabled` are forced to `false` on every start (`properties::FORCED_PROPS`): all instances share the container's network, so those extra ports would clash.
+- `setup.sh` can use POSIX ACLs to let host users open `instances/`, `jars/` and `backups/` (`DataPaths::shared_dirs`), which gives them traverse permission on the data root. So `DataPaths::ensure` sets every other folder (`private_dirs`) to 700 on every start; `tokens.json`, `meta/*.json` and the TLS private keys are 600 as well. A new folder in the data root must be added to `private_dirs` or `shared_dirs`, and to the `find ... ! -name` list in `setup.sh`.
+- Before every start the service enforces the managed keys in `server.properties` (`server-port`, `server-ip`, `enable-rcon`, `rcon.port`, `rcon.password`). For initialization `server-ip` is set to `127.0.0.1` so players cannot join. Velocity proxies get `velocity.toml` instead; see [Velocity](#velocity) below.
 
-## 目錄
+## Layout
 
-| 路徑 | 內容 |
+| Path | Contents |
 |---|---|
-| `src/` | 服務程式碼（見下表） |
-| `gui/` | 桌面 GUI（Slint），獨立的 Cargo 專案，見 [GUI](#gui) |
-| `Dockerfile` | 多階段建置：先用 Rust 編譯，再以 Temurin 25 JRE 作為執行映像，使用者 uid 10001 |
-| `deploy/docker-compose.yml` | 部署用 compose，build context 為 `..`，專案名稱固定為 `abmpt`（與 `setup.sh` 的 `PROJECT` 一致） |
-| `deploy/docker-compose.ssh.yml` | 啟用 GUI 時疊加：設 `ABMPT_SSH=on` 並發佈 SSH 埠。由 `.env` 的 `COMPOSE_FILE` 選用 |
-| `deploy/setup.sh` | 互動式安裝與升級（`setup`／`upgrade` 模式），寫入 `deploy/.env` |
-| `deploy/.env.example` | `.env` 範本，帶 `ABMPT_CONFIG_VERSION` |
+| `src/` | Service code (see the table below) |
+| `gui/` | Desktop GUI (Slint), a separate Cargo project; see [GUI](#gui) |
+| `Dockerfile` | Multi-stage build: compile with Rust, then a Temurin 25 JRE runtime image, user uid 10001 |
+| `deploy/docker-compose.yml` | Compose file for deployment; build context `..`, project name fixed to `abmpt` (matching `PROJECT` in `setup.sh`) |
+| `deploy/docker-compose.ssh.yml` | Added when the GUI is enabled: sets `ABMPT_SSH=on` and publishes the SSH port. Selected by `COMPOSE_FILE` in `.env` |
+| `deploy/setup.sh` | Interactive install and upgrade (`setup` / `upgrade` modes); writes `deploy/.env` |
+| `deploy/.env.example` | Template for `.env`, with `ABMPT_CONFIG_VERSION` |
 
-`.env` 新增或改名設定時，要提高 `setup.sh` 的 `CONFIG_VERSION` 與 `.env.example` 的 `ABMPT_CONFIG_VERSION`，並在 `setup.sh` 的升級迴圈加入就地修改舊檔案的步驟。
+When `.env` gains or renames a setting, raise `CONFIG_VERSION` in `setup.sh` and `ABMPT_CONFIG_VERSION` in `.env.example`, and add a step that updates old files in place to the upgrade loop in `setup.sh`.
 
-## 模組
+## Modules
 
-| 檔案 | 職責 |
+| File | Responsibility |
 |---|---|
-| `src/main.rs` | CLI：`serve`、`token create/revoke/list`、`ca` |
-| `src/config.rs` | 環境變數設定與資料目錄配置 |
-| `src/server.rs` | axum 路由、TLS 或純 HTTP、上傳端點、優雅關機 |
-| `src/upload.rs` | 接收上傳的 jar（檢查、暫存、稽核），HTTP `PUT /upload` 與 SSH `abmpt-upload` 共用 |
-| `src/mcp.rs` | MCP 工具定義，以及稽核與鎖的包裝；`admin_tool_router` 是只給 SSH 的 token 工具 |
-| `src/ssh.rs` | GUI 用的 SSH 伺服器（russh）：演算法限制、管理金鑰、主機金鑰、`abmpt-mcp`、`abmpt-upload`、`abmpt-download` 子系統 |
-| `src/auth.rs` | token 雜湊儲存、驗證中介層 |
-| `src/audit.rs` | JSONL 稽核紀錄 |
-| `src/tls.rs` | 本地 CA 與伺服器憑證產生 |
-| `src/instance/mod.rs` | 實例註冊、建立／刪除、開機排隊、開關機、初始化、主控台 |
-| `src/instance/process.rs` | Java 子程序監控（輸出、就緒、結束、kill） |
-| `src/instance/files.rs` | 列出、讀寫設定檔，log 查詢 |
-| `src/instance/plugins.rs` | 插件部署、移除、退回 |
-| `src/instance/properties.rs` | `server.properties` 參數清單（型別、範圍、生效時機）、驗證、Java properties 轉義 |
-| `src/instance/download.rs` | `file_download`：路徑檢查、不跟隨符號連結的資料夾走訪、文字檔遮蔽、zip 打包、下載暫存與 24 小時清除 |
-| `src/instance/velocity.rs` | Velocity：`velocity.toml` 的服務管理欄位（toml_edit，保留註解）、後端 `paper-global.yml` 的 modern 轉發設定 |
-| `src/instance/stats.rs` | `instance_stats`：讀 `/proc/<pid>` 的 CPU 時間、RSS、執行緒數，以 RCON `tps` 取得 Paper（`tps`）與 Folia（`region_tps`）的 TPS |
-| `src/instance/world.rs` | 世界重設（26.x `dimensions/` 格式與舊版三資料夾格式） |
-| `src/store.rs` | 上傳暫存區、伺服器核心 jar 庫 |
-| `src/mask.rs` | 敏感值遮蔽與寫回時還原 |
-| `src/fsguard.rs` | 路徑限制在實例資料夾內 |
-| `src/rcon.rs` | RCON 用戶端 |
-| `src/logs.rs` | log 分段與篩選 |
-| `src/props.rs` | `server.properties` 編輯 |
-| `src/redact.rs` | 從輸出中清除已知機密 |
-| `src/jarinfo.rs` | 讀取 `plugin.yml`／`paper-plugin.yml`／`velocity-plugin.json`（`plugin_info_for` 依實例類型選擇，同時支援兩種平台的 jar 才能正確辨識）；從核心 jar 的 `versions.list`（Paper／Folia）或 manifest（Velocity）讀出平台與版本 |
-| `src/modrinth.rs` | 建立實例時的預設插件（依平台不同）：查詢 Modrinth、下載、核對 sha512、快取 |
+| `src/main.rs` | CLI: `serve`, `token create/revoke/list`, `ca` |
+| `src/config.rs` | Settings from environment variables and the data directory layout |
+| `src/server.rs` | axum routes, TLS or plain HTTP, upload endpoint, graceful shutdown |
+| `src/upload.rs` | Receiving uploaded jars (checks, storage, audit), shared by HTTP `PUT /upload` and SSH `abmpt-upload` |
+| `src/mcp.rs` | MCP tool definitions and the audit / lock wrappers; `admin_tool_router` holds the SSH-only token tools |
+| `src/ssh.rs` | SSH server for the GUI (russh): algorithm limits, admin keys, host key, the `abmpt-mcp`, `abmpt-upload` and `abmpt-download` subsystems |
+| `src/auth.rs` | Hashed token store, authentication middleware |
+| `src/audit.rs` | JSONL audit log |
+| `src/tls.rs` | Local CA and server certificate |
+| `src/instance/mod.rs` | Instance registry, create / delete, boot queue, start / stop, initialize, console |
+| `src/instance/process.rs` | Java child process supervision (output, readiness, exit, kill) |
+| `src/instance/files.rs` | Listing, reading and writing config files; log queries |
+| `src/instance/plugins.rs` | Plugin deploy, remove, rollback |
+| `src/instance/properties.rs` | The `server.properties` key list (types, ranges, when they take effect), validation, Java properties escaping |
+| `src/instance/download.rs` | `file_download`: path checks, folder walks that never follow symbolic links, masking of text files, zip packing, prepared files and their 24-hour cleanup |
+| `src/instance/velocity.rs` | Velocity: the service-managed keys in `velocity.toml` (toml_edit, keeps comments) and modern forwarding in each backend's `paper-global.yml` |
+| `src/instance/stats.rs` | `instance_stats`: CPU time, RSS and thread count from `/proc/<pid>`, TPS from RCON `tps` for Paper (`tps`) and Folia (`region_tps`) |
+| `src/instance/world.rs` | World reset (the 26.x `dimensions/` layout and the older three-folder layout) |
+| `src/store.rs` | Upload area, server core jar store |
+| `src/mask.rs` | Masking sensitive values and restoring them on write |
+| `src/fsguard.rs` | Keeping paths inside the instance folder |
+| `src/rcon.rs` | RCON client |
+| `src/logs.rs` | Log splitting and filtering |
+| `src/props.rs` | `server.properties` editing |
+| `src/redact.rs` | Removing known secrets from output |
+| `src/jarinfo.rs` | Reading `plugin.yml` / `paper-plugin.yml` / `velocity-plugin.json` (`plugin_info_for` picks by instance type, so jars for both platforms are recognised correctly); reading the platform and version of a core jar from `versions.list` (Paper / Folia), `patch.properties` (Paperclip before 1.17) or the manifest (Velocity) |
+| `src/modrinth.rs` | Default plugins when creating an instance (per platform): Modrinth lookup, download, sha512 check, cache |
+| `src/java.rs` | Java runtimes: built into the image or downloaded from Adoptium on demand (API lookup, size and SHA-256, GPG signature check with the built-in key `src/keys/adoptium.asc` using rpgp, safe unpacking, `abmpt-java.json` record); choosing Java by Minecraft version |
+| `src/fill.rs` | PaperMC Fill API v3: listing versions, choosing a build (STABLE only by default), downloading with a SHA-256 check |
 
 ## Velocity
 
-- `InstanceMeta.kind`（`server`／`velocity`）在建立時由核心 jar 決定；`proxy` 記錄後端所屬的代理。舊的 metadata 沒有這兩個欄位，讀取時預設為一般伺服器。
-- `Manager::dir` 依 `proxy` 回傳 `instances/<proxy>/servers/<name>`。代理的 `servers/` 由 `Manager::hidden_dir` 標記：所有路徑解析都要呼叫 `fsguard::check_hidden`，資料夾走訪要用 `fsguard::is_hidden` 跳過。新增會讀寫實例檔案的功能時要一併處理。
-- 開機前 `apply_managed_props` 依類型處理：伺服器寫 `server.properties`（後端固定綁 127.0.0.1，並寫 `paper-global.yml` 的 `proxies.velocity`）；代理寫 `velocity.toml`。
-- Velocity 不接受 `--nogui`，開機完成訊息是 `Done (x.xxs)!`（沒有 `For help`），見 `process.rs`。
-- Velocircon 的設定以環境變數 `VELOCIRCON__*` 傳入（`Manager::child_env`），密碼不寫到磁碟。它是非同步執行指令，會先回應 RCON 的哨兵封包，所以代理改用 `rcon::exec_async_server`（不送哨兵，收到回覆後再等 300 ms 收尾）。
-- `forwarding.secret` 沒有文字副檔名，`file_download` 以 `SECRET_FILES` 把它當文字檔處理，才會經過遮蔽，不會原樣送出。
+- `InstanceMeta.kind` (`server` / `velocity`) is decided by the core jar at creation; `proxy` records a backend's proxy. Older metadata without these fields is read as a standalone server.
+- `Manager::dir` returns `instances/<proxy>/servers/<name>` for backends. A proxy's `servers/` is marked by `Manager::hidden_dir`: every path resolution must call `fsguard::check_hidden`, and folder walks must skip it with `fsguard::is_hidden`. New features that read or write instance files must do the same.
+- Before a start, `apply_managed_props` works by type: servers get `server.properties` (backends always bind 127.0.0.1 and get `proxies.velocity` in `paper-global.yml`); proxies get `velocity.toml`.
+- Velocity does not accept `--nogui`, and its boot message is `Done (x.xxs)!` (no `For help`); see `process.rs`.
+- Velocircon's settings are passed as `VELOCIRCON__*` environment variables (`Manager::child_env`), so the password never touches the disk. It runs commands asynchronously and answers RCON's sentinel packet first, so proxies use `rcon::exec_async_server` instead (no sentinel; after a reply it waits another 300 ms for the rest).
+- `forwarding.secret` has no text extension, so `file_download` treats it as text through `SECRET_FILES`; that way it is masked rather than sent as is.
 
-## 並行規則
+## Concurrency rules
 
-- 同一個實例上會改變狀態的操作（初始化、開關機、重啟、部署、退回、移除插件、寫檔、修改設定、重設世界、刪除），都要先取得 `Instance::acquire` 鎖。後到的請求會直接收到錯誤，內容說明是誰在進行什麼操作，不會排隊等待。
-- 不同實例的開機由 `boot_queue` 依序執行，後到的請求會等待。
-- 讀取狀態用的 RCON 指令（`list`、`glist`、`tps`）經過 `Manager::status_rcon`，結果依（實例、指令）保留 10 秒（`STATUS_CACHE_TTL`）。Paper 每次 RCON 連線會在 log 寫兩行，GUI 又每幾秒輪詢一次，不快取的話 log 會被洗掉。
-- 建立與刪除實例由 `registry_lock` 序列化，避免名稱或遊戲埠衝突。
+- Every state-changing operation on an instance (initialize, start / stop, restart, deploy, rollback, remove plugin, write file, change settings, reset world, delete) first takes the `Instance::acquire` lock. A later request gets an error right away saying who is doing what; requests do not queue.
+- Boots of different instances run one at a time through `boot_queue`; later requests wait.
+- Status RCON commands (`list`, `glist`, `tps`) go through `Manager::status_rcon`, and results are kept per (instance, command) for 10 seconds (`STATUS_CACHE_TTL`). Paper writes two log lines per RCON connection and the GUI polls every few seconds, so without the cache the log would be flooded.
+- Creating and deleting instances is serialized by `registry_lock` to avoid name or game port clashes.
+- Java installs are serialized by a mutex in `Javas`; a second request for the same version finds it installed after waiting.
 
-## SSH（服務端）
+## SSH (service side)
 
-- `src/ssh.rs`：russh 0.65（`ring`，不用 aws-lc）。`Preferred` 只列 `mlkem768x25519-sha256`（加上 ext-info 與 strict-kex 擴充）、`chacha20-poly1305`／`aes256-gcm`、Ed25519 主機金鑰、不壓縮。只接受公鑰登入，金鑰限 Ed25519、ECDSA P-384／P-521（`is_supported`）。
-- `admin_keys` 每次登入都重新讀取，setup.sh 改完不必重啟服務。身分為 `ssh:<註解>`（去掉控制字元、最多 64 字），沒有註解時用指紋前段。
-- 每條連線最多一個 `abmpt-mcp` channel，另外 `abmpt-upload` 與 `abmpt-download` 合計可以同時開 2 個（`MAX_TRANSFERS`；尚未要求子系統的 channel 最多 2 個）；其他子系統、shell、exec、pty、轉發都拒絕。子系統把 channel 轉成串流，交給 `SshMcp`（包住 `AbmptMcp::new_admin`）以 rmcp `transport-async-rw` 服務。`SshMcp` 在每個請求的 extensions 放入帶 `Agent` 的 `http::request::Parts`，因為工具以 `Extension<Parts>` 取得身分。
-- `abmpt-upload`：用戶端先送一行 JSON `{"filename": "X.jar", "size": N}`（最多 1 KB，30 秒內），接著剛好 N 個位元組，再送 EOF；服務回一行 JSON（與 `PUT /upload` 相同的物件，或 `{"error": …}`）後關閉 channel。宣告的大小超過上限時不讀內容直接回錯誤；實際收到的位元組數與宣告不同視為中斷。檢查與稽核在 `upload::receive`，兩個入口共用；超過 2 分鐘沒有資料就中斷。
-- `abmpt-download`：用戶端送一行 JSON `{"download_id": "…"}`（最多 1 KB，30 秒內）；服務回一行 JSON 標頭 `{"filename", "size", "sha256", "kind"}`，接著剛好 size 個位元組後關閉 channel；找不到（或已過期）時只回 `{"error": …}`。稽核動作為 `download`，結果是 `sent` 或實際送出的位元組數。暫存檔與 `GET /download/{id}` 是同一份（`mgr.downloads`）。
-- 工具組依通道決定：HTTPS 用 `AbmptMcp::new`（`tool_router`），SSH 用 `new_admin`（`tool_router + admin_tool_router`）。`#[tool_handler(router = self.tool_router)]` 必須指定，否則巨集會用 `Self::tool_router()`，SSH 上就看不到 token 工具。
-- 稽核：`mcp::POLL_UNAUDITED` 列出 GUI 輪詢的唯讀工具，身分以 `ssh:` 開頭時不寫入稽核（`is_polling_client`）。token 名稱不能含 `:`，所以 HTTPS 的 token 身分不會被誤判。新增會被輪詢的唯讀工具時要一併加入。`token_create` 自行寫稽核，內容不含 token。
-- 測試：`ssh::tests` 以 russh client 跑完整的 ML-KEM 交握與 MCP 呼叫，並確認傳統 kex 與未知金鑰被拒；`upload_over_ssh_next_to_mcp` 在 MCP channel 開著時上傳，並測試位元組不足、檔名不合法、超過上限、標頭錯誤，以及下載不存在的 `download_id`。
+- `src/ssh.rs`: russh 0.65 (`ring`, not aws-lc). `Preferred` only lists `mlkem768x25519-sha256` (plus the ext-info and strict-kex extensions), `chacha20-poly1305` / `aes256-gcm`, Ed25519 host keys, no compression. Public key login only, limited to Ed25519 and ECDSA P-384 / P-521 (`is_supported`).
+- `admin_keys` is read again on every login, so changes from setup.sh need no restart. The identity is `ssh:<comment>` (control characters removed, at most 64 characters), or the start of the fingerprint without a comment.
+- Each connection allows at most one `abmpt-mcp` channel, plus up to 2 `abmpt-upload` / `abmpt-download` channels at once (`MAX_TRANSFERS`; at most 2 channels that have not yet requested a subsystem). Other subsystems, shell, exec, pty and forwarding are refused. A subsystem turns the channel into a stream handed to `SshMcp` (wrapping `AbmptMcp::new_admin`), served with rmcp's `transport-async-rw`. `SshMcp` puts an `http::request::Parts` carrying the `Agent` into each request's extensions, because tools take their identity from `Extension<Parts>`.
+- `abmpt-upload`: the client sends one JSON line `{"filename": "X.jar", "size": N}` (at most 1 KB, within 30 seconds), then exactly N bytes, then EOF; the service answers with one JSON line (the same object as `PUT /upload`, or `{"error": …}`) and closes the channel. A declared size over the limit gets an error without reading the content; a byte count different from the declared one counts as an interruption. Checks and audit are in `upload::receive`, shared by both entry points; the transfer is aborted after 2 minutes without data.
+- `abmpt-download`: the client sends one JSON line `{"download_id": "…"}` (at most 1 KB, within 30 seconds); the service answers with a JSON header line `{"filename", "size", "sha256", "kind"}`, then exactly size bytes, and closes the channel; for an unknown (or expired) id only `{"error": …}`. The audit action is `download`, with `sent` or the number of bytes actually sent as the result. The prepared file is the same one `GET /download/{id}` serves (`mgr.downloads`).
+- The tool set depends on the channel: HTTPS uses `AbmptMcp::new` (`tool_router`), SSH uses `new_admin` (`tool_router + admin_tool_router`). `#[tool_handler(router = self.tool_router)]` must be given, or the macro uses `Self::tool_router()` and the token tools disappear over SSH.
+- Audit: `mcp::POLL_UNAUDITED` lists the read-only tools the GUI polls; they are not logged for identities starting with `ssh:` (`is_polling_client`). Token names cannot contain `:`, so HTTPS token identities are never mistaken for it. Add new polled read-only tools there too. `token_create` writes its own audit record, without the token.
+- Tests: `ssh::tests` runs a full ML-KEM handshake and MCP call with a russh client and checks that classic kex and unknown keys are refused; `upload_over_ssh_next_to_mcp` uploads while an MCP channel is open and tests short data, invalid file names, oversize uploads, bad headers, and downloading an unknown `download_id`.
 
 ## GUI
 
-- `gui/` 有自己的 `Cargo.toml`（含空的 `[workspace]`）與 `Cargo.lock`，Dockerfile 只複製 `src/`，所以服務映像不會編譯 Slint。
-- `src/ssh.rs`：russh 用戶端，演算法與服務相同；`Handler::check_server_key` 記下指紋並與已信任的比對，`connect` 依結果回傳 `UnknownHost`／`HostKeyChanged`。之後開 `abmpt-mcp` 子系統，以 rmcp client（`transport-async-rw`）呼叫工具；`Handle::upload` 在同一條連線另開 `abmpt-upload` channel 傳送 jar；`Handle::download` 開 `abmpt-download` channel，先寫到 `<目的檔>.part`，收齊標頭宣告的位元組數才改名，否則回報中斷。`scan_keys`／`inspect_key` 不解密就讀出私鑰的公開資訊；加密的私鑰沒有註解，改讀同名 `.pub`。
-- `src/main.rs`：Slint 事件迴圈在主執行緒；另一個執行緒跑 tokio，`worker` 每 3 秒讀 `instance_list`、`instance_stats` 與選取實例的 `logs_tail`、`plugin_list`，結果整理成一般資料後以 `slint::invoke_from_event_loop` 寫進兩個視窗（Model 只能在 UI 執行緒建立）。連線以 `attempt` 編號，過期的結果丟棄。
-- `src/settings_ui.rs`：設定頁（連線、AI tokens、核心 jar、偏好設定、關於）的回呼；設定頁的狀態是 Slint global `SettingsState`，以 `ui.global::<SettingsState>()` 存取，在 UI 執行緒；設定檔與已信任的指紋也只在 UI 執行緒修改。
-- `src/window.rs`：無邊框主視窗的拖曳、縮放、最大化與 Windows 11 圓角（`slint::winit_030`，做法同 WHAT Plus）。
-- `src/view.rs`：JSON 轉成列表列、資訊欄、圖表路徑（120 × 100 的 SVG path，最新的點在右邊）；有單元測試。
-- `src/i18n.rs` 與 `locales/zh-tw.json`、`locales/en-us.json`（做法同 MISF）：key 為 `群組.名稱`（例如 `conn.connected`、`confirm.stop`），參數用具名的 `{name}`。`.slint` 用 `theme.slint` 的 global `T`：`T.get("key")`，有參數時 `T.format("key", ["name", 值, …])`（名稱與值交錯）；`T` 的 `lookup`／`lookup-format` 由 `settings_ui::install_text` 接到 Rust，`T.language` 改變時所有文字重新求值，所以切換語言立即生效（`apply_language` 要設定兩個視窗）。Rust 用 `tr("key")`、`trf("key", &[("name", &值)])`。找不到的 key 先退回 zh-TW，再顯示 key 本身。語言設定仍是 `system`／`zh-TW`／`en`，`system` 依系統語言決定。新增文字時兩個 JSON 都要加；測試檢查兩邊 key 相同、不為空、參數名稱相同，原始碼中出現的 `"群組.名稱"` 都有翻譯，且每個 key 都有用到。不再使用 Slint 的 `@tr` 與 bundled translations。
-- `ui/`：`app.slint`（主視窗）、`title_bar.slint`、`settings.slint`、`theme.slint`。Slint 的 global 每個視窗各一份，`Theme` 要在兩個視窗分別設定。`LogView` 在 `serial`、`content-height`、`visible-height` 改變時捲到最底；圖表的 `Path` 要設 `fit: fill`。
-- 設定檔：`~/.config/abmpt-gui/config.json`（`ABMPT_GUI_CONFIG` 可覆寫），不含任何秘密：私鑰只存路徑，密語不存。
-- 插件與設定檔：上傳後呼叫 `plugin_deploy`（`restart=false`），移除與退回也不重啟。設定檔分頁用 `file_list`（depth 5，只留可編輯的副檔名）、`file_read`、`file_write`；載入時去掉 `file_read` 加在最上面的 `# [abmpt]` 說明行（`view::strip_read_note`），編輯器內容只在載入新檔時由 Rust 寫入，避免輪詢蓋掉使用者正在打的字。
-- 實例管理：建立（`instance_create`）、重置世界（`world_reset`，`confirm=true`，不備份）、刪除（`instance_delete`）都用 `DialogFrame` 對話框，要輸入實例名稱才能按確定；核心 jar 頁用 `core_jar_list`／`core_jar_import`／`core_jar_delete`。`server.properties` 分頁：`view::prop_rows` 依 `properties_get` 的 `settable[].type`（`boolean`、`one of: …`、`integer LO..HI`、其他）產生勾選框、下拉、輸入框；只送出改過的欄位（`properties_set`，`restart=false`），成功後重新讀取。下拉選單的值不在選項中時（未設定為空字串）會補進選項第一項，否則 Fluent ComboBox 會警告並清掉選取。ComboBox 只綁 `current-index`，名稱用 `model[index]` 取，同時綁 `current-value` 在開啟時也會出現同樣的警告。
-- 截圖：`cargo build --features capture` 後以 `ABMPT_GUI_CAPTURE=<資料夾>` 執行，會存下實例頁與設定頁各頁的 PNG 後結束。另可加 `ABMPT_GUI_CAPTURE_SELECT=<實例>`（選取並截各分頁）、`_ACTION=restart|stop|start`、`_TOKEN=<名稱>`（建立再撤銷）、`_PLUGIN=<jar 路徑>`（上傳兩次、退回、移除）、`_EDIT=<檔案路徑>`（開啟、修改、儲存）、`_ADMIN=<新實例名稱>`（建立、`server.properties` 存不合法值與合法值、重置世界、下載檔案與 `plugins` 資料夾、刪除；搭配 `_ADMIN_CORE=<核心 jar 名稱>`，可加 `_CORE=<jar 路徑>` 先在設定頁上傳該核心、`_DOWNLOAD=<資料夾>` 指定下載位置，兩者都會略過檔案對話框）。對執行中的服務做端對端測試：`ABMPT_E2E_HOST`、`ABMPT_E2E_PORT`、`ABMPT_E2E_KEY` 後執行 `cargo test -- --ignored live_service`。
+- `gui/` has its own `Cargo.toml` (with an empty `[workspace]`) and `Cargo.lock`; the Dockerfile only copies `src/`, so the service image never compiles Slint.
+- `src/ssh.rs`: the russh client, with the same algorithms as the service. `Handler::check_server_key` records the fingerprint and compares it with the trusted one, and `connect` returns `UnknownHost` / `HostKeyChanged` accordingly. It then opens the `abmpt-mcp` subsystem and calls tools with an rmcp client (`transport-async-rw`). `Handle::upload` opens an `abmpt-upload` channel on the same connection to send a jar; `Handle::download` opens an `abmpt-download` channel, writes to `<target>.part` and renames only after receiving the byte count the header declared, otherwise it reports an interruption. `scan_keys` / `inspect_key` read a private key's public details without decrypting it; encrypted keys have no comment, so the `.pub` file of the same name is read instead.
+- `src/main.rs`: the Slint event loop runs on the main thread; another thread runs tokio, where `worker` reads `instance_list`, `instance_stats` and the selected instance's `logs_tail` and `plugin_list` every 3 seconds, turns the results into plain data and writes them into the main window with `slint::invoke_from_event_loop` (Models can only be created on the UI thread). Connections are numbered by `attempt`, and stale results are dropped. The log model is only replaced when the log changed.
+- `src/settings_ui.rs`: callbacks of the settings page (connection, AI tokens, core jars, preferences, about). Its state is the Slint global `SettingsState`, reached with `ui.global::<SettingsState>()` on the UI thread; the config file and trusted fingerprints are also only changed on the UI thread.
+- `src/window.rs`: dragging, resizing and maximizing of the frameless main window, and Windows 11 rounded corners (`slint::winit_030`, the same approach as WHAT Plus).
+- `src/view.rs`: JSON to list rows, info panels and chart paths (SVG paths in 120 × 100, newest point on the right); unit tested.
+- `src/i18n.rs` with `locales/zh-tw.json` and `locales/en-us.json` (the same approach as MISF): keys are `group.name` (e.g. `conn.connected`, `confirm.stop`), with named `{name}` parameters. `.slint` files use the global `T` from `theme.slint`: `T.get("key")`, or `T.format("key", ["name", value, …])` (names and values alternating) with parameters. `T`'s `lookup` / `lookup-format` are wired to Rust by `settings_ui::install_text`, and all text is re-evaluated when `T.language` changes, so switching languages applies at once. Rust uses `tr("key")` and `trf("key", &[("name", &value)])`. A missing key falls back to zh-TW, then to the key itself. The language setting is still `system` / `zh-TW` / `en`, with `system` following the OS language. Add new text to both JSON files; tests check that both have the same keys, none empty, with the same parameter names, that every `"group.name"` in the source has a translation, and that every key is used. Slint's `@tr` and bundled translations are no longer used.
+- `ui/`: `app.slint` (main window), `title_bar.slint` (with the Instances / Settings tabs), `settings.slint` (the in-window settings page `SettingsPage`), `scroll_bar.slint` (the always-visible side scroll bar `SideScrollBar`; every ListView / ScrollView turns off its built-in bar and uses this instead), `theme.slint`. `LogView` only scrolls to the end after the content changes while `pinned` (follow log ticked and scrolled to the bottom); chart `Path`s need `fit: fill`.
+- Config file: `~/.config/abmpt-gui/config.json` (overridable with `ABMPT_GUI_CONFIG`). It holds no secrets: only the private key's path, never the passphrase.
+- Plugins and config files: after an upload `plugin_deploy` is called (`restart=false`); remove and rollback do not restart either. The config files tab uses `file_list` (depth 5, editable extensions only), `file_read` and `file_write`. Loading strips the `# [abmpt]` note `file_read` puts at the top (`view::strip_read_note`), and the editor content is only written by Rust when a new file loads, so polling never overwrites what the user is typing.
+- Instance management: create (`instance_create`), reset world (`world_reset`, `confirm=true`, no backup) and delete (`instance_delete`) use `DialogFrame` dialogs that need the instance name typed before OK works. The core jar page uses `core_jar_list` / `core_jar_import` / `core_jar_delete`, and "Download from PaperMC" uses `core_jar_versions` (read the first time the page opens) and `core_jar_download`; the Java choice in the create dialog sends `java` (nothing for auto). The `server.properties` tab: `view::prop_rows` turns `settable[].type` from `properties_get` (`boolean`, `one of: …`, `integer LO..HI`, anything else) into check boxes, drop-downs and text fields; only changed fields are sent (`properties_set`, `restart=false`), and the form is read again after a success. When a drop-down's value is not among its options (unset is an empty string), it is added as the first option, otherwise the Fluent ComboBox warns and clears the selection. ComboBoxes only bind `current-index` and take the name from `model[index]`; binding `current-value` as well causes the same warning when opened.
+- Screenshots: build with `cargo build --features capture` and run with `ABMPT_GUI_CAPTURE=<folder>`; it saves PNGs of the instances view and every settings page, then exits. Optional: `ABMPT_GUI_CAPTURE_SELECT=<instance>` (select it and capture each tab), `_ACTION=restart|stop|start`, `_TOKEN=<name>` (create, then revoke), `_PLUGIN=<jar path>` (upload twice, roll back, remove), `_EDIT=<file path>` (open, change, save), `_ADMIN=<new instance name>` (create, save invalid and valid `server.properties` values, reset the world, download a file and the `plugins` folder, delete; together with `_ADMIN_CORE=<core jar name>`, plus optional `_CORE=<jar path>` to upload that core on the settings page first and `_DOWNLOAD=<folder>` for downloads, both skipping file dialogs). For end-to-end tests against a running service: set `ABMPT_E2E_HOST`, `ABMPT_E2E_PORT` and `ABMPT_E2E_KEY`, then run `cargo test -- --ignored live_service`.
 
-## 敏感值遮蔽
+## Masking sensitive values
 
-讀取設定檔時，鍵名符合 password／secret／token／api-key 等字樣的值，以及 URL 中的 `user:pass@`，都會顯示為 `__ABMPT_REDACTED__`。寫入時，仍含佔位字串的行必須與讀出時完全相同，服務才會換回原值；要設定新的密碼，就直接寫入真實值。有遮蔽值時 `file_read` 會在最上面加一行 `# [abmpt] …` 說明；寫入時若第一行是這行（且含佔位字串）就先去掉（`files::strip_read_note`），讀出後原樣寫回不會失敗。
+When config files are read, values whose keys look like password / secret / token / api-key, and `user:pass@` in URLs, are shown as `__ABMPT_REDACTED__`. On write, a line still containing the placeholder must be exactly as it was read for the service to put the original value back; to set a new password, write the real value. When values were masked, `file_read` adds a `# [abmpt] …` note at the top; on write, a first line like that (containing the placeholder) is removed first (`files::strip_read_note`), so writing back what was read never fails.
 
-## 開發
+## Development
 
 ```sh
 cargo test
@@ -132,15 +139,15 @@ docker compose build
 cd gui && cargo test && cargo clippy --all-targets
 ```
 
-建置輸出預設在 `target/` 與 `gui/target/`。想放到別的磁碟時，在專案根目錄與 `gui/` 各放一個 `.cargo/config.toml`：
+Build output goes to `target/` and `gui/target/` by default. To put it on another disk, add a `.cargo/config.toml` in the project root and in `gui/`:
 
 ```toml
 [build]
-target-dir = "G:/code/ABMPT"   # 兩邊可以用同一個目錄；同時建置時其中一邊會等鎖
+target-dir = "G:/code/ABMPT"   # both can share one directory; concurrent builds wait for the lock
 ```
 
-`.cargo/` 已列入 `.gitignore`，這是個人設定，不會進 Git。Docker 建置只複製 `Cargo.toml`、`Cargo.lock` 與 `src/`，不受影響。
+`.cargo/` is in `.gitignore`: it is a personal setting and stays out of Git. Docker builds only copy `Cargo.toml`, `Cargo.lock` and `src/` and are not affected.
 
-本機開發可以直接執行 `abmpt serve`，需要設定 `ABMPT_DATA_DIR`，並以 `ABMPT_JAVA_25` 指向 java 執行檔。
+For local development you can run `abmpt serve` directly, with `ABMPT_DATA_DIR` set and `ABMPT_JAVA_25` pointing at a java executable.
 
-新增其他 Java 版本時，在映像檔中安裝到另一個路徑，並加上 `ABMPT_JAVA_<版本>` 環境變數。實例 metadata 的 `java` 欄位已預留，目前固定使用預設版本。
+Java: the image only ships 25 (`ABMPT_JAVA_25`); 8, 11, 17 and 21 are downloaded by `java::Javas` into `data/java/<version>/` when needed. Other runtimes can be registered with `ABMPT_JAVA_<label>=<path>` and are listed as built in (no download). An instance's metadata stores the label in `java`, and a start resolves the path with `Javas::path`; a folder without `abmpt-java.json` counts as not installed. All outbound requests use `util::USER_AGENT`.

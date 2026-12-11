@@ -1,14 +1,16 @@
-# 部署與維運
+# Deployment and operations
 
-> 最後修改：2026-12-11 ｜ 基於 commit：`f44f3bd`
+> Last modified: 2026-12-12 | Base commit: `66eeddb`
 
-## 前置需求
+English | [繁體中文](zh-tw/DEPLOY.md)
 
-- Linux 主機，已安裝 Docker Engine 與 Compose plugin。
-- 防火牆對區網開放 TCP 3301（MCP，可在 setup.sh 改）與 TCP 65000–65100（遊戲埠）。啟用桌面 GUI 時另外開放 TCP 3302（SSH，可在 setup.sh 改）。RCON 只在容器內使用，不需要也不應開放。
-- 容器需要能連外網：Paper／Folia 第一次開機時會下載 Mojang 伺服器檔。
+## Requirements
 
-## 安裝
+- A Linux host with Docker Engine and the Compose plugin.
+- A firewall that opens TCP 3301 (MCP, changeable in setup.sh) and TCP 65000–65100 (game ports) to the LAN. With the desktop GUI enabled, also TCP 3302 (SSH, changeable in setup.sh). RCON is only used inside the container and need not, and should not, be opened.
+- Internet access for the container: Paper / Folia download the Mojang server file on their first start.
+
+## Installation
 
 ```sh
 git clone <repo> abmpt
@@ -16,20 +18,20 @@ cd abmpt/deploy
 sudo ./setup.sh
 ```
 
-腳本不是用 root 執行時，會自動改用 sudo 重新執行。腳本的提示與訊息都是英文。在終端機中執行時，提問使用 [gum](https://github.com/charmbracelet/gum) 直接畫在說明文字下方（不是全螢幕）：方向鍵移動、`x` 勾選（gum 0.14 也可以用空白鍵）、Enter 確認、Ctrl+C 中止；回答後選項會收起，留下一行結果，整個過程可以往上捲動查看。沒有 gum 時會先自動安裝，見下方[設定畫面（gum）](#設定畫面gum)。輸入不是終端機、gum 安裝失敗，或設定 `ABMPT_SETUP_PLAIN=1` 時，改用逐行文字提問。步驟如下：
+The script re-runs itself with sudo when not started as root. Its prompts and messages are in English. In a terminal, questions are drawn with [gum](https://github.com/charmbracelet/gum) right below the explanation text (not full screen): arrow keys to move, `x` to tick (gum 0.14 also accepts Space), Enter to confirm, Ctrl+C to abort. After each answer the options fold into one line with the result, so you can scroll back through the whole run. Without gum, the script installs it first; see [Setup screens (gum)](#setup-screens-gum) below. When the input is not a terminal, gum cannot be installed, or `ABMPT_SETUP_PLAIN=1` is set, it asks line by line in plain text instead. The steps:
 
-1. **Minecraft EULA**：說明本程式建立的每一台實例都會**自動接受 [EULA](https://aka.ms/MinecraftEULA)**，必須選「I agree」（文字模式輸入 `yes`）才會繼續。同意的時間與帳號會記錄在 `.env`。
-2. **網路**：
-   - 選擇埠要發佈在哪個主機位址。預設是偵測到的區網 IP。
-   - 輸入 MCP 埠（預設 3301）。埠號不能落在遊戲埠範圍，也不能和 SSH 埠相同；已經被其他程式或容器佔用時會說明是誰佔用，並要求重新輸入。
-   - 選擇連線方式：HTTPS（預設，自簽 CA）或純 HTTP（見下方[純 HTTP 模式](#純-http-模式)）。選純 HTTP 時要再確認一次。
-   - 輸入主機名稱，也就是 AI 用戶端連線時使用的 IP 或主機名稱。用其他名稱連線會被拒絕；HTTPS 模式下也是憑證上的名稱。`localhost` 與 `127.0.0.1` 會自動加入。
-3. **開機自動啟動**：若 Docker 服務還沒有設為開機啟動，會詢問是否執行 `systemctl enable docker`。
-4. **主機存取權限**：從清單勾選哪些主機使用者可以不用 root 開啟 `instances/`、`jars/`、`backups/`，分成唯讀與讀寫兩種，見下方[主機使用者存取](#主機使用者存取)。
-5. **桌面 GUI（SSH）**：是否允許桌面 GUI 透過 SSH 連線（預設否）。選是時輸入 SSH 埠（預設 3302，同樣會檢查是否被佔用），再從清單勾選管理金鑰，見下方[桌面 GUI](#桌面-gui)。選否或沒有勾選任何金鑰時，這個功能不啟用，埠也不開。
-6. **擁有者與權限**：`data/` 改為 uid 10001 所有、權限 700，再依第 4 步設定 ACL。
+1. **Minecraft EULA**: explains that every instance this program creates **accepts the [EULA](https://aka.ms/MinecraftEULA) automatically**. Setup only continues after you choose "I agree" (type `yes` in text mode). The time and account of the agreement are recorded in `.env`.
+2. **Network**:
+   - Choose the host address the ports are published on. The default is the detected LAN IP.
+   - Enter the MCP port (default 3301). It cannot be in the game port range or equal the SSH port; if another program or container already uses it, the script says which and asks again.
+   - Choose the connection type: HTTPS (default, self-signed CA) or plain HTTP (see [Plain HTTP mode](#plain-http-mode) below). Plain HTTP asks for a second confirmation.
+   - Enter the host names: the IPs or names AI clients use to connect. Connections using any other name are refused; in HTTPS mode these are also the certificate's names. `localhost` and `127.0.0.1` are added automatically.
+3. **Start on boot**: if the Docker service is not enabled at boot, asks whether to run `systemctl enable docker`.
+4. **Host access**: tick which host users may open `instances/`, `jars/` and `backups/` without root, read-only or read-write; see [Host user access](#host-user-access) below.
+5. **Desktop GUI (SSH)**: whether the desktop GUI may connect over SSH (default no). If yes, enter the SSH port (default 3302, also checked for conflicts), then tick the admin keys; see [Desktop GUI](#desktop-gui) below. Answering no, or ticking no key, leaves the feature off and the port closed.
+6. **Owner and permissions**: `data/` is given to uid 10001 with mode 700, then the ACLs from step 4 are applied.
 
-接著腳本會建置並啟動容器，等待 `/healthz` 就緒，把 CA 憑證複製到 `deploy/ca.crt`（只有 HTTPS 模式），啟用 GUI 時印出 SSH 伺服器指紋（`server fingerprint SHA256:…`，GUI 第一次連線時要比對），最後可以直接為各個 AI 建立 token。每建立一個 token，腳本會印出可以直接貼上的 MCP 設定，例如貼進 Claude Code `.mcp.json` 的 `mcpServers`：
+The script then builds and starts the container, waits for `/healthz`, copies the CA certificate to `deploy/ca.crt` (HTTPS mode only), prints the SSH server fingerprint when the GUI is enabled (`server fingerprint SHA256:…`, to compare on the GUI's first connection), and finally offers to create a token for each AI. For each token it prints an MCP entry ready to paste, for example into `mcpServers` in Claude Code's `.mcp.json`:
 
 ```json
 "abmpt": {
@@ -41,32 +43,32 @@ sudo ./setup.sh
 }
 ```
 
-網址依設定產生：HTTPS 或 HTTP 依連線方式，主機是主機名稱清單中第一個不是 `localhost`／`127.0.0.1` 的名稱。`Authorization` 的值必須以 `Bearer ` 開頭。這段設定含有 token 明文，存放的檔案不要加入版本控制；也可以改用環境變數，見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
+The URL follows the settings: HTTPS or HTTP by connection type, and the host is the first name in the host name list that is not `localhost` / `127.0.0.1`. The `Authorization` value must start with `Bearer `. This entry holds the token in clear text, so keep the file it goes in out of version control; environment variables work too, see [CLIENT-SETUP.md](CLIENT-SETUP.md).
 
-腳本可以重複執行：按 Enter 會保留原本的值，同時重新修正權限。
+The script can be run again: pressing Enter keeps the current value, and permissions are fixed again each time.
 
-### 設定畫面（gum）
+### Setup screens (gum)
 
-第一次在終端機執行 `sudo ./setup.sh`（不是 `upgrade`）而主機沒有 `gum` 時，腳本會先安裝：
+The first time `sudo ./setup.sh` (not `upgrade`) runs in a terminal on a host without `gum`, the script installs it:
 
-1. 系統套件庫有 gum（Debian 13 以後）：直接 `apt-get install gum`。
-2. 套件庫沒有（例如 Debian 12）：詢問是否加入 Charm 的 APT 套件庫（預設是）。
-   - 回答是：依 gum README 的做法，把 `https://repo.charm.sh/apt/gpg.key` 存成 `/etc/apt/keyrings/charm.gpg`，加入 `/etc/apt/sources.list.d/charm.list`（`signed-by` 指向該金鑰），再 `apt-get install gum`。缺少 `curl`、`gnupg`、`ca-certificates` 時一併安裝。之後 gum 會隨 `apt upgrade` 更新。
-   - 回答否：從 GitHub 下載固定版本（腳本中的 `GUM_VERSION`，目前 2.0.2）的 Linux x86_64 或 arm64 壓縮檔，比對腳本內寫死的 SHA-256，相符才安裝到 `/usr/local/bin/gum`；不符時什麼都不裝。需要 `curl`。
-3. 沒有 apt 的系統直接走 GitHub 下載。
+1. The system repositories have gum (Debian 13 and later): `apt-get install gum`.
+2. They do not (for example Debian 12): it asks whether to add Charm's APT repository (default yes).
+   - Yes: following the gum README, it saves `https://repo.charm.sh/apt/gpg.key` as `/etc/apt/keyrings/charm.gpg`, adds `/etc/apt/sources.list.d/charm.list` (with `signed-by` pointing at that key), then runs `apt-get install gum`. Missing `curl`, `gnupg` or `ca-certificates` are installed too. gum then updates with `apt upgrade`.
+   - No: it downloads a fixed version (`GUM_VERSION` in the script, currently 2.0.2) for Linux x86_64 or arm64 from GitHub, checks it against the SHA-256 written in the script, and only on a match installs it to `/usr/local/bin/gum`; otherwise nothing is installed. Needs `curl`.
+3. Systems without apt go straight to the GitHub download.
 
-安裝失敗時顯示警告並改用文字提問，設定照常進行。不想安裝 gum 時用 `sudo ABMPT_SETUP_PLAIN=1 ./setup.sh`。`upgrade` 不提問，不會安裝 gum。
+If installation fails, the script warns and asks in plain text instead; setup continues as usual. To skip gum, use `sudo ABMPT_SETUP_PLAIN=1 ./setup.sh`. `upgrade` asks nothing and never installs gum.
 
-> **對外連線（都是 HTTPS，只在呼叫相關工具時發生）：**
-> - Modrinth 預設插件（Velocity 代理為 Velocircon、ViaVersion、ViaBackwards 與 LuckPerms）：`api.modrinth.com`、`cdn.modrinth.com`。連不上時實例仍會建立，只是不會安裝預設插件。
-> - PaperMC 核心 jar（`core_jar_download`、GUI「從 PaperMC 下載」）：`fill.papermc.io`、`fill-data.papermc.io`。
-> - Paper 伺服器第一次開機時，Paperclip 會向 Mojang 下載原版伺服器 jar 再套用修補（例如 1.16.5 從 `launcher.mojang.com`），結果快取在實例的 `cache/`。這是 Paper 本身的行為，不經過 ABMPT。
-> - Java 8／11／17／21（第一次用到時）：`api.adoptium.net`、`github.com`、`release-assets.githubusercontent.com`。下載會驗證 Adoptium 的 GPG 簽章。連不上時，需要這些 Java 的實例無法建立或改版本。
-> - 請求的 User-Agent 是 `ABMPT-MCP/<版本> (https://github.com/Sparxilium-Network/ABMPT-MCP)`（PaperMC 要求附上聯絡網址）。
+> **Outbound connections (all HTTPS, only when the related tool is called):**
+> - Default plugins from Modrinth (for a Velocity proxy: Velocircon, ViaVersion, ViaBackwards and LuckPerms): `api.modrinth.com`, `cdn.modrinth.com`. If they cannot be reached, the instance is still created, just without the default plugins.
+> - PaperMC core jars (`core_jar_download`, "Download from PaperMC" in the GUI): `fill.papermc.io`, `fill-data.papermc.io`.
+> - On a Paper server's first start, Paperclip downloads the vanilla server jar from Mojang and patches it (for 1.16.5 from `launcher.mojang.com`), caching the result in the instance's `cache/`. That is Paper's own behaviour and does not go through ABMPT.
+> - Java 8 / 11 / 17 / 21 (on first use): `api.adoptium.net`, `github.com`, `release-assets.githubusercontent.com`. Downloads are checked against Adoptium's GPG signature. If these cannot be reached, instances needing those Java versions cannot be created or switched to them.
+> - Requests use the User-Agent `ABMPT-MCP/<version> (https://github.com/Sparxilium-Network/ABMPT-MCP)` (PaperMC requires a contact URL).
 
-> **Docker 發佈的埠會略過 ufw／firewalld。** 綁定 `0.0.0.0` 時，所有網路介面都能連到這兩組埠。建議只綁定區網 IP。
+> **Ports published by Docker bypass ufw / firewalld.** Bound to `0.0.0.0`, both port groups are reachable on every network interface. Binding to the LAN IP only is recommended.
 
-## 升級
+## Upgrading
 
 ```sh
 cd abmpt
@@ -75,123 +77,123 @@ cd deploy
 sudo ./setup.sh upgrade
 ```
 
-`upgrade` 模式不會詢問任何問題，會依序：
+`upgrade` asks no questions. It:
 
-- 保留所有設定
-- 將 `.env` 升級到新版格式（若有需要）
-- 修正權限
-- 檢查 MCP 埠、SSH 埠（啟用 GUI 時）與遊戲埠是否被其他程式或容器佔用；被佔用時停止並說明，不會停掉正在執行的服務
-- 重新建置並重啟容器
-- 服務通過健康檢查後，刪除 ABMPT 自己的舊映像（見下方「舊映像與建置快取」）
-- 列出磁碟用量，並詢問是否清除建置快取（`upgrade` 不讀輸入時一律不清）
+- keeps all settings
+- upgrades `.env` to the new format if needed
+- fixes permissions
+- checks whether the MCP port, the SSH port (with the GUI enabled) and the game ports are used by other programs or containers; if so it stops and explains, without stopping the running service
+- rebuilds and restarts the container
+- once the service passes its health check, removes ABMPT's own old images (see "Old images and the build cache" below)
+- shows disk usage and asks whether to clear the build cache (`upgrade` never clears it when it reads no input)
 
-> **預設埠變更（`.env` 格式 5）：** MCP 埠從 3307 改為 3301，SSH 埠從 3308 改為 3302。舊版安裝升級時會一起改：MCP 一律改成 3301；SSH 埠只有還是舊預設 3308 時才改，自訂過的不動。升級後所有 AI 用戶端的網址要改成 `:3301`，桌面 GUI 的連線設定改成 3302，防火牆規則也要跟著改。腳本升級時會顯示提醒。
+> **Default port change (`.env` format 5):** the MCP port moved from 3307 to 3301 and the SSH port from 3308 to 3302. Upgrading an older install changes them too: MCP always becomes 3301; SSH only changes if it is still the old default 3308, and custom ports are left alone. Afterwards every AI client's URL must use `:3301`, the desktop GUI's connection must use 3302, and firewall rules must follow. The script reminds you during the upgrade.
 
-在已安裝的主機上直接執行 `sudo ./setup.sh` 時，第一個問題可以選 Upgrade 或 Setup（修改設定）。
+Running `sudo ./setup.sh` on a host that is already installed first lets you choose Upgrade or Setup (change settings).
 
-重啟容器時，所有伺服器會先正常存檔關機；設為自動啟動的實例之後會再依序開機。
+When the container restarts, every server saves and shuts down cleanly first; instances set to autostart are started again one by one afterwards.
 
-### 舊映像與建置快取
+### Old images and the build cache
 
-- 服務映像帶有標籤 `io.abmpt.app=abmpt`（`Dockerfile`）。每次重新建置（Upgrade 或 Setup 最後的啟動）且服務通過健康檢查後，`setup.sh` 執行 `docker image prune -f --filter label=io.abmpt.app=abmpt`，只刪除帶這個標籤、已沒有名稱的舊 ABMPT 映像，不影響主機上其他映像。
-- 加上標籤之前建置的舊映像沒有這個標籤，不會被自動刪除；可以用 `docker image ls -f dangling=true` 查看後自行刪除。
-- 最後會列出 ABMPT 映像大小、`data/` 大小，以及 Docker 建置快取的總量（`docker system df`）。建置快取無法依標籤篩選，清除會連主機上**其他專案**的快取一起清掉，所以只有在提示時輸入 `y` 才執行 `docker builder prune -f`；預設不清除。ABMPT 每次升級都會整個重新編譯，保留快取對它的升級速度幫助不大。
+- The service image carries the label `io.abmpt.app=abmpt` (`Dockerfile`). After each rebuild (Upgrade, or the start at the end of Setup), once the service passes its health check, `setup.sh` runs `docker image prune -f --filter label=io.abmpt.app=abmpt`, which only removes old, untagged ABMPT images with that label and leaves every other image on the host alone.
+- Images built before the label existed do not carry it and are not removed automatically; list them with `docker image ls -f dangling=true` and remove them yourself.
+- At the end it shows the size of the ABMPT images, of `data/`, and of Docker's whole build cache (`docker system df`). The build cache cannot be filtered by label, so clearing it also clears **other projects'** cache on the host; `docker builder prune -f` therefore only runs if you type `y` at the prompt, and the default is no. ABMPT recompiles fully on every upgrade, so keeping the cache does little for its upgrade speed.
 
-> **Compose 專案名稱：** `docker-compose.yml` 固定使用專案名稱 `abmpt`。舊版沒有指定，Compose 會用資料夾名稱 `deploy`；主機上其他同樣放在 `deploy/` 的專案（例如 GitStatus）就會被當成同一個專案，出現 `Found orphan containers (abmpt)` 警告，對方執行 `--remove-orphans` 時還會刪掉 ABMPT 的容器，兩邊也共用 `deploy_default` 網路。從舊版升級時，`setup.sh` 會先正常停止並移除舊容器（伺服器照常存檔，`data/` 不受影響），再以新的專案名稱建立；舊的 `deploy_default` 網路沒有其他容器使用時一併移除。如果主機上有別的資料夾建立的同名容器 `abmpt`，腳本會停止並說明，不會動它。
+> **Compose project name:** `docker-compose.yml` fixes the project name to `abmpt`. Older versions set none, so Compose used the folder name `deploy`; other projects on the host also kept in a `deploy/` folder (GitStatus, for example) were then treated as the same project, causing `Found orphan containers (abmpt)` warnings, their `--remove-orphans` deleting ABMPT's container, and both sharing the `deploy_default` network. When upgrading from such a version, `setup.sh` first stops and removes the old container cleanly (servers save as usual, `data/` is untouched), then creates it under the new project name; the old `deploy_default` network is removed if no other container uses it. If a container named `abmpt` was created from another folder, the script stops and explains instead of touching it.
 
-## 設定（`deploy/.env`）
+## Settings (`deploy/.env`)
 
-`setup.sh` 會從 `.env.example` 建立 `.env`。這個檔案不含機密，也可以手動修改，改完執行 `sudo ./setup.sh upgrade` 讓設定生效。
+`setup.sh` creates `.env` from `.env.example`. The file holds no secrets and can be edited by hand; run `sudo ./setup.sh upgrade` afterwards to apply the changes.
 
-| 變數 | 預設 | 說明 |
+| Variable | Default | Description |
 |---|---|---|
-| `ABMPT_CONFIG_VERSION` | `5` | 檔案格式版本，由 setup.sh 管理 |
-| `ABMPT_BIND_IP` | `0.0.0.0` | 發佈 MCP 埠與遊戲埠的主機位址 |
-| `ABMPT_MCP_PORT` | `3301` | MCP 埠。容器內也聽同一個埠，服務說明中的網址才會正確 |
-| `ABMPT_TLS` | `on` | `on`＝HTTPS（自簽 CA）；`off`＝純 HTTP，未加密 |
-| `ABMPT_TLS_SANS` | `localhost,127.0.0.1` | 允許連線使用的 IP／主機名稱；HTTPS 模式下也寫進伺服器憑證 |
-| `ABMPT_EULA_ACCEPTED` | `false` | 操作者已同意 EULA。不是 `true` 時，建立實例會被拒絕 |
-| `ABMPT_EULA_ACCEPTED_AT` | | 同意的時間與帳號 |
-| `ABMPT_HOST_READERS` | | 可以唯讀開啟 `instances/`、`jars/`、`backups/` 的主機使用者，逗號分隔。只有 setup.sh 使用 |
-| `ABMPT_HOST_WRITERS` | | 可以讀寫這三個資料夾的主機使用者，逗號分隔。同時出現在兩份名單時算讀寫。只有 setup.sh 使用 |
-| `ABMPT_BOOT_TIMEOUT_SECS` | `600` | 開機逾時秒數 |
-| `ABMPT_STOP_TIMEOUT_SECS` | `90` | 正常關機的等待秒數，逾時才強制結束。必須小於 compose 的 `stop_grace_period`（3 分鐘） |
-| `ABMPT_AUTOSTART_DELAY_SECS` | `5` | 自動啟動時，各實例之間的間隔 |
-| `ABMPT_MAX_UPLOAD_MB` | `512` | 單一上傳檔案的大小上限 |
-| `ABMPT_SSH` | `off` | `on`＝讓桌面 GUI 透過 SSH 連線。由 setup.sh 第 5 步設定 |
-| `ABMPT_SSH_PORT` | `3302` | GUI 的 SSH 埠，發佈在 `ABMPT_BIND_IP` 上 |
-| `COMPOSE_FILE` | `docker-compose.yml` | 啟用 GUI 時為 `docker-compose.yml:docker-compose.ssh.yml`，後者才會發佈 SSH 埠。由 setup.sh 管理 |
-| `COMPOSE_PATH_SEPARATOR` | `:` | `COMPOSE_FILE` 的分隔字元，固定為 `:` |
+| `ABMPT_CONFIG_VERSION` | `5` | File format version, managed by setup.sh |
+| `ABMPT_BIND_IP` | `0.0.0.0` | Host address the MCP and game ports are published on |
+| `ABMPT_MCP_PORT` | `3301` | MCP port. The container listens on the same port so that the URLs in the service's help are right |
+| `ABMPT_TLS` | `on` | `on` = HTTPS (self-signed CA); `off` = plain, unencrypted HTTP |
+| `ABMPT_TLS_SANS` | `localhost,127.0.0.1` | IPs / host names allowed for connections; in HTTPS mode also written into the server certificate |
+| `ABMPT_EULA_ACCEPTED` | `false` | The operator agreed to the EULA. Unless `true`, creating instances is refused |
+| `ABMPT_EULA_ACCEPTED_AT` | | Time and account of the agreement |
+| `ABMPT_HOST_READERS` | | Host users who may open `instances/`, `jars/` and `backups/` read-only, comma-separated. Used by setup.sh only |
+| `ABMPT_HOST_WRITERS` | | Host users who may read and write those three folders, comma-separated. A user in both lists gets read-write. Used by setup.sh only |
+| `ABMPT_BOOT_TIMEOUT_SECS` | `600` | Boot timeout in seconds |
+| `ABMPT_STOP_TIMEOUT_SECS` | `90` | Seconds to wait for a clean shutdown before killing. Must be shorter than compose's `stop_grace_period` (3 minutes) |
+| `ABMPT_AUTOSTART_DELAY_SECS` | `5` | Delay between instances when autostarting |
+| `ABMPT_MAX_UPLOAD_MB` | `512` | Size limit for one uploaded file |
+| `ABMPT_SSH` | `off` | `on` = let the desktop GUI connect over SSH. Set by step 5 of setup.sh |
+| `ABMPT_SSH_PORT` | `3302` | The GUI's SSH port, published on `ABMPT_BIND_IP` |
+| `COMPOSE_FILE` | `docker-compose.yml` | With the GUI enabled `docker-compose.yml:docker-compose.ssh.yml`; only the latter publishes the SSH port. Managed by setup.sh |
+| `COMPOSE_PATH_SEPARATOR` | `:` | Separator in `COMPOSE_FILE`, always `:` |
 
-遊戲埠範圍固定為 65000–65100（同時寫在 `docker-compose.yml` 與映像檔中）。
+The game port range is fixed at 65000–65100 (written both in `docker-compose.yml` and in the image).
 
-## 桌面 GUI
+## Desktop GUI
 
-桌面 GUI（`gui/`）在自己的電腦上執行，查看各實例的狀態與趨勢圖、log，輸入主控台指令，並管理 AI 的 token。它透過 SSH 連到服務（只用來傳送 MCP，不提供 shell），建置與使用方式見 [GUI.md](GUI.md)。
+The desktop GUI (`gui/`) runs on your own computer to watch each instance's status, trend charts and log, type console commands, and manage the AI tokens. It connects to the service over SSH (used only to carry MCP; no shell). Building and using it is described in [GUI.md](GUI.md).
 
-- **啟用**：`sudo ./setup.sh` 選 Setup，在第 5 步選是。預設不啟用；不啟用時 SSH 埠不會開。
-- **管理金鑰**：清單列出主機上 root 與可登入使用者的 `~/.ssh/authorized_keys`（及 `authorized_keys2`）中支援的金鑰，以及目前已允許的金鑰（預設勾選），也可以貼上其他公鑰。勾選的金鑰寫入 `data/ssh/admin_keys`（600）。只接受 Ed25519 與 ECDSA P-384／P-521；RSA、DSA、P-256 會列在「Not listed」並說明原因。`authorized_keys` 裡金鑰前的選項（如 `from=`）不會套用，腳本會提醒。**管理金鑰只能在 setup.sh 修改**，GUI 不能新增或刪除。
-- **權限**：持有管理金鑰的人對服務有完全的權限（和 AI 的 token 相同），另外可以建立與撤銷 token。
-- **加密**：金鑰交換只用 ML-KEM 混合演算法（`mlkem768x25519-sha256`），加密只用 `chacha20-poly1305` 與 `aes256-gcm`，只接受公鑰登入，3 次失敗即斷線，最多 8 條連線，閒置 15 分鐘斷線。不支援這些演算法的 SSH 用戶端無法連線。
-- **主機金鑰**：服務第一次以 SSH 啟動時產生 `data/ssh/host_ed25519`。setup.sh 結束時印出它的指紋，GUI 第一次連線時顯示同一個指紋讓使用者比對（TOFU）；之後指紋改變，GUI 會警告並拒絕連線。刪除 `data/ssh/host_ed25519` 會產生新的主機金鑰，所有 GUI 都要重新信任。
-- **稽核**：GUI 的操作以 `ssh:<金鑰註解>` 記錄（沒有註解時用指紋前段）。每 3 秒的唯讀輪詢（實例列表、狀態、log）不記錄。
-- **埠**：SSH 埠發佈在 `ABMPT_BIND_IP` 上；Docker 發佈的埠同樣會略過 ufw／firewalld。
+- **Enabling**: run `sudo ./setup.sh`, choose Setup and answer yes in step 5. Off by default; while off, the SSH port stays closed.
+- **Admin keys**: the list shows the supported keys from `~/.ssh/authorized_keys` (and `authorized_keys2`) of root and every user who can log in on the host, plus the keys currently allowed (ticked by default); other public keys can be pasted in. Ticked keys are written to `data/ssh/admin_keys` (600). Only Ed25519 and ECDSA P-384 / P-521 are accepted; RSA, DSA and P-256 are shown under "Not listed" with the reason. Options in front of a key in `authorized_keys` (such as `from=`) are not applied, and the script warns about them. **Admin keys can only be changed in setup.sh**; the GUI cannot add or remove them.
+- **Permissions**: an admin key holder has full control of the service (like an AI token) and can also create and revoke tokens.
+- **Encryption**: key exchange only uses the ML-KEM hybrid (`mlkem768x25519-sha256`), ciphers only `chacha20-poly1305` and `aes256-gcm`; only public key login; disconnect after 3 failures; at most 8 connections; disconnect after 15 idle minutes. SSH clients without these algorithms cannot connect.
+- **Host key**: the service creates `data/ssh/host_ed25519` the first time it starts with SSH. setup.sh prints its fingerprint at the end, and the GUI shows the same fingerprint on its first connection for you to compare (TOFU); if it changes later, the GUI warns and refuses to connect. Deleting `data/ssh/host_ed25519` creates a new host key, and every GUI has to trust it again.
+- **Audit**: GUI actions are logged as `ssh:<key comment>` (the start of the fingerprint when there is no comment). The read-only polling every 3 seconds (instance list, status, log) is not logged.
+- **Port**: the SSH port is published on `ABMPT_BIND_IP`; like other Docker-published ports it bypasses ufw / firewalld.
 
-## token 管理
+## Token management
 
 ```sh
-docker exec abmpt abmpt token create claude   # 建立，明文只印一次
+docker exec abmpt abmpt token create claude   # create; the plaintext is printed once
 docker exec abmpt abmpt token list
-docker exec abmpt abmpt token revoke claude   # 立即生效，不影響其他 token
+docker exec abmpt abmpt token revoke claude   # effective immediately, other tokens unaffected
 ```
 
-伺服器只保存 token 的 SHA-256 雜湊（`data/tokens.json`）。要換發 token 時，先 revoke 再 create。桌面 GUI 的設定頁（AI token）也可以列出、建立、撤銷 token；AI 透過 HTTPS 連線時沒有這些工具。
+The server only stores the SHA-256 hash of each token (`data/tokens.json`). To replace a token, revoke it and create it again. The desktop GUI's settings page (AI tokens) can list, create and revoke tokens as well; AI clients connecting over HTTPS do not have these tools.
 
-## TLS 憑證
+## TLS certificates
 
-服務第一次啟動時，會在 `data/tls/` 產生下列檔案：
+On its first start the service creates these files in `data/tls/`:
 
-- `ca.crt`／`ca.key`：本地 CA，有效 20 年。`ca.key` 不要外流。
-- `server.crt`／`server.key`：伺服器憑證，涵蓋 `ABMPT_TLS_SANS`。修改名稱清單或接近到期時，會自動重新簽發；CA 不變，所以用戶端不需要重新設定。
+- `ca.crt` / `ca.key`: the local CA, valid for 20 years. Keep `ca.key` private.
+- `server.crt` / `server.key`: the server certificate covering `ABMPT_TLS_SANS`. It is re-issued automatically when the name list changes or it nears expiry; the CA stays the same, so clients need no changes.
 
-`setup.sh` 會把 `ca.crt` 複製到 `deploy/ca.crt`。這是公開資訊，權限為 644，請發給各台 AI 用戶端。也可以用 `docker exec abmpt abmpt ca` 印出內容。用戶端的設定方式見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
+`setup.sh` copies `ca.crt` to `deploy/ca.crt`. It is public information with mode 644; give it to every AI client machine. `docker exec abmpt abmpt ca` also prints it. Client setup is in [CLIENT-SETUP.md](CLIENT-SETUP.md).
 
-## 純 HTTP 模式
+## Plain HTTP mode
 
-`ABMPT_TLS=off` 時，服務改用 `http://<主機>:3301`，不產生也不使用任何憑證，用戶端不需要信任 CA。
+With `ABMPT_TLS=off` the service uses `http://<host>:3301`, creates and uses no certificates, and clients need not trust a CA.
 
-> **代價：** token、上傳的 jar、讀寫的設定檔內容（包括 AI 寫入的資料庫密碼）都以明文在網路上傳送。同一網段的人可以側錄 token，拿到之後就能完全控制測試伺服器。只應在受信任的開發用網路中使用。
+> **The cost:** tokens, uploaded jars and the content of config files read or written (including database passwords an AI writes) travel over the network in clear text. Anyone on the same network segment can capture a token and then fully control the test servers. Use it only on a trusted development network.
 
-- 服務啟動時會在 log 印出警告。
-- 主機名稱清單（`ABMPT_TLS_SANS`）仍然有效：用不在清單內的名稱連線會被拒絕（HTTP 403）。
-- 從 HTTPS 切到 HTTP 時，`data/tls/` 會保留；之後切回 HTTPS 會沿用同一個 CA，用戶端不需要重新設定。
-- 切換方式：重新執行 `sudo ./setup.sh` 並選 Setup，或修改 `.env` 後執行 `sudo ./setup.sh upgrade`。
+- The service logs a warning when it starts.
+- The host name list (`ABMPT_TLS_SANS`) still applies: connections using a name not in it are refused (HTTP 403).
+- Switching from HTTPS to HTTP keeps `data/tls/`; switching back reuses the same CA, so clients need no changes.
+- To switch: run `sudo ./setup.sh` again and choose Setup, or edit `.env` and run `sudo ./setup.sh upgrade`.
 
-## 資料目錄（`deploy/data/`）
+## Data directory (`deploy/data/`)
 
-所有狀態都放在這個目錄，備份或搬家時複製整個目錄即可。
+All state lives in this directory; to back up or move, copy the whole directory.
 
-| 路徑 | 內容 |
+| Path | Contents |
 |---|---|
-| `instances/<name>/` | 各實例的伺服器資料夾（世界、插件、設定、log） |
-| `instances/<代理>/servers/<name>/` | Velocity 代理的後端伺服器。代理資料夾裡另有 `velocity.toml` 與 `forwarding.secret`（modern 轉發密鑰） |
-| `meta/<name>.json` | 實例設定，含 RCON 密碼（權限 600） |
-| `jars/` | 伺服器核心 jar |
-| `uploads/` | 暫存的上傳檔，24 小時後清除 |
-| `downloads/` | `file_download` 準備好的下載檔，24 小時後清除 |
-| `backups/<name>/` | 設定檔與插件的舊版本備份。刪除實例時一併刪除 |
-| `audit/audit.jsonl` | 稽核紀錄 |
-| `cache/modrinth/` | 從 Modrinth 下載的預設插件快取（以 sha512 分資料夾），可以隨時刪除 |
-| `java/<版本>/` | 從 Adoptium 下載的 Java（解壓後 Java 11 約 126 MB），`abmpt-java.json` 記錄版本、SHA-256 與下載者。沒有實例使用時可以刪除，需要時會再下載 |
-| `tokens.json` | token 的雜湊 |
-| `tls/` | CA 與伺服器憑證 |
-| `ssh/` | 桌面 GUI 用：`admin_keys`（管理金鑰，setup.sh 寫入）與 `host_ed25519`（SSH 主機金鑰） |
+| `instances/<name>/` | Each instance's server folder (world, plugins, configs, logs) |
+| `instances/<proxy>/servers/<name>/` | A Velocity proxy's backend servers. The proxy folder also holds `velocity.toml` and `forwarding.secret` (the modern forwarding secret) |
+| `meta/<name>.json` | Instance settings, including the RCON password (mode 600) |
+| `jars/` | Server core jars |
+| `uploads/` | Uploads waiting to be used, removed after 24 hours |
+| `downloads/` | Files prepared by `file_download`, removed after 24 hours |
+| `backups/<name>/` | Old versions of config files and plugins. Deleted with the instance |
+| `audit/audit.jsonl` | Audit log |
+| `cache/modrinth/` | Cache of default plugins downloaded from Modrinth (one folder per sha512); safe to delete at any time |
+| `java/<version>/` | Java runtimes downloaded from Adoptium (Java 11 is about 126 MB unpacked); `abmpt-java.json` records the version, SHA-256 and who downloaded it. Can be deleted when no instance uses it; it is downloaded again when needed |
+| `tokens.json` | Token hashes |
+| `tls/` | CA and server certificate |
+| `ssh/` | For the desktop GUI: `admin_keys` (admin keys, written by setup.sh) and `host_ed25519` (the SSH host key) |
 
-## 主機使用者存取
+## Host user access
 
-`data/` 權限是 700，預設只有 root 和容器使用者（uid 10001）能開。要讓一般主機使用者直接瀏覽實例資料夾，在 `sudo ./setup.sh` 選 Setup，在 Host access 步驟選擇；或修改 `.env` 的 `ABMPT_HOST_READERS`、`ABMPT_HOST_WRITERS`（逗號分隔）後執行 `sudo ./setup.sh upgrade`。
+`data/` has mode 700, so by default only root and the container user (uid 10001) can open it. To let ordinary host users browse the instance folders directly, run `sudo ./setup.sh`, choose Setup and use the Host access step; or edit `ABMPT_HOST_READERS` and `ABMPT_HOST_WRITERS` (comma-separated) in `.env` and run `sudo ./setup.sh upgrade`.
 
-Host access 步驟會分別列出唯讀與讀寫的勾選清單。gum 畫面以方向鍵移動、`x` 勾選、Ctrl+A 全選，之後可以再輸入清單外的帳號（逗號分隔）。文字模式時清單如下，`[*]` 表示已選：
+The Host access step shows one checklist for read-only users and one for read-write users. In gum, move with the arrow keys, tick with `x`, select all with Ctrl+A; afterwards you can type accounts that are not in the list (comma-separated). In text mode the list looks like this, `[*]` meaning selected:
 
 ```
   Readers:
@@ -200,42 +202,42 @@ Host access 步驟會分別列出唯讀與讀寫的勾選清單。gum 畫面以�
   Numbers to toggle, * = all, - = none, or user names to add (Enter = done):
 ```
 
-- 輸入編號切換勾選，可以一次輸入多個（例如 `1 3`）。
-- `*` 全選清單上的使用者，`-` 全部取消。
-- 輸入使用者名稱可以加入清單外的帳號，例如沒有登入 shell 的帳號。不存在的帳號和 root 會被拒絕。
-- 直接按 Enter 完成。
-- 清單列出主機上可以登入的一般帳號（UID 在 `/etc/login.defs` 的 `UID_MIN`～`UID_MAX` 之間、shell 不是 `nologin`／`false`），以及目前名單中的帳號。
+- Type numbers to toggle; several at once work (e.g. `1 3`).
+- `*` selects every user in the list, `-` clears them all.
+- Type a user name to add an account not in the list, such as one without a login shell. Nonexistent accounts and root are refused.
+- Press Enter on its own to finish.
+- The list shows the host's ordinary login accounts (UID between `UID_MIN` and `UID_MAX` in `/etc/login.defs`, shell not `nologin` / `false`) and the accounts already in the lists.
 
-| 權限 | 可以做的事 |
+| Access | Allows |
 |---|---|
-| 唯讀 | 瀏覽與複製 `instances/`、`jars/`、`backups/` 裡的檔案 |
-| 讀寫 | 另外可以修改、新增、刪除這三個資料夾裡的檔案 |
+| Read-only | Browsing and copying files in `instances/`, `jars/` and `backups/` |
+| Read-write | Also changing, adding and deleting files in those three folders |
 
-做法與限制：
+How it works, and its limits:
 
-- 使用 POSIX ACL，主機需要安裝 `acl` 套件（`setfacl`），檔案系統要支援 ACL（ext4、xfs 預設支援）。名單是空的時候不需要。
-- `data/` 本身只給這些使用者「穿過」（x）權限，不能列出內容。`tokens.json`、`tls/`、`meta/`、`uploads/`、`downloads/`、`audit/`、`cache/` 維持只有容器使用者能開。服務每次啟動時也會把這些資料夾重設為 700。
-- 三個資料夾設有預設 ACL，伺服器之後產生的檔案（世界、log、新實例）也會自動套用。讀寫使用者建立的檔案，服務一樣能讀寫。
-- 每次執行 setup.sh（包含 `upgrade`）都會清掉這三個資料夾的 ACL 再依名單重建，從名單移除的使用者會立即失去權限。
-- **兩種權限都看得到明文秘密值**：`server.properties` 的 `rcon.password`、插件設定裡的資料庫密碼等。只加入信任的使用者。
-- **讀寫會繞過服務的鎖與稽核紀錄。** 伺服器執行中直接修改檔案，可能被伺服器覆蓋，或讓世界損毀。修改前先關閉該實例；可以的話優先透過 MCP 工具修改。
+- POSIX ACLs are used, so the host needs the `acl` package (`setfacl`) and a file system with ACL support (ext4 and xfs have it by default). Not needed while the lists are empty.
+- On `data/` itself these users only get traverse (x) permission and cannot list it. `tokens.json`, `tls/`, `meta/`, `uploads/`, `downloads/`, `audit/` and `cache/` stay accessible to the container user only, and the service resets those folders to 700 every time it starts.
+- The three folders have default ACLs, so files the servers create later (worlds, logs, new instances) get them too. Files created by read-write users remain readable and writable by the service.
+- Every setup.sh run (including `upgrade`) clears the ACLs on those three folders and rebuilds them from the lists, so a user removed from a list loses access immediately.
+- **Both levels can see secrets in clear text**: `rcon.password` in `server.properties`, database passwords in plugin configs and so on. Only add users you trust.
+- **Read-write access bypasses the service's locks and audit log.** Editing files while a server runs may be overwritten by the server or corrupt the world. Stop the instance before editing, and prefer the MCP tools when possible.
 
-## 搬到其他主機
+## Moving to another host
 
-1. 在舊主機的 `deploy/` 中執行 `docker compose down`，等所有伺服器存檔關機。
-2. 把整個專案目錄（含 `deploy/data/` 與 `deploy/.env`）複製到新主機，並保留檔案擁有者，例如使用 `sudo rsync -a`。
-3. 在新主機執行 `sudo ./setup.sh`，選 Setup，更新綁定位址與主機名稱。新主機上的使用者名稱不同時，也要更新 Host access 的名單（ACL 會依名單重建，不需要用 `rsync -A` 保留）。
+1. In `deploy/` on the old host, run `docker compose down` and wait for every server to save and shut down.
+2. Copy the whole project directory (including `deploy/data/` and `deploy/.env`) to the new host, keeping file owners, e.g. with `sudo rsync -a`.
+3. On the new host run `sudo ./setup.sh`, choose Setup, and update the bind address and host names. If user names differ on the new host, update the Host access lists too (the ACLs are rebuilt from the lists, so `rsync -A` is not needed).
 
-## 稽核紀錄
+## Audit log
 
-`data/audit/audit.jsonl` 每一行是一筆 JSON，欄位如下：
+Each line of `data/audit/audit.jsonl` is one JSON record with these fields:
 
-- `ts`：時間
-- `agent`：依 token 分辨的 AI
-- `instance`：操作的實例
-- `action`：做了什麼
-- `detail`：參數摘要
-- `ok`：是否成功
-- `result`：結果摘要
+- `ts`: time
+- `agent`: the AI, as identified by its token
+- `instance`: the instance acted on
+- `action`: what was done
+- `detail`: a summary of the arguments
+- `ok`: whether it succeeded
+- `result`: a summary of the result
 
-紀錄中不會出現 token、RCON 密碼，或寫入設定檔的內容。
+Tokens, RCON passwords and the content written to config files never appear in the log.

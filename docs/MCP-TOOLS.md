@@ -1,263 +1,266 @@
-# MCP 工具一覽
+# MCP tools
 
-> 最後修改：2026-12-11 ｜ 基於 commit：`f44f3bd`
+> Last modified: 2026-12-12 | Base commit: `66eeddb`
 
-服務在 `https://<主機>:3301/mcp`（純 HTTP 模式為 `http://`）提供以下 30 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
+English | [繁體中文](zh-tw/MCP-TOOLS.md)
 
-相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。桌面 GUI 透過 SSH 呼叫同一組工具，另外多了 token 管理工具（見[最後一節](#token-管理只限桌面-gui)），見 [GUI.md](GUI.md)。
+The service provides the 30 tools below at `https://<host>:3301/mcp` (`http://` in plain HTTP mode). AI clients get each tool's description and parameter schema automatically when they connect; this document is the overview for people. Client setup is in [CLIENT-SETUP.md](CLIENT-SETUP.md).
 
-## 典型流程
+See also: [Deployment and operations](DEPLOY.md), [Development guide](PROJECT-DEV.md). The desktop GUI calls the same tools over SSH and has a few extra token management tools (see [the last section](#token-management-desktop-gui-only)); see [GUI.md](GUI.md).
 
-以「AI 寫好插件，在真實伺服器上測試」為例：
+## Typical workflow
 
-1. `core_jar_download` 從 PaperMC 下載 Paper／Folia jar 存成伺服器核心（只需做一次）；也可以 `PUT /upload` 上傳後用 `core_jar_import`。
-2. `instance_create` 建立實例，自動選用該版本需要的 Java（沒有就先從 Adoptium 下載），預設會從 Modrinth 安裝 FreedomChat 與 LuckPerms。
-3. `PUT /upload` 上傳插件 jar，再用 `plugin_deploy` 部署。
-4. `instance_initialize` 開機一次，讓伺服器和插件產生設定檔。
-5. `properties_set` 調整 `server.properties`，`file_read`／`file_edit` 調整其他設定檔。
-6. `instance_start` 開機。
-7. `console_command` 執行指令測試，`logs_tail` 看結果。
-8. 改完程式後再上傳，`plugin_deploy`（`restart=true`）換版；有問題就 `plugin_rollback`。
-9. 需要乾淨的世界時，停機後 `world_reset`。
-10. 使用者要求時，`instance_delete` 刪除實例。
+For example, "an AI wrote a plugin and tests it on a real server":
 
-要測試 Velocity 群組（代理伺服器加多台後端），見下方 [Velocity 群組](#velocity-群組)。
+1. `core_jar_download` downloads a Paper / Folia jar from PaperMC and stores it as a server core (only needed once). Alternatively upload one with `PUT /upload` and store it with `core_jar_import`.
+2. `instance_create` creates an instance. It picks the Java the core's version needs (downloading it from Adoptium first if missing) and by default installs FreedomChat and LuckPerms from Modrinth.
+3. Upload the plugin jar with `PUT /upload` and deploy it with `plugin_deploy`.
+4. `instance_initialize` boots the server once so it and its plugins write their config files.
+5. Adjust `server.properties` with `properties_set` and other config files with `file_read` / `file_edit`.
+6. `instance_start` starts the server.
+7. Test with `console_command` and check the result with `logs_tail`.
+8. After changing the code, upload again and swap versions with `plugin_deploy` (`restart=true`); if something breaks, `plugin_rollback`.
+9. For a clean world, stop the server and run `world_reset`.
+10. When the user asks, delete the instance with `instance_delete`.
 
-## 共通規則
+To test a Velocity network (a proxy with several backends), see [Velocity networks](#velocity-networks) below.
 
-- **鎖定**：標示「🔒」的工具會改變實例狀態，執行期間會鎖住該實例。其他 AI 同時對同一個實例做這類操作時，會立即收到錯誤，內容寫明是誰正在做什麼，不會排隊。
-- **開機排隊**：不同實例的開機一次只進行一個，後到的會等待。
-- **等待完成**：開機、重啟、初始化都會等伺服器真正開完機才回傳。第一次啟動 Paper 可能要好幾分鐘，用戶端的工具逾時建議設 15 分鐘以上。開機逾時預設 600 秒。
-- **機密**：回傳內容中不會出現 RCON 密碼、token 或其他已知的機密。
-- **稽核**：每次呼叫都會記錄到 `data/audit/audit.jsonl`，包括哪個 AI、哪個實例、做了什麼、是否成功。
-- **名稱**：實例與核心 jar 的名稱只能使用 `a-z`、`0-9`、`_`、`-`，最多 32 個字元，開頭必須是英數字。
+## Common rules
 
-## 上傳檔案（`PUT /upload`）
+- **Locking**: tools marked 🔒 change an instance's state and lock that instance while they run. Another AI doing such an operation on the same instance at the same time gets an error right away saying who is doing what; calls do not queue.
+- **Boot queue**: only one instance boots at a time; later boots wait.
+- **Waiting for completion**: start, restart and initialize wait until the server has really finished booting. The first start of a Paper server can take several minutes, so set the client's tool timeout to 15 minutes or more. The boot timeout is 600 seconds by default.
+- **Secrets**: replies never contain RCON passwords, tokens or other known secrets.
+- **Audit**: every call is recorded in `data/audit/audit.jsonl`: which AI, which instance, what it did, and whether it succeeded.
+- **Names**: instance and core jar names may only use `a-z`, `0-9`, `_` and `-`, at most 32 characters, starting with a letter or digit.
 
-jar 檔不經過工具參數，而是另外用 HTTP PUT 上傳，需要同一組 token：
+## Uploading files (`PUT /upload`)
+
+Jars do not go through tool arguments; they are uploaded with a separate HTTP PUT using the same token:
 
 ```sh
 curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
-  --upload-file MyPlugin.jar "https://<主機>:3301/upload?filename=MyPlugin.jar"
+  --upload-file MyPlugin.jar "https://<host>:3301/upload?filename=MyPlugin.jar"
 ```
 
-- 回傳 `upload_id`、大小、SHA-256；如果是插件，也會附上 `plugin.yml`（或 `velocity-plugin.json`）裡的名稱與版本。
-- `upload_id` 24 小時內有效，之後交給 `core_jar_import` 或 `plugin_deploy`。
-- 檔名必須以 `.jar` 結尾，內容必須是 zip 格式；大小上限預設 512 MB。超過 2 分鐘沒有收到資料就中斷。
-- 桌面 GUI 不用 token，改走 SSH 的 `abmpt-upload` 子系統上傳，見 [PROJECT-DEV.md](PROJECT-DEV.md)；結果與這裡相同。
+- Returns an `upload_id`, the size and the SHA-256; for plugins also the name and version from `plugin.yml` (or `velocity-plugin.json`).
+- The `upload_id` is valid for 24 hours; hand it to `core_jar_import` or `plugin_deploy`.
+- The file name must end in `.jar` and the content must be a zip; the size limit is 512 MB by default. The upload is aborted if no data arrives for 2 minutes.
+- The desktop GUI uses no token; it uploads through the SSH `abmpt-upload` subsystem instead (see [PROJECT-DEV.md](PROJECT-DEV.md)), with the same result.
 
-## 下載檔案（`file_download` + `GET /download/<id>`）
+## Downloading files (`file_download` + `GET /download/<id>`)
 
-AI 要把實例裡的檔案（log、設定檔、crash report、世界等）拿回自己的電腦時，先呼叫 `file_download` 打包，再用同一組 token 下載：
+To bring files from an instance (logs, config files, crash reports, worlds and so on) back to its own computer, an AI first packs them with `file_download`, then downloads them with the same token:
 
 ```sh
-curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN"   -o a-20261128-085519.zip "https://<主機>:3301/download/<download_id>"
+curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
+  -o a-20261128-085519.zip "https://<host>:3301/download/<download_id>"
 ```
 
-- `file_download` 的回傳會直接附上這行指令（`<主機>` 要換成實際位址）。
-- 只有一個一般檔案時原樣下載；**超過一個路徑，或路徑是資料夾，就打包成 zip**，zip 內的路徑相對於實例資料夾，檔名為 `<實例>-<時間>.zip`。
-- 下載暫存在 `data/downloads/`，**24 小時後清除**；期間可以重複下載。回應標頭 `X-Content-SHA256` 可用來核對。
-- 桌面 GUI 不用 token，改走 SSH 的 `abmpt-download` 子系統取回同一份暫存檔，見 [PROJECT-DEV.md](PROJECT-DEV.md)。
+- The `file_download` reply includes this command (replace `<host>` with the real address).
+- A single regular file is downloaded as is; **more than one path, or a folder, is packed into a zip** with paths relative to the instance folder, named `<instance>-<time>.zip`.
+- Downloads are kept in `data/downloads/` and **removed after 24 hours**; until then they can be downloaded again. The `X-Content-SHA256` response header can be used to check them.
+- The desktop GUI uses no token; it fetches the same prepared file through the SSH `abmpt-download` subsystem (see [PROJECT-DEV.md](PROJECT-DEV.md)).
 
-## 服務資訊
+## Service information
 
-| 工具 | 說明 |
+| Tool | Parameters | Description |
+|---|---|---|
+| `server_info` | — | Overview of the service: game port range, installed Java versions (`java_runtimes`) and downloadable ones (`java_downloadable`), timeouts, upload limit, how to upload, and the suggested workflow. Call this first when unsure. |
+| `java_install` | `version` | Download a Java runtime from Adoptium (Eclipse Temurin JRE 8, 11, 17, 21, 25); see [Java versions](#java-versions) below. Does nothing if it is already there. `instance_create` / `instance_update` also download on their own when needed. |
+
+## Server core jars
+
+| Tool | Parameters | Description |
+|---|---|---|
+| `core_jar_list` | — | List the stored Paper / Folia / Velocity core jars. |
+| `core_jar_versions` | `project` | List the versions PaperMC offers (`paper`, `folia`, `velocity`), newest first: support status, minimum Java, whether it is a pre-release, number of builds. |
+| `core_jar_download` | `project`, `version`, `build`, `allow_unstable`, `name` (all optional except `project`) | Download from PaperMC and store it as a core jar, with no upload. See below. |
+| `core_jar_import` | `upload_id`, `name` | Store an uploaded jar as a core under the given name, e.g. `paper-1.21.10-120`. Refused if the name already exists. |
+| `core_jar_delete` | `name` | Delete a core jar. Refused while an instance uses it; the reply lists those instances. |
+
+### Downloading from PaperMC (`core_jar_download`)
+
+- The source is PaperMC's download service Fill (`fill.papermc.io` API v3, files on `fill-data.papermc.io`). The size and SHA-256 are checked after the download, and the jar must really be the Paper / Folia / Velocity that was asked for.
+- **Only STABLE builds by default**: without `build`, the newest STABLE build of the version; without `version`, the newest version that has a STABLE build. PaperMC strongly advises against unstable builds, so set `allow_unstable=true` only when the user asks for one (for example, Paper 26.4 currently only has ALPHA builds).
+- The default name is `<project>-<version>-<build>`, e.g. `paper-1-16-5-794`. If that name already holds the same file, the reply says so; a different file under the same name is refused.
+- The returned `java` is the Java version `instance_create` will pick for this core.
+- The size limit is the upload limit (512 MB by default). Old versions (marked `UNSUPPORTED` by PaperMC) can be downloaded but no longer get security fixes.
+
+### Java versions
+
+- Java 25 is built into the image. Java 8, 11, 17 and 21 are downloaded from Adoptium (Eclipse Temurin JRE) the first time they are needed, into `data/java/<version>/`, and reused after that.
+- After the download, the size and SHA-256 are checked, then the GPG signature is verified with the built-in Adoptium signing key (fingerprint `3B04 D753 C905 0D9A 5D34 3F39 843C 48A5 65F8 F04B`); only then is it unpacked. Only download URLs under `github.com/adoptium/` are accepted.
+- When `instance_create` gets no `java` (or `auto`), it picks by the core's Minecraft version: 1.12 and older 8, 1.13–1.16 11, 1.17–1.20.4 17, 1.20.5–1.21.x 21, 26.x 25. Velocity and cores whose version cannot be read get the default, 25.
+- An existing instance can switch Java with `instance_update`'s `java` (for example set a 1.16.5 instance to `11`); the instance must be stopped.
+- Downloads only happen when a tool is called; the service never downloads or updates in the background. To move to a newer patch release, currently delete `data/java/<version>/` and install it again.
+
+## Instance lifecycle
+
+| Tool | Parameters | Description |
+|---|---|---|
+| `instance_list` | — | List all instances: type (`kind`: `server` is Paper / Folia, `velocity` is a proxy), its proxy (`proxy`, backends only) or its backends (`backends`, proxies only), status, core, game port, memory, autostart, online players, installed plugins. |
+| `instance_get` | `name` | Show one instance, with the same fields. |
+| `instance_stats` | — | Resource usage: the host's CPU count, load and memory, and for each instance's java process the CPU (since the previous call, 100% = one core; the first call after a start averages since the start), resident memory, thread count and uptime. Running servers also report TPS (from the console `tps` command): Paper as `tps` (1 / 5 / 15 minute averages), Folia as `region_tps` (lowest / median / highest TPS across regions), none for Velocity. RCON results for player counts and TPS are kept for 10 seconds. |
+| `instance_create` | `name`, `core_jar`, `memory`, `autostart` (optional, default false), `default_plugins` (optional), `proxy` (optional), `java` (optional) | Create an instance without starting it. For `java` see [Java versions](#java-versions); a needed download happens first, and if it fails nothing is created. The core jar decides the type: a Paper / Folia server or a Velocity proxy. `proxy` puts the new server behind a proxy; see [Velocity networks](#velocity-networks). The game port is assigned automatically. Plugins and default settings are installed by default; see below. The EULA is accepted on the strength of the operator's agreement during setup. `memory` is e.g. `2G` or `1536M`, at least 512M. |
+| `instance_initialize` 🔒 | `name` | Boot once and shut down cleanly so the server and all plugins write their config files. Bound to 127.0.0.1 meanwhile, so no player can join. Reports the generated files and boot errors. Can be repeated after deploying new plugins. The instance must be stopped. |
+| `instance_update` 🔒 | `name`, `memory`, `autostart`, `core_jar`, `java` (all optional) | Change settings. `memory`, `core_jar` and `java` need the instance stopped and apply on the next start. `java` can be `auto` to choose again for the current core. |
+| `instance_start` 🔒 | `name` | Start and wait until booted; reports success and errors during boot. |
+| `instance_stop` 🔒 | `name` | Shut down cleanly (saving the world); killed only after a timeout. |
+| `instance_restart` 🔒 | `name` | Shut down cleanly and start again; reports both stages. |
+| `instance_delete` 🔒 | `name`, `confirm` | **Permanently delete** the instance and all its data (world, plugins, configs, logs, backups). Cannot be undone. `confirm` must be `true`. A running instance is shut down first. Refused for a proxy that still has backends; delete those first. |
+
+### Defaults when creating an instance
+
+**Default plugins**: downloaded from [Modrinth](https://modrinth.com) for the core jar's version and put in `plugins/`.
+
+| `default_plugins` | Result |
 |---|---|
-| `server_info` | 服務概況：遊戲埠範圍、已安裝的 Java 版本（`java_runtimes`）與可下載的版本（`java_downloadable`）、逾時設定、上傳上限、上傳方式與建議流程。不確定怎麼用時先呼叫這個。 |
-| `java_install` | `version` | 從 Adoptium 下載 Java 執行環境（Eclipse Temurin JRE 8、11、17、21、25），見下方 [Java 版本](#java-版本)。已經有了就不做任何事。`instance_create`／`instance_update` 需要時也會自己下載。 |
+| omitted | All of them. Paper / Folia: `freedomchat` ([FreedomChat](https://modrinth.com/plugin/freedomchat)), `luckperms` ([LuckPerms](https://modrinth.com/plugin/luckperms)). Velocity: `velocircon` ([Velocircon](https://modrinth.com/plugin/velocircon), provides the RCON console), `viaversion` ([ViaVersion](https://modrinth.com/plugin/viaversion)), `viabackwards` ([ViaBackwards](https://modrinth.com/plugin/viabackwards)), `luckperms`. ViaVersion / ViaBackwards let clients of other Minecraft versions join through the proxy |
+| `[]` | None |
+| `["luckperms"]` etc. | Only those listed. An unknown name (including one the platform does not have, such as `freedomchat` on Velocity) is an error, and no instance is created |
 
-## 伺服器核心 jar
+- The version and platform are read from the core jar's `META-INF/versions.list` (e.g. `26.3/folia-26.3.jar` → Folia 26.3); only versions matching both the game version and the platform (`paper` or `folia`) are chosen, releases first. Velocity jars are recognised from the manifest and matched by the `velocity` platform only, not by game version.
+- Downloads are checked against the sha512 Modrinth publishes and cached in `data/cache/modrinth/`, so later instances do not download the same file again. Looking up versions still needs Modrinth.
+- If a download fails (Modrinth unreachable, no matching version, core version unreadable), **the instance is still created**; `default_plugins[].error` in the reply says why, and the plugin can be installed later with `plugin_deploy`.
+- Besides the instance, the reply has `default_plugins` (installed or not, version, file name or error for each) and a `note`.
 
-| 工具 | 參數 | 說明 |
+**Default `server.properties`**:
+
+| Key | Value | Why |
 |---|---|---|
-| `core_jar_list` | — | 列出已儲存的 Paper／Folia／Velocity 核心 jar。 |
-| `core_jar_versions` | `project` | 列出 PaperMC 提供的版本（`paper`、`folia`、`velocity`），新的在前：支援狀態、最低 Java、是否為預覽版、build 數。 |
-| `core_jar_download` | `project`、`version`、`build`、`allow_unstable`、`name`（除 `project` 外皆選填） | 從 PaperMC 下載並存成核心 jar，不必上傳。見下方說明。 |
-| `core_jar_import` | `upload_id`、`name` | 把上傳的 jar 存成指定名稱的核心，例如 `paper-1.21.10-120`。名稱已存在時會被拒絕。 |
-| `core_jar_delete` | `name` | 刪除核心 jar。仍有實例使用時會被拒絕，並列出使用中的實例。 |
+| `online-mode` | `false` | Test clients can log in with any name, without a paid account |
+| `enforce-secure-profile` | `false` | Goes with offline mode: signed chat is not required |
+| `difficulty` | `peaceful` | No hostile mobs to disturb tests |
 
-### 從 PaperMC 下載（`core_jar_download`）
+These are only initial values and are not enforced; change them with `properties_set` before the first start. Note that in 26.x the difficulty is stored in the world once it is generated; to change it later use the `/difficulty` command or `world_reset`.
 
-- 來源是 PaperMC 的下載服務 Fill（`fill.papermc.io` API v3，檔案在 `fill-data.papermc.io`），下載後核對大小與 SHA-256，再確認 jar 真的是所要求的 Paper／Folia／Velocity。
-- **預設只取 STABLE build**：不填 `build` 時取該版本最新的 STABLE build；不填 `version` 時取最新一個有 STABLE build 的版本。PaperMC 強烈不建議使用不穩定版，只有使用者明確要求時才設 `allow_unstable=true`（例如目前 Paper 26.4 只有 ALPHA）。
-- 名稱預設為 `<project>-<版本>-<build>`，例如 `paper-1-16-5-794`。同名且內容相同時直接回報已存在；同名但內容不同會被拒絕。
-- 回傳的 `java` 是 `instance_create` 會為這個核心自動選用的 Java 版本。
-- 大小上限同上傳（預設 512 MB）。舊版本（PaperMC 標示 `UNSUPPORTED`）也能下載，但不再有安全修補。
+Instance statuses: `created` (new, never started), `stopped`, `initializing`, `starting`, `running`, `stopping`.
 
-### Java 版本
+## Velocity networks
 
-- 映像內建 Java 25。8、11、17、21 第一次需要時從 Adoptium（Eclipse Temurin JRE）下載，存在 `data/java/<版本>/`，之後重複使用。
-- 下載後先核對大小與 SHA-256，再用內建的 Adoptium 簽章公鑰（指紋 `3B04 D753 C905 0D9A 5D34 3F39 843C 48A5 65F8 F04B`）驗證 GPG 簽章，通過才解壓。只接受 `github.com/adoptium/` 的下載網址。
-- `instance_create` 的 `java` 不填（或填 `auto`）時，依核心的 Minecraft 版本選擇：1.12 以前 8、1.13–1.16 11、1.17–1.20.4 17、1.20.5–1.21.x 21、26.x 25；Velocity 與讀不出版本的核心用預設的 25。
-- 已存在的實例可以用 `instance_update` 的 `java` 換版本（例如把 1.16.5 的實例改成 `11`），實例必須停止。
-- 下載只在呼叫工具時發生，服務不會自己在背景下載或更新。要換到較新的修補版，目前要刪除 `data/java/<版本>/` 後重新安裝。
-
-## 實例生命週期
-
-| 工具 | 參數 | 說明 |
-|---|---|---|
-| `instance_list` | — | 列出所有實例：類型（`kind`：`server` 是 Paper／Folia、`velocity` 是代理）、所屬代理（`proxy`，後端才有）或後端清單（`backends`，代理才有）、狀態、核心、遊戲埠、記憶體、是否自動啟動、線上玩家、已安裝的插件。 |
-| `instance_get` | `name` | 顯示單一實例，欄位同上。 |
-| `instance_stats` | — | 資源用量：主機的 CPU 數、負載、記憶體，以及每個實例 java 行程的 CPU（自上次呼叫以來，100% 為一個核心；開機後第一次為開機以來的平均）、常駐記憶體、執行緒數、執行時間；執行中的伺服器另有 TPS（以主控台 `tps` 取得）：Paper 為 `tps`（1／5／15 分鐘平均），Folia 為 `region_tps`（各區域 TPS 的最低／中位數／最高），Velocity 沒有。玩家數與 TPS 的 RCON 結果會保留 10 秒。 |
-| `instance_create` | `name`、`core_jar`、`memory`、`autostart`（選填，預設 false）、`default_plugins`（選填）、`proxy`（選填）、`java`（選填） | 建立實例，不會開機。`java` 見 [Java 版本](#java-版本)，需要下載時先下載再建立，下載失敗就不建立。核心 jar 決定類型：Paper／Folia 伺服器或 Velocity 代理。`proxy` 指定要建立在哪個代理後面，見 [Velocity 群組](#velocity-群組)。遊戲埠自動分配。預設會安裝插件並寫入預設設定，見下方說明。EULA 依安裝時操作者的同意自動接受。`memory` 例如 `2G`、`1536M`，最少 512M。 |
-| `instance_initialize` 🔒 | `name` | 開機一次再正常關機，讓伺服器與所有插件產生設定檔。期間綁定在 127.0.0.1，玩家連不進來。回傳產生的檔案與開機錯誤。部署新插件後可以再執行。實例必須是停止狀態。 |
-| `instance_update` 🔒 | `name`、`memory`、`autostart`、`core_jar`、`java`（皆選填） | 修改設定。`memory`、`core_jar`、`java` 需要實例停止，下次開機生效。`java` 可填 `auto`，依目前的核心重新選擇。 |
-| `instance_start` 🔒 | `name` | 開機並等待完成，回傳成功與否和開機期間的錯誤。 |
-| `instance_stop` 🔒 | `name` | 正常關機（會存檔），逾時才強制結束。 |
-| `instance_restart` 🔒 | `name` | 正常關機後再開機，回傳兩個階段的結果。 |
-| `instance_delete` 🔒 | `name`、`confirm` | **永久刪除**實例與所有資料（世界、插件、設定、log、備份），無法復原。`confirm` 必須是 `true`。執行中的實例會先關機。代理還有後端時會被拒絕，要先刪除後端。 |
-
-### 建立實例時的預設值
-
-**預設插件**：從 [Modrinth](https://modrinth.com) 下載符合核心 jar 版本的插件，放進 `plugins/`。
-
-| `default_plugins` 的值 | 結果 |
-|---|---|
-| 不填 | 安裝全部。Paper／Folia：`freedomchat`（[FreedomChat](https://modrinth.com/plugin/freedomchat)）、`luckperms`（[LuckPerms](https://modrinth.com/plugin/luckperms)）。Velocity：`velocircon`（[Velocircon](https://modrinth.com/plugin/velocircon)，提供 RCON 主控台）、`viaversion`（[ViaVersion](https://modrinth.com/plugin/viaversion)）、`viabackwards`（[ViaBackwards](https://modrinth.com/plugin/viabackwards)）、`luckperms`。ViaVersion／ViaBackwards 讓其他 Minecraft 版本的用戶端也能經由代理進入 |
-| `[]` | 不安裝 |
-| `["luckperms"]` 等 | 只安裝列出的；不認得的名稱（包括該平台沒有的，例如在 Velocity 上指定 `freedomchat`）會直接回錯誤，不建立實例 |
-
-- 版本與平台從核心 jar 的 `META-INF/versions.list` 讀出（例如 `26.3/folia-26.3.jar` → Folia 26.3），只挑同時符合遊戲版本與平台（`paper` 或 `folia`）的版本，正式版優先。Velocity jar 從 manifest 辨識，只依平台 `velocity` 挑選，不看遊戲版本。
-- 下載後會核對 Modrinth 公布的 sha512，並快取在 `data/cache/modrinth/`，之後建立實例就不必再下載同一個檔案。查詢版本仍需要連上 Modrinth。
-- 下載失敗（連不上 Modrinth、找不到符合的版本、讀不出核心版本）時，**實例照樣建立**，回傳的 `default_plugins[].error` 會說明原因，之後可以用 `plugin_deploy` 自行安裝。
-- 回傳內容除了實例資訊，還多了 `default_plugins`（每個插件是否安裝、版本、檔名或錯誤）與 `note`。
-
-**預設 `server.properties`**：
-
-| 參數 | 值 | 原因 |
-|---|---|---|
-| `online-mode` | `false` | 測試用戶端可以用任意名稱登入，不需要正版帳號驗證 |
-| `enforce-secure-profile` | `false` | 搭配離線模式，不要求簽章的聊天資料 |
-| `difficulty` | `peaceful` | 不生怪，減少測試時的干擾 |
-
-這些只是建立時的初始值，不會強制。第一次開機前可以用 `properties_set` 修改。注意 26.x 的難度在世界生成後就存在世界裡，之後要改請用 `/difficulty` 指令或 `world_reset`。
-
-實例狀態：`created`（剛建立，未開過機）、`stopped`、`initializing`、`starting`、`running`、`stopping`。
-
-## Velocity 群組
-
-用一台 [Velocity](https://papermc.io/software/velocity) 代理串起多台 Paper／Folia 後端，測試跨伺服器的插件。資料夾結構：
+One [Velocity](https://papermc.io/software/velocity) proxy connects several Paper / Folia backends for testing cross-server plugins. Folder layout:
 
 ```
 instances/
-  server-0/                     一般伺服器
-  velocity-1/                   代理（velocity.toml、plugins/、forwarding.secret）
+  server-0/                     a standalone server
+  velocity-1/                   the proxy (velocity.toml, plugins/, forwarding.secret)
     servers/
-      velocity-1-server0/       後端
+      velocity-1-server0/       backends
       velocity-1-server1/
 ```
 
-步驟：
+Steps:
 
-1. `core_jar_download`（`project=velocity`）下載 Velocity，或上傳後 `core_jar_import`，例如存成 `velocity-431`。
-2. `instance_create` 建立代理：`{"name": "velocity-1", "core_jar": "velocity-431", "memory": "512M"}`。
-3. `instance_create` 建立後端，加上 `proxy`：`{"name": "velocity-1-server0", "core_jar": "folia-263", "memory": "2G", "proxy": "velocity-1"}`。
-4. 各自 `instance_initialize`、`instance_start`，**先開後端，再開代理**。開關機都是個別操作，沒有群組指令。
-5. 玩家連代理的遊戲埠（`instance_list` 中代理的 `game_port`）。
+1. Download Velocity with `core_jar_download` (`project=velocity`), or upload it and `core_jar_import`, for example as `velocity-431`.
+2. Create the proxy with `instance_create`: `{"name": "velocity-1", "core_jar": "velocity-431", "memory": "512M"}`.
+3. Create each backend with `instance_create` plus `proxy`: `{"name": "velocity-1-server0", "core_jar": "folia-263", "memory": "2G", "proxy": "velocity-1"}`.
+4. `instance_initialize` and `instance_start` each of them, **backends first, then the proxy**. Every instance is started and stopped on its own; there is no group command.
+5. Players connect to the proxy's game port (the proxy's `game_port` in `instance_list`).
 
-服務管理的部分：
+What the service manages:
 
-- **代理的 `velocity.toml`**：建立時寫入 `online-mode = false`、`force-key-authentication = false`（之後可以改）。每次開機前強制寫入：`bind`（代理的遊戲埠）、`player-info-forwarding-mode = "modern"`、`forwarding-secret-file`、`[servers]`（就是這個代理的所有後端，位址 `127.0.0.1:<埠>`）。`try` 的順序可以自行修改，會保留；`[forced-hosts]` 中指向不存在伺服器的項目會被移除。
-- **轉發密鑰**：建立代理時產生隨機的 `forwarding.secret`，每次後端開機前寫進後端的 `config/paper-global.yml`（`proxies.velocity`：`enabled: true`、`online-mode: false`、`secret`）。密鑰和其他機密一樣不會出現在工具回傳中。只支援 modern 轉發，不支援 BungeeCord／legacy。
-- **後端只聽 127.0.0.1**：玩家只能經由代理進入。後端的 `server.properties` 預設值與一般伺服器相同。
-- **新增或刪除後端後要重啟代理**，代理才會更新 `[servers]`。
-- **主控台**：Velocircon 透過環境變數取得 RCON 埠與密碼，密碼不會寫進 `plugins/velocircon/rcon.yml`。不想裝時建立代理帶 `default_plugins: []`，之後 `console_command` 會回錯誤，改用 `logs_tail`。
-- **資料夾隔離**：對代理使用 `file_list`、`file_read`、`file_download` 等工具時，看不到也碰不到 `servers/`；後端的檔案請用後端自己的名稱操作。
-- **不適用於代理的工具**：`properties_get`、`properties_set`、`world_reset`。代理的設定請用 `file_read`／`file_edit` 修改 `velocity.toml`。
-- 刪除代理前要先刪除它的所有後端。
+- **The proxy's `velocity.toml`**: on creation it writes `online-mode = false` and `force-key-authentication = false` (changeable later). Before every start it enforces `bind` (the proxy's game port), `player-info-forwarding-mode = "modern"`, `forwarding-secret-file` and `[servers]` (exactly this proxy's backends, at `127.0.0.1:<port>`). The order in `try` can be edited and is kept; entries in `[forced-hosts]` pointing at servers that no longer exist are removed.
+- **Forwarding secret**: a random `forwarding.secret` is generated with the proxy and written into each backend's `config/paper-global.yml` before it starts (`proxies.velocity`: `enabled: true`, `online-mode: false`, `secret`). Like other secrets it never appears in tool replies. Only modern forwarding is supported, not BungeeCord / legacy.
+- **Backends listen on 127.0.0.1 only**: players can only enter through the proxy. A backend's `server.properties` defaults are the same as a standalone server's.
+- **Restart the proxy after adding or removing a backend** so it updates `[servers]`.
+- **Console**: Velocircon gets the RCON port and password from environment variables, so the password is never written to `plugins/velocircon/rcon.yml`. Without it (create the proxy with `default_plugins: []`), `console_command` returns an error; use `logs_tail` instead.
+- **Folder isolation**: `file_list`, `file_read`, `file_download` and the like on a proxy cannot see or touch `servers/`; work on a backend's files under the backend's own name.
+- **Tools that do not apply to a proxy**: `properties_get`, `properties_set`, `world_reset`. Change the proxy's settings in `velocity.toml` with `file_read` / `file_edit`.
+- A proxy can only be deleted after all its backends.
 
-## 世界
+## World
 
-| 工具 | 參數 | 說明 |
+| Tool | Parameters | Description |
 |---|---|---|
-| `world_reset` 🔒 | `name`、`confirm`、`dimensions`、`seed`（後兩者選填） | 只適用於 Paper／Folia。**永久刪除**世界資料，**不備份**，下次 `instance_start` 時重新生成。實例必須是停止狀態，`confirm` 必須是 `true`。 |
+| `world_reset` 🔒 | `name`, `confirm`, `dimensions`, `seed` (last two optional) | Paper / Folia only. **Permanently deletes** world data, **without a backup**; it is generated again on the next `instance_start`. The instance must be stopped and `confirm` must be `true`. |
 
-- **完整重設**（不指定 `dimensions`）：刪除整個世界，包括 `level.dat`（seed、遊戲規則、時間）和存在世界裡的玩家資料。可以用 `seed` 指定新世界的 seed，會寫進 `server.properties` 的 `level-seed`；空字串代表隨機。
-- **部分重設**（`dimensions` 為 `overworld`、`nether`、`end` 的組合）：只刪除這些維度的地形、實體、POI 等資料，下次以**原本的 seed** 重新生成，所以不能搭配 `seed`。重新生成的地形要等玩家進入該區域才會產生。
-- 世界資料夾依 `server.properties` 的 `level-name` 決定（預設 `world`），支援兩種格式：
-  - Minecraft 26.x 起：所有維度都在 `world/dimensions/minecraft/{overworld,the_nether,the_end}`。部分重設會保留各維度的 `paper-world.yml`、`world_gen_settings.dat`（生成設定）與 `game_rules.dat`（遊戲規則）。
-  - 舊版 Paper／Folia：`world`、`world_nether`、`world_the_end` 三個資料夾，部分重設會刪掉整個對應資料夾。
-- 完整重設會一併刪除各維度的 `paper-world.yml`（回傳的 `deleted_config` 會列出），下次開機時以預設值重新產生。要長期保留的世界設定，建議寫在 `config/paper-world-defaults.yml`。
-- `plugins/`、`config/`、`server.properties` 等伺服器設定都不受影響。
-- 安全限制：`level-name` 必須是單純的資料夾名稱；符號連結、或看起來不是世界資料的資料夾（例如 `level-name` 被改成 `plugins`）都會略過，不會刪除。
+- **Full reset** (no `dimensions`): deletes the whole world, including `level.dat` (seed, game rules, time) and the player data stored in the world. `seed` sets the new world's seed by writing `level-seed` in `server.properties`; an empty string means random.
+- **Partial reset** (`dimensions` is a combination of `overworld`, `nether`, `end`): deletes only the terrain, entities, POI and similar data of those dimensions, which are generated again with **the original seed**, so `seed` cannot be combined with it. New terrain is only generated when a player enters the area.
+- The world folder follows `level-name` in `server.properties` (default `world`). Two layouts are supported:
+  - Minecraft 26.x and later: every dimension is in `world/dimensions/minecraft/{overworld,the_nether,the_end}`. A partial reset keeps each dimension's `paper-world.yml`, `world_gen_settings.dat` (generation settings) and `game_rules.dat` (game rules).
+  - Older Paper / Folia: three folders `world`, `world_nether` and `world_the_end`; a partial reset deletes the whole matching folder.
+- A full reset also deletes each dimension's `paper-world.yml` (listed in `deleted_config` in the reply); they are created again with default values on the next start. World settings that should last are better kept in `config/paper-world-defaults.yml`.
+- `plugins/`, `config/`, `server.properties` and other server settings are not touched.
+- Safety limits: `level-name` must be a plain folder name; symbolic links, and folders that do not look like world data (for example if `level-name` was changed to `plugins`), are skipped, not deleted.
 
-## 主控台與 log
+## Console and logs
 
-| 工具 | 參數 | 說明 |
+| Tool | Parameters | Description |
 |---|---|---|
-| `console_command` | `name`、`command` | 在執行中的實例執行主控台指令（不加 `/`），回傳輸出並移除顏色碼。透過容器內的 RCON 執行，AI 不需要密碼。`stop`、`restart`（Velocity 為 `shutdown`、`end`、`stop`）會被拒絕，請改用對應的工具。Velocity 本身沒有 RCON，需要 Velocircon 插件（預設安裝）；沒有時只能用 `logs_tail` 看輸出。 |
-| `logs_tail` | `name`、`lines`、`level`、`plugin`、`contains`（後四者選填） | 讀取 `logs/latest.log` 最近的紀錄。`lines` 預設 100、最多 1000，堆疊追蹤算一筆。`level` 可為 `all`、`info`、`warn`、`error`（最低等級）。`plugin` 篩選特定插件的紀錄，`contains` 篩選包含某段文字的紀錄（不分大小寫）。 |
+| `console_command` | `name`, `command` | Run a console command (without `/`) on a running instance; returns the output with colour codes removed. Runs through RCON inside the container, so the AI needs no password. `stop` and `restart` (on Velocity `shutdown`, `end`, `stop`) are refused; use the matching tools. Velocity has no RCON of its own and needs the Velocircon plugin (installed by default); without it only `logs_tail` shows output. |
+| `logs_tail` | `name`, `lines`, `level`, `plugin`, `contains` (last four optional) | Read the latest entries of `logs/latest.log`. `lines` defaults to 100, at most 1000; a stack trace counts as one entry. `level` can be `all`, `info`, `warn`, `error` (the lowest level shown). `plugin` keeps one plugin's entries; `contains` keeps entries containing some text (case-insensitive). |
 
-## 插件
+## Plugins
 
-| 工具 | 參數 | 說明 |
+| Tool | Parameters | Description |
 |---|---|---|
-| `plugin_list` | `name` | 列出已安裝的插件，以及每個插件保存的舊版備份。 |
-| `plugin_deploy` 🔒 | `name`、`upload_id`、`restart`（選填，預設 false） | 把上傳的插件放進 `plugins/`。若已安裝同名插件（依插件名稱判斷，見下方），舊的 jar 會移到備份。`restart=true` 時會重啟執行中的實例，並回報插件是否成功載入。 |
-| `plugin_remove` 🔒 | `name`、`plugin` | 從 `plugins/` 移除插件，jar 會保留為備份，設定資料夾不動。重啟後才會卸載。 |
-| `plugin_rollback` 🔒 | `name`、`plugin`、`restart`（選填） | 換回最近一次的備份版本，目前的版本則變成備份，所以退回兩次等於換回來。 |
+| `plugin_list` | `name` | List installed plugins and the old versions kept as backups for each. |
+| `plugin_deploy` 🔒 | `name`, `upload_id`, `restart` (optional, default false) | Put an uploaded plugin in `plugins/`. If a plugin with the same name is installed (by plugin name, see below), the old jar is moved to the backups. With `restart=true` a running instance is restarted and the reply says whether the plugin loaded. |
+| `plugin_remove` 🔒 | `name`, `plugin` | Remove a plugin from `plugins/`. The jar is kept as a backup and the config folder is left alone. It is unloaded on the next restart. |
+| `plugin_rollback` 🔒 | `name`, `plugin`, `restart` (optional) | Switch back to the latest backup; the current version becomes the backup, so rolling back twice swaps back. |
 
-`plugin` 參數是 `plugin.yml` 中的插件名稱（例如 `LuckPerms`），不是檔名；Velocity 插件則是 `velocity-plugin.json` 的 `id`（例如 `luckperms`、`velocircon`）。同時支援兩種平台的 jar（例如 ViaVersion）在代理上以 `id` 稱呼（`viaversion`），在 Paper／Folia 上以 `plugin.yml` 的名稱稱呼（`ViaVersion`）。Paper 插件只能部署到 Paper／Folia，Velocity 插件只能部署到代理，放錯會被拒絕。
+The `plugin` parameter is the plugin name from `plugin.yml` (e.g. `LuckPerms`), not the file name; for Velocity plugins it is the `id` from `velocity-plugin.json` (e.g. `luckperms`, `velocircon`). A jar for both platforms (such as ViaVersion) is named by its `id` on a proxy (`viaversion`) and by its `plugin.yml` name on Paper / Folia (`ViaVersion`). Paper plugins can only be deployed to Paper / Folia and Velocity plugins only to a proxy; the wrong kind is refused.
 
 ## server.properties
 
-只適用於 Paper／Folia，Velocity 代理會回錯誤。
+Paper / Folia only; a Velocity proxy returns an error.
 
-| 工具 | 參數 | 說明 |
+| Tool | Parameters | Description |
 |---|---|---|
-| `properties_get` | `name` | 列出 AI 可以修改的參數：目前的值、型別或允許值、何時生效、說明。也會列出服務管理的參數（不可修改）與檔案中的其他參數。敏感值會遮蔽。 |
-| `properties_set` 🔒 | `name`、`values`、`restart`（選填，預設 false） | 一次修改多個參數，例如 `{"difficulty": "hard", "view-distance": 12}`。先驗證所有值（型別、範圍、允許值），只要有一個不合法就**完全不寫入**，並列出所有錯誤。寫入前備份舊檔。實例執行中且 `restart=true` 時會重啟讓設定生效。 |
+| `properties_get` | `name` | List the keys an AI may change: current value, type or allowed values, when the change takes effect, and a description. Also lists keys the service manages (not changeable) and the other keys in the file. Sensitive values are masked. |
+| `properties_set` 🔒 | `name`, `values`, `restart` (optional, default false) | Change several keys at once, e.g. `{"difficulty": "hard", "view-distance": 12}`. Every value is validated first (type, range, allowed values); if any is invalid **nothing is written** and all errors are listed. The old file is backed up before writing. With a running instance and `restart=true` the server is restarted so the settings take effect. |
 
-可修改的參數（共 54 個，完整清單與說明以 `properties_get` 為準）：
+Changeable keys (54; `properties_get` has the full list and descriptions):
 
-- **遊戲**：`motd`、`difficulty`、`gamemode`、`force-gamemode`、`hardcore`、`pvp`、`allow-flight`、`allow-nether`、`spawn-animals`／`spawn-monsters`／`spawn-npcs`、`spawn-protection`、`enable-command-block`、`max-players`、`player-idle-timeout`、`op-permission-level`、`function-permission-level`
-- **連線與存取**：`online-mode`、`white-list`、`enforce-whitelist`、`enforce-secure-profile`、`prevent-proxy-connections`、`accepts-transfers`、`hide-online-players`、`enable-status`、`log-ips`、`broadcast-console-to-ops`、`broadcast-rcon-to-ops`、`rate-limit`
-- **效能**：`view-distance`、`simulation-distance`、`entity-broadcast-range-percentage`、`max-tick-time`、`network-compression-threshold`、`max-chained-neighbor-updates`、`sync-chunk-writes`、`region-file-compression`、`use-native-transport`、`pause-when-empty-seconds`、`max-world-size`
-- **世界生成**：`level-name`、`level-seed`、`level-type`、`generator-settings`、`generate-structures`、`initial-enabled-packs`、`initial-disabled-packs`
-- **資源包**：`resource-pack`、`resource-pack-sha1`、`resource-pack-id`、`resource-pack-prompt`、`require-resource-pack`
-- **其他**：`text-filtering-config`、`bug-report-link`
+- **Game**: `motd`, `difficulty`, `gamemode`, `force-gamemode`, `hardcore`, `pvp`, `allow-flight`, `allow-nether`, `spawn-animals` / `spawn-monsters` / `spawn-npcs`, `spawn-protection`, `enable-command-block`, `max-players`, `player-idle-timeout`, `op-permission-level`, `function-permission-level`
+- **Connections and access**: `online-mode`, `white-list`, `enforce-whitelist`, `enforce-secure-profile`, `prevent-proxy-connections`, `accepts-transfers`, `hide-online-players`, `enable-status`, `log-ips`, `broadcast-console-to-ops`, `broadcast-rcon-to-ops`, `rate-limit`
+- **Performance**: `view-distance`, `simulation-distance`, `entity-broadcast-range-percentage`, `max-tick-time`, `network-compression-threshold`, `max-chained-neighbor-updates`, `sync-chunk-writes`, `region-file-compression`, `use-native-transport`, `pause-when-empty-seconds`, `max-world-size`
+- **World generation**: `level-name`, `level-seed`, `level-type`, `generator-settings`, `generate-structures`, `initial-enabled-packs`, `initial-disabled-packs`
+- **Resource packs**: `resource-pack`, `resource-pack-sha1`, `resource-pack-id`, `resource-pack-prompt`, `require-resource-pack`
+- **Other**: `text-filtering-config`, `bug-report-link`
 
-部分參數在新版已移除，寫入後伺服器會忽略（說明中有註明）：`spawn-animals`、`spawn-npcs` 於 1.21.2 移除；`pvp`、`allow-nether`、`spawn-monsters`、`enable-command-block` 於 1.21.9 改為遊戲規則（`pvp`、`allowEnteringNetherUsingPortals`、`spawnMonsters`、`enableCommandBlocks`），請用主控台的 `/gamerule` 修改。
+Some keys were removed in newer versions and are ignored by the server if written (the descriptions say so): `spawn-animals` and `spawn-npcs` were removed in 1.21.2; `pvp`, `allow-nether`, `spawn-monsters` and `enable-command-block` became game rules in 1.21.9 (`pvp`, `allowEnteringNetherUsingPortals`, `spawnMonsters`, `enableCommandBlocks`); change those with `/gamerule` in the console.
 
-生效時機（回傳的 `effect`）：
+When a change takes effect (`effect` in the reply):
 
-- `restart`：下次開機生效。
-- `new_world`：只在產生新世界時使用，要停機後 `world_reset` 才會套用。包括 `level-seed`、`level-type`、`generator-settings`、`generate-structures`、`hardcore`、`initial-*-packs`，以及 `difficulty`（Minecraft 26.x 把難度存在世界裡；既有世界請用主控台的 `/difficulty` 指令）。
+- `restart`: on the next start.
+- `new_world`: only used when a new world is generated, so it applies after stopping and running `world_reset`. This covers `level-seed`, `level-type`, `generator-settings`, `generate-structures`, `hardcore`, `initial-*-packs`, and `difficulty` (Minecraft 26.x stores the difficulty in the world; for an existing world use the `/difficulty` console command).
 
-不能修改的參數：
+Keys that cannot be changed:
 
-- 服務管理：`server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`。
-- 強制關閉：`enable-query`、`management-server-enabled`。它們會在容器內多開網路埠，不同實例之間會互相衝突，而且 Docker 也沒有對外發佈。每次開機都會設回 `false`，`file_write`／`file_edit` 也不能修改。
+- Managed by the service: `server-port`, `server-ip`, `enable-rcon`, `rcon.port`, `rcon.password`.
+- Forced off: `enable-query`, `management-server-enabled`. They open extra network ports inside the container that would clash between instances, and Docker does not publish them anyway. They are set back to `false` on every start and cannot be changed with `file_write` / `file_edit` either.
 
-不在清單中的參數（`properties_get` 的 `other`）不做驗證，必要時可以用 `file_edit` 修改。
+Keys not in the list (`other` in `properties_get`) are not validated; change them with `file_edit` if needed.
 
-## 設定檔
+## Config files
 
-| 工具 | 參數 | 說明 |
+| Tool | Parameters | Description |
 |---|---|---|
-| `file_list` | `name`、`path`、`depth`（後兩者選填） | 列出實例資料夾內的檔案。`depth` 為 1–5，預設 2。世界、log、快取資料夾不會展開；最多列 500 項。 |
-| `file_read` | `name`、`path` | 讀取文字設定檔，例如 `server.properties`、Paper 設定、`plugins/*/config.yml`。上限 512 KB。密碼、token 這類值會顯示為 `__ABMPT_REDACTED__`。 |
-| `file_write` 🔒 | `name`、`path`、`content` | 覆寫整個設定檔，舊版會自動備份。上限 1 MB。 |
-| `file_edit` 🔒 | `name`、`path`、`old_string`、`new_string` | 把檔案中一段文字換成新內容，`old_string` 必須剛好出現一次。小幅修改時比 `file_write` 安全。 |
-| `file_download` | `name`、`paths` | 把檔案或資料夾準備成可下載的檔案，回傳 `download_id` 與下載指令，見[下載檔案](#下載檔案file_download--get-downloadid)。 |
+| `file_list` | `name`, `path`, `depth` (last two optional) | List files in the instance folder. `depth` is 1–5, default 2. World, log and cache folders are not expanded; at most 500 entries. |
+| `file_read` | `name`, `path` | Read a text config file, such as `server.properties`, the Paper configs or `plugins/*/config.yml`. Up to 512 KB. Values like passwords and tokens are shown as `__ABMPT_REDACTED__`. |
+| `file_write` 🔒 | `name`, `path`, `content` | Overwrite a whole config file; the old version is backed up automatically. Up to 1 MB. |
+| `file_edit` 🔒 | `name`, `path`, `old_string`, `new_string` | Replace one piece of text in a file; `old_string` must occur exactly once. Safer than `file_write` for small changes. |
+| `file_download` | `name`, `paths` | Prepare files or folders for download; returns a `download_id` and a download command. See [Downloading files](#downloading-files-file_download--get-downloadid). |
 
-規則：
+Rules:
 
-- `path` 是相對於實例資料夾的路徑，不能包含 `..`，也不能透過符號連結跑到資料夾外。
-- 只能寫入文字設定檔：`yml`、`yaml`、`json`、`json5`、`properties`、`toml`、`conf`、`hocon`、`cfg`、`ini`、`txt`、`xml`、`lang`、`csv`。jar 請用插件工具。
-- **下載的範圍**：`file_download` 的每個路徑都經過同樣的檢查，絕對路徑（如 `/etc/passwd`、`/home/user/.ssh`）、`..`、指向資料夾外的符號連結都會被拒絕。打包資料夾時不跟隨任何符號連結，遇到的會列在 `skipped`。`""` 代表整個實例資料夾。服務自己的資料（token、RCON 密碼所在的 `meta/`、憑證）不在實例資料夾內，無法下載。
-- **下載的遮蔽**：文字檔（副檔名 `properties`、`yml`、`json`、`log`、`txt` 等）會和 `file_read` 一樣遮蔽密碼類的值，數量見 `masked_values`；超過 32 MB 的文字檔無法遮蔽，會直接拒絕而不是原樣送出。世界、jar 等二進位檔原樣打包。總量上限 2 GB（壓縮前）、5 萬個檔案、100 個路徑。
-- **執行中的實例**：可以下載，但世界檔可能寫到一半。需要一致的世界時先執行 `save-all flush` 或關機。
-- **遮蔽的值**：寫入時，仍含 `__ABMPT_REDACTED__` 且與讀出時完全相同的行，會保留原本的值；要設定新密碼，直接寫入真實的值。`file_read` 在有遮蔽值的檔案最上面加的 `# [abmpt] …` 說明行，原樣寫回時會自動去掉，不會寫進檔案。
-- **受管理的設定**：`server.properties` 中的 `server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`、`enable-query`、`management-server-enabled` 由服務管理，無法修改。修改 `server.properties` 建議改用 `properties_set`，會先驗證。
-- 伺服器執行中修改的設定，通常要重啟（或插件自己的 reload 指令）才會生效。
+- `path` is relative to the instance folder. It cannot contain `..` or lead outside the folder through a symbolic link.
+- Only text config files can be written: `yml`, `yaml`, `json`, `json5`, `properties`, `toml`, `conf`, `hocon`, `cfg`, `ini`, `txt`, `xml`, `lang`, `csv`. Use the plugin tools for jars.
+- **Download scope**: every `file_download` path goes through the same checks; absolute paths (such as `/etc/passwd` or `/home/user/.ssh`), `..` and symbolic links leading outside the folder are refused. Packing a folder never follows symbolic links; any found are listed in `skipped`. `""` means the whole instance folder. The service's own data (tokens, `meta/` holding the RCON passwords, certificates) is outside the instance folders and cannot be downloaded.
+- **Masking in downloads**: text files (extensions `properties`, `yml`, `json`, `log`, `txt` and so on) have password-like values masked as in `file_read`, counted in `masked_values`. A text file over 32 MB cannot be masked and is refused rather than sent as is. Worlds, jars and other binary files are packed as they are. Limits: 2 GB in total (before compression), 50,000 files, 100 paths.
+- **Running instances**: downloads work, but world files may be half written. For a consistent world, run `save-all flush` first or stop the server.
+- **Masked values**: when writing, a line that still contains `__ABMPT_REDACTED__` exactly as it was read keeps its original value; to set a new password, write the real value. The `# [abmpt] …` note `file_read` puts at the top of files with masked values is removed automatically when the content is written back, and never ends up in the file.
+- **Managed settings**: `server-port`, `server-ip`, `enable-rcon`, `rcon.port`, `rcon.password`, `enable-query` and `management-server-enabled` in `server.properties` are managed by the service and cannot be changed. For `server.properties`, `properties_set` is the better choice since it validates first.
+- Settings changed while the server runs usually need a restart (or the plugin's own reload command) to take effect.
 
-## token 管理（只限桌面 GUI）
+## Token management (desktop GUI only)
 
-這三個工具只出現在桌面 GUI 的 SSH 連線上（以管理金鑰登入）。AI 透過 HTTPS 連線時，工具清單裡沒有它們，所以 AI 不能自己建立或撤銷 token。
+These three tools only exist on the desktop GUI's SSH connection (logged in with an admin key). They are not in the tool list of AI clients connecting over HTTPS, so an AI cannot create or revoke tokens itself.
 
-| 工具 | 參數 | 說明 |
+| Tool | Parameters | Description |
 |---|---|---|
-| `token_list` | — | 列出 token 名稱與建立時間，不含 token 本身。 |
-| `token_create` | `name` | 建立 token，回傳 `token` 與可以直接貼上的 `mcp_entry`（和 setup.sh 印出的相同）。token 明文只出現在這次回覆，伺服器只存雜湊；稽核紀錄只寫「created token '名稱'」。名稱規則同實例名稱（1–32 個 `a-z`、`0-9`、`_`、`-`）。 |
-| `token_revoke` | `name` | 撤銷 token，立即生效。 |
+| `token_list` | — | List token names and when they were created, not the tokens themselves. |
+| `token_create` | `name` | Create a token; returns `token` and an `mcp_entry` ready to paste (the same one setup.sh prints). The token appears in clear text only in this reply; the server stores only a hash, and the audit log only says "created token 'name'". Name rules are the same as for instances (1–32 of `a-z`, `0-9`, `_`, `-`). |
+| `token_revoke` | `name` | Revoke a token, effective immediately. |

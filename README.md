@@ -1,21 +1,31 @@
-# Agent Based Minecraft Plugin Test（ABMPT）
+<div align="center">
 
-> 最後修改：2026-12-08 ｜ 基於 commit：`cde40cb`
+<img src="assets/icons/abmpt-256.png" alt="ABMPT-MCP" width="128" height="128">
+
+# ABMPT-MCP
+
+English | [繁體中文](README.zh-TW.md)
+
+</div>
+
+> Last modified: 2026-12-12 | Base commit: `66eeddb`
 
 > [!WARNING]
-> **請勿用於生產環境。** 本專案的定位類似 XAMPP，是方便在開發時使用的工具，安全性不足以對外提供服務。例如：使用自簽憑證（也可以選擇完全不加密的純 HTTP）、token 權限沒有分級、AI 可以執行任意主控台指令並修改設定檔，而且伺服器會自動接受 EULA。請只在受信任的開發用區網中使用，不要把埠開放到網際網路，也不要拿來運行正式的遊戲伺服器。
+> **Do not use in production.** Like XAMPP, this is a convenience tool for development and is not secure enough to serve anyone else. For example: it uses a self-signed certificate (or, if you choose, plain unencrypted HTTP), tokens have no permission levels, an AI can run any console command and edit config files, and servers accept the EULA automatically. Use it only on a trusted development LAN. Do not expose its ports to the internet, and do not use it to run a real game server.
 
-讓 AI 能直接在真實伺服器上測試插件行為的工具。AI（Claude Code、Codex CLI、Gemini CLI 等）寫好插件後，可以自己上傳 jar、部署到測試伺服器、重啟、執行指令、看 log 確認結果，不需要人手動複製 jar 和操作伺服器。
+Agent Based Minecraft Plugin Test (ABMPT): lets AI agents test plugin behaviour on real Minecraft servers. After an AI (Claude Code, Codex CLI, Gemini CLI and others) writes a plugin, it can upload the jar, deploy it to a test server, restart, run commands and read the log to check the result on its own, with no one copying jars or operating the server by hand.
 
-服務透過 MCP 管理 Paper／Folia 測試伺服器與 Velocity 代理：建立、初始化、開關機、執行指令、看 log、部署與退回插件、修改與下載設定檔、刪除。RCON 密碼由服務自行保管，AI 不會碰到。
+The service manages Paper / Folia test servers and Velocity proxies over MCP: create, initialize, start and stop, run commands, read logs, deploy and roll back plugins, edit and download config files, delete. The service keeps the RCON passwords to itself; the AI never sees them.
 
-新建的實例預設是離線模式（`online-mode=false`）、和平難度，並會自動從 Modrinth 安裝符合版本的 FreedomChat 與 LuckPerms（可以選擇不裝），細節見 [MCP 工具一覽](docs/MCP-TOOLS.md#建立實例時的預設值)。
+New instances run in offline mode (`online-mode=false`) on peaceful difficulty, and get FreedomChat and LuckPerms installed from Modrinth for their version (optional). See [MCP tools](docs/MCP-TOOLS.md#defaults-when-creating-an-instance).
 
-也可以建立 Velocity 群組：一台代理加多台只能經由代理進入的後端，自動設定 modern 轉發。代理預設安裝 Velocircon（提供主控台）、ViaVersion、ViaBackwards 與 LuckPerms，見 [Velocity 群組](docs/MCP-TOOLS.md#velocity-群組)。
+You can also build a Velocity network: one proxy plus several backends that can only be reached through it, with modern forwarding set up automatically. The proxy gets Velocircon (for its console), ViaVersion, ViaBackwards and LuckPerms by default. See [Velocity networks](docs/MCP-TOOLS.md#velocity-networks).
 
-## 安裝
+Server cores (Paper, Folia, Velocity) can be downloaded by the service straight from PaperMC instead of uploaded. The Java versions older Minecraft releases need (8, 11, 17, 21) are downloaded from Adoptium on first use, with their signature checked. See [Java versions](docs/MCP-TOOLS.md#java-versions).
 
-需要 Docker（含 Compose）。
+## Installation
+
+Requires Docker (with Compose).
 
 ```sh
 git clone <repo> abmpt
@@ -23,23 +33,23 @@ cd abmpt/deploy
 sudo ./setup.sh
 ```
 
-> ⚠️ 本程式建立的每一台 Minecraft 伺服器都會**自動接受 [Minecraft EULA](https://aka.ms/MinecraftEULA)**。`setup.sh` 會先顯示這項說明，必須輸入 `yes` 同意才會繼續安裝。
+> ⚠️ Every Minecraft server this program creates **accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA) automatically**. `setup.sh` shows this first, and installation only continues after you type `yes` to agree.
 
-`setup.sh` 會引導你完成設定、啟動服務，並為各個 AI 建立 token。預設使用 HTTPS（自簽 CA），完成後把 `deploy/ca.crt` 複製到各台 AI 所在的機器並設定信任。也可以選擇純 HTTP 模式，省去憑證設定，但 token 會以明文傳送。
+`setup.sh` walks you through the settings, starts the service and creates a token for each AI. HTTPS with a self-signed CA is the default: afterwards, copy `deploy/ca.crt` to each machine an AI runs on and trust it there. You can choose plain HTTP instead, which skips the certificate setup but sends tokens in clear text.
 
-升級：先執行 `git pull`，再執行 `sudo ./setup.sh upgrade`。
+To upgrade: run `git pull`, then `sudo ./setup.sh upgrade`.
 
-`deploy/data/` 預設只有 root 能開。`setup.sh` 可以指定哪些主機使用者能不用 root 開啟 `instances/`、`jars/`、`backups/`（唯讀或讀寫），見 [docs/DEPLOY.md](docs/DEPLOY.md#主機使用者存取)。
+By default only root can open `deploy/data/`. `setup.sh` can let chosen host users open `instances/`, `jars/` and `backups/` without root (read-only or read-write). See [Deployment](docs/DEPLOY.md#host-user-access).
 
-詳細步驟：
+Details:
 
-- [部署與維運](docs/DEPLOY.md)
-- [設定 AI 用戶端](docs/CLIENT-SETUP.md)
-- [MCP 工具一覽](docs/MCP-TOOLS.md)
-- [桌面 GUI](docs/GUI.md)
+- [Deployment and operations](docs/DEPLOY.md)
+- [Setting up AI clients](docs/CLIENT-SETUP.md)
+- [MCP tools](docs/MCP-TOOLS.md)
+- [Desktop GUI](docs/GUI.md)
 
-## 使用
+## Usage
 
-AI 連上 `https://<主機>:3301/mcp`（純 HTTP 模式為 `http://`）後，呼叫 `server_info` 工具即可取得使用說明。jar 檔用 `PUT /upload` 上傳；實例內的檔案可以用 `file_download` 打包後以 `GET /download/<id>` 取回（只限實例資料夾內）。
+Once an AI is connected to `https://<host>:3301/mcp` (`http://` in plain HTTP mode), the `server_info` tool tells it how to use the service. Jars are uploaded with `PUT /upload`; files inside an instance can be packed with `file_download` and fetched with `GET /download/<id>` (instance folders only).
 
-人可以在自己的電腦上用桌面 GUI 即時查看各實例的狀態、CPU／記憶體／TPS 趨勢與 log，直接輸入主控台指令，並管理 AI 的 token。GUI 透過 SSH（只接受 ML-KEM 金鑰交換）以管理金鑰連線，需要在 `setup.sh` 第 5 步啟用，見 [桌面 GUI](docs/GUI.md)。
+People can use the desktop GUI on their own computer to watch each instance's status, CPU / memory / TPS trends and log live, type console commands, and manage the AI tokens. The GUI connects over SSH (ML-KEM key exchange only) with an admin key and has to be enabled in step 5 of `setup.sh`. See [Desktop GUI](docs/GUI.md).

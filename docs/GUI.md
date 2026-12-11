@@ -1,127 +1,129 @@
-# 桌面 GUI（abmpt-gui）
+# Desktop GUI (abmpt-gui)
 
-> 最後修改：2026-12-11 ｜ 基於 commit：`f44f3bd`
+> Last modified: 2026-12-12 | Base commit: `66eeddb`
 
-`gui/` 是獨立的桌面程式（Rust + [Slint](https://slint.dev)），用來即時查看各實例的狀態、直接輸入主控台指令、上傳／移除插件、編輯設定檔，並管理 AI 的 token。它透過 SSH 以管理金鑰連到服務，可以在任何一台能連到服務的電腦上執行，不需要登入主機。介面有繁體中文與英文。
+English | [繁體中文](zh-tw/GUI.md)
 
-## 啟用（伺服器端）
+`gui/` is a separate desktop program (Rust + [Slint](https://slint.dev)) for watching each instance's status live, typing console commands, uploading and removing plugins, editing config files, and managing the AI tokens. It connects to the service over SSH with an admin key and runs on any computer that can reach the service, with no login on the host. The interface is available in Traditional Chinese and English.
 
-預設不啟用。在主機上執行 `sudo ./setup.sh`，選 Setup，在第 5 步「Desktop GUI (SSH)」選是：
+## Enabling it (server side)
 
-1. 輸入 SSH 埠（預設 3302，發佈在 `ABMPT_BIND_IP` 上）。
-2. 從清單勾選管理金鑰：列出主機上 root 與可登入使用者 `authorized_keys` 中的金鑰，也可以貼上其他公鑰。只接受 **Ed25519** 與 **ECDSA P-384／P-521**。
-3. 腳本結束時印出伺服器指紋 `server fingerprint SHA256:…`，記下來，GUI 第一次連線時要比對。
+Off by default. On the host, run `sudo ./setup.sh`, choose Setup and answer yes in step 5, "Desktop GUI (SSH)":
 
-管理金鑰只能在 setup.sh 修改。細節（金鑰清單、加密演算法、主機金鑰）見 [DEPLOY.md](DEPLOY.md#桌面-gui)。
+1. Enter the SSH port (default 3302, published on `ABMPT_BIND_IP`).
+2. Tick the admin keys: the list shows the keys in `authorized_keys` of root and every user who can log in on the host, and other public keys can be pasted in. Only **Ed25519** and **ECDSA P-384 / P-521** are accepted.
+3. At the end the script prints the server fingerprint `server fingerprint SHA256:…`. Note it down: you compare it on the GUI's first connection.
 
-## 建置
+Admin keys can only be changed in setup.sh. Details (key list, algorithms, host key) are in [DEPLOY.md](DEPLOY.md#desktop-gui).
 
-需要 Rust（stable）。在 Windows 上不需要另外安裝 cmake 或 NASM。
+## Building
+
+Requires Rust (stable). On Windows, no cmake or NASM is needed.
 
 ```powershell
 cd gui
 cargo build --release
 ```
 
-產生的執行檔在 `gui/target/release/abmpt-gui.exe`（Linux／macOS 沒有 `.exe`），單一檔案，可以直接複製到其他電腦。若有自訂 Cargo 輸出目錄（見 [PROJECT-DEV.md](PROJECT-DEV.md#開發)），執行檔會在該目錄的 `release/` 下。`gui/` 是獨立的 Cargo 專案，服務的 Docker 映像不會編譯它。
+The executable is `gui/target/release/abmpt-gui.exe` (no `.exe` on Linux / macOS): a single file that can be copied to other computers. With a custom Cargo output directory (see [PROJECT-DEV.md](PROJECT-DEV.md#development)) it is under that directory's `release/`. `gui/` is a separate Cargo project; the service's Docker image does not compile it.
 
-## 主視窗
+## Main window
 
-主視窗沒有系統外框：標題列左上角是**實例**與**設定**兩個分頁，切換主畫面與設定頁；中間可以拖曳移動、連按兩下放大，右邊是最小化、放大／還原、關閉；四邊與四角可以拖曳調整大小。標題列右側顯示主機的 CPU 數、負載與可用記憶體（容器內讀到的是主機的值）。實例頁不顯示連線狀態，請到設定頁查看。
+The main window has no system frame. The top left of the title bar has two tabs, **Instances** and **Settings**, switching between the main view and the settings page; the middle can be dragged to move the window and double-clicked to maximize; the right has minimize, maximize / restore and close; all edges and corners can be dragged to resize. The right side of the title bar shows the host's CPU count, load and available memory (read inside the container, these are the host's values). The instances view does not show the connection status; see the settings page for that.
 
-- **實例列表**：狀態燈號、線上玩家、CPU、記憶體、TPS。Velocity 代理以粗體和紫色 `PROXY` 標籤標示，後端縮排在代理下方並以樹狀線相連，各組之間有分隔線。
-- **新增實例…**（列表下方）：輸入名稱、選核心 jar（先在設定頁的「核心 jar」下載或上傳）、記憶體（如 `2G`、`1536M`）、可選擇放在某個 Velocity 代理後面、Java（預設「自動」依核心的 Minecraft 版本選擇，例如 1.16.5 用 11；也可指定 8／11／17／21／25，尚未安裝時服務會先從 Adoptium 下載並驗證簽章，約 50 MB）、是否從 Modrinth 安裝預設插件、是否隨服務自動啟動（同 `instance_create`）。建立後是停止狀態；放在代理後面時，代理要重新啟動才會列入新的後端。
-- **重置世界…**（標題右側，只有 Paper／Folia 在停止時可按）：刪除整個世界（所有維度、`level.dat`、玩家資料），或只刪下界、終界、主世界其中幾個；可同時指定新的 seed（空白為隨機）。**不會備份，無法復原**，要在確認視窗輸入實例名稱才能執行（同 `world_reset`）。下次啟動時產生新世界。
-- **刪除…**（標題右側）：永久刪除實例與它的世界、插件、設定、log、備份；執行中的實例會先關機，代理還有後端時會被拒絕。同樣要輸入實例名稱確認（同 `instance_delete`）。
-- **主控台**：即時 log（警告黃色、錯誤紅色）。勾選「跟隨日誌」時自動捲到最新一行；往上捲動查看舊 log 時會暫停跟隨，捲回最底下再繼續。下方可輸入主控台指令（Enter 送出），指令輸出另外顯示在下方。Paper 每次 RCON 連線都會寫兩行 `Thread RCON Client … started／shutting down`，服務讀取玩家數與 TPS 時也會產生，預設隱藏（取消勾選「隱藏 RCON 連線訊息」即可顯示）。指令透過 `console_command` 執行，限制與 AI 相同（不能用 `stop`／`restart`，Velocity 需要 Velocircon）。
-- **狀態**：CPU、記憶體（紅線為 `-Xmx`，java 行程的常駐記憶體通常會超過它）、TPS、線上玩家的趨勢圖（最近 6 分鐘，每 3 秒一點；Paper 為 1 分鐘平均，Folia 為各區域 TPS 的中位數，Velocity 沒有 TPS），以及核心 jar、埠、記憶體設定、Java、執行時間、PID、執行緒數、最後一次結束原因等資訊。
-- **插件**：已安裝插件的名稱、版本與檔名，以及以下操作。**都不會重新啟動實例**，下次重新啟動後才生效；要立即生效請自己按「重新啟動」。
-  - **上傳插件…**：選擇本機的 `.jar`，經 SSH 上傳後部署到這個實例（同 `plugin_deploy`）。已有同名插件時，舊的 jar 移到備份。Paper 插件只能放 Paper／Folia，Velocity 插件只能放代理，放錯會顯示錯誤。
-  - **設定檔**：切到「設定檔」分頁，列出 `plugins/<插件名稱>/` 中的檔案。
-  - **退回…**：換回上一個備份版本（有備份時才能按），目前的版本變成備份。先跳出確認。
-  - **移除…**：從 `plugins/` 移除，jar 保留為備份，設定資料夾不動。先跳出確認。
-- **設定檔**：左邊列出實例資料夾中可編輯的文字設定檔（`yml`、`json`、`properties`、`toml` 等，與 `file_write` 相同），可以在上方輸入資料夾縮小範圍（例如 `plugins/LuckPerms`，空白為整個實例）；世界、log、快取資料夾不會展開，最多 500 項。右邊編輯，按「儲存」寫回（同 `file_write`），舊版自動備份到 `backups/<實例>/files/`。
-  - 密碼與 token 類的值顯示為 `__ABMPT_REDACTED__`，這些行保持原樣就會保留原本的值；要改密碼就直接寫入新值。
-  - 受服務管理的參數（`server.properties` 的埠、RCON 等）無法修改，儲存時會顯示原因。
-  - 有未儲存的變更時，檔名後面有「●」；切換檔案、重新讀取或切換實例前會詢問是否捨棄。
-  - 執行中修改的設定，通常要重新啟動（或插件自己的 reload 指令）才生效。
-  - **下載檔案…**：把目前開啟的檔案存到本機；**下載資料夾…**：把資料夾欄位指定的資料夾（空白為整個實例）打包成 zip 存到本機。由服務以 `file_download` 打包，再經 SSH 傳回，不需要 token。
-- **server.properties**：以表單編輯常用設定（同 `properties_get`／`properties_set`）：開關用勾選框、列舉用下拉選單、數字與文字用輸入框（數字欄位下方顯示允許範圍）。未設定的欄位顯示「（預設）」，代表使用伺服器預設值。標示「新世界」的設定只在產生新世界時生效（例如 `difficulty`、`hardcore`，見「重置世界」）。儲存時不會重新啟動，舊檔備份到 `backups/<實例>/files/`；數值不合法時整批不寫入並顯示原因。各欄位的說明由 GUI 依介面語言顯示（服務傳來的是英文，GUI 有翻譯時優先用翻譯）；已在新版移除的參數（例如 1.21.9 起改為遊戲規則的 `pvp`、`allow-nether`、`spawn-monsters`、`enable-command-block`）會在說明中註明。Velocity 代理沒有這個檔案，請在「設定檔」分頁編輯 `velocity.toml`。
-- **啟動／重新啟動／停止**：重新啟動與停止會先跳出確認。啟動會等到伺服器開完機才回報結果（顯示在下方狀態列）。
+- **Instance list**: status light, online players, CPU, memory, TPS. Velocity proxies are bold with a purple `PROXY` tag; their backends are indented below them and joined by tree lines, with a separator between groups.
+- **New instance…** (below the list): enter a name, choose a core jar (download or upload one first on the settings page's "Core jars"), memory (e.g. `2G`, `1536M`), optionally a Velocity proxy to put it behind, Java (default "Auto" picks by the core's Minecraft version, e.g. 11 for 1.16.5; or choose 8 / 11 / 17 / 21 / 25 — if not installed yet, the service first downloads it from Adoptium and checks its signature, about 50 MB), whether to install the default plugins from Modrinth, and whether to start it with the service (same as `instance_create`). It is created stopped; behind a proxy, the proxy needs a restart before it lists the new backend.
+- **Reset world…** (right of the title; only for a stopped Paper / Folia server): delete the whole world (every dimension, `level.dat`, player data), or only some of the Nether, the End and the Overworld; a new seed can be given at the same time (empty for random). **No backup, cannot be undone**; the instance name must be typed in the confirmation dialog (same as `world_reset`). A new world is generated on the next start.
+- **Delete…** (right of the title): permanently delete the instance with its world, plugins, configs, logs and backups. A running instance is shut down first; a proxy that still has backends is refused. The instance name must be typed to confirm as well (same as `instance_delete`).
+- **Console**: the live log (warnings yellow, errors red). With "Follow log" ticked it scrolls to the newest line; scrolling up to read older lines pauses following, and scrolling back to the bottom resumes it. Console commands can be typed below (Enter sends), with their output shown underneath. Paper writes two lines `Thread RCON Client … started / shutting down` for every RCON connection, including the ones the service makes to read player counts and TPS; they are hidden by default (untick "Hide RCON connection messages" to show them). Commands run through `console_command` with the same limits as for AIs (no `stop` / `restart`; Velocity needs Velocircon).
+- **Status**: trend charts for CPU, memory (the red line is `-Xmx`; the java process's resident memory usually goes above it), TPS and online players (last 6 minutes, one point every 3 seconds; Paper shows the 1-minute average, Folia the median of its regions' TPS, Velocity has no TPS), plus the core jar, ports, memory setting, Java, uptime, PID, thread count, last exit reason and more.
+- **Plugins**: installed plugins' names, versions and file names, with these actions. **None of them restarts the instance**; they take effect after the next restart. Press "Restart" yourself to apply them right away.
+  - **Upload plugin…**: choose a local `.jar`; it is uploaded over SSH and deployed to this instance (same as `plugin_deploy`). If a plugin with the same name exists, the old jar goes to the backups. Paper plugins only go on Paper / Folia and Velocity plugins only on proxies; the wrong kind shows an error.
+  - **Config files**: switches to the "Config files" tab, listing the files in `plugins/<plugin name>/`.
+  - **Roll back…**: switch back to the previous backup (only when there is one); the current version becomes the backup. Asks for confirmation first.
+  - **Remove…**: remove from `plugins/`; the jar is kept as a backup and the config folder is left alone. Asks for confirmation first.
+- **Config files**: the left side lists the editable text config files in the instance folder (`yml`, `json`, `properties`, `toml` and so on, as for `file_write`); a folder can be typed at the top to narrow it down (e.g. `plugins/LuckPerms`, empty for the whole instance). World, log and cache folders are not expanded; at most 500 entries. Edit on the right and press "Save" to write it back (same as `file_write`); the old version is backed up to `backups/<instance>/files/`.
+  - Password and token values are shown as `__ABMPT_REDACTED__`; leaving those lines unchanged keeps the original values. To change a password, write the new value.
+  - Keys managed by the service (ports, RCON and so on in `server.properties`) cannot be changed; saving shows why.
+  - Unsaved changes put a "●" after the file name; switching files, reloading or switching instances asks whether to discard them.
+  - Settings changed while the server runs usually need a restart (or the plugin's own reload command) to take effect.
+  - **Download file…** saves the open file on your computer; **Download folder…** packs the folder given in the folder field (empty for the whole instance) into a zip and saves it. The service packs it with `file_download` and sends it back over SSH; no token is needed.
+- **server.properties**: a form for the common settings (same as `properties_get` / `properties_set`): check boxes for switches, drop-downs for choices, text fields for numbers and text (number fields show the allowed range below). Unset fields show "(default)", meaning the server's default. Settings marked "new world" only apply when a new world is generated (e.g. `difficulty`, `hardcore`; see "Reset world"). Saving does not restart; the old file is backed up to `backups/<instance>/files/`; if any value is invalid nothing is written and the reasons are shown. Each field's description is shown in the interface language (the service sends English; the GUI uses its own translation when it has one); keys removed in newer versions (e.g. `pvp`, `allow-nether`, `spawn-monsters` and `enable-command-block`, game rules since 1.21.9) say so in their description. Velocity proxies have no such file; edit `velocity.toml` in the "Config files" tab.
+- **Start / Restart / Stop**: restart and stop ask for confirmation first. Start waits until the server has finished booting and reports the result in the status bar below.
 
-CPU、記憶體、TPS 與主機資訊來自服務的 `instance_stats` 工具。
+CPU, memory, TPS and host information come from the service's `instance_stats` tool.
 
-## 設定頁
+## Settings page
 
-按標題列左上角的「設定」分頁切換，按「實例」切回。設定頁在主視窗內，不是另外的視窗；切換時實例頁的狀態（選取的實例、未儲存的編輯）會保留。
+Switch to it with the "Settings" tab at the top left of the title bar, and back with "Instances". The settings page is inside the main window, not a separate window; the instances view keeps its state (selected instance, unsaved edits) while you switch.
 
-### 連線
+### Connection
 
-| 欄位 | 說明 |
+| Field | Description |
 |---|---|
-| 位址 | 服務主機的 IP 或主機名稱，例如 `192.168.1.10`。 |
-| SSH 連接埠 | setup.sh 設定的埠，預設 3302。 |
-| 私鑰 | 下拉清單列出 `~/.ssh`（Windows：`%USERPROFILE%\.ssh`）中的 OpenSSH 私鑰，顯示類型、註解與指紋；也可以按「瀏覽…」選其他檔案，或直接輸入路徑。不支援的金鑰會標示出來。 |
-| 密語 | 只有加密的私鑰需要。**不會儲存**，每次啟動都要重新輸入。 |
-| 主機金鑰 | 這個位址與埠已信任的伺服器指紋。「忘記」會刪除它，下次連線重新詢問。 |
+| Address | The service host's IP or host name, e.g. `192.168.1.10`. |
+| SSH port | The port set in setup.sh, default 3302. |
+| Private key | The drop-down lists the OpenSSH private keys in `~/.ssh` (Windows: `%USERPROFILE%\.ssh`) with type, comment and fingerprint; "Browse…" picks another file, or type a path. Unsupported keys are marked. |
+| Passphrase | Only for encrypted private keys. **Never saved**; enter it again after every start. |
+| Host key | The trusted server fingerprint for this address and port. "Forget" deletes it, so the next connection asks again. |
 
-按「連線」後：
+After pressing "Connect":
 
-- **第一次連到這個位址與埠**：顯示伺服器的指紋。與 setup.sh 印出的 `server fingerprint` 比對，**完全相同才按「信任並連線」**。指紋存在設定檔，之後自動比對。
-- **指紋改變**：以紅字警告並顯示舊與新的指紋，不會自動連線。只有在伺服器上刪除過 `data/ssh/`（例如重新安裝）時才會這樣；否則可能有人在攔截連線。確定原因後才按「信任新金鑰」。
-- **其他錯誤**：金鑰被拒（沒有在 setup.sh 加入）、需要密語、密語錯誤、不是 OpenSSH 私鑰、金鑰類型不支援、連線被拒（GUI 沒啟用或埠沒開在這個位址）、找不到主機、沒有回應，都會在這一頁說明。連線中斷時也會在這裡顯示原因。
+- **First connection to this address and port**: the server's fingerprint is shown. Compare it with the `server fingerprint` setup.sh printed, and **only press "Trust and connect" if they are identical**. The fingerprint is saved in the config file and compared automatically from then on.
+- **Fingerprint changed**: a red warning shows the old and new fingerprints, and no connection is made. This only happens if `data/ssh/` was deleted on the server (a reinstall, for example); otherwise someone may be intercepting the connection. Only press "Trust new key" once you know why.
+- **Other errors**: key refused (not added in setup.sh), passphrase needed, wrong passphrase, not an OpenSSH private key, unsupported key type, connection refused (GUI not enabled, or the port not open on this address), host not found, no answer — each is explained on this page. Lost connections show their reason here too.
 
-連線成功後顯示「已連線到 主機:埠，身分 ssh:<金鑰註解>」，身分就是稽核紀錄中的名稱。
+Once connected it shows "Connected to host:port as ssh:<key comment>"; that identity is the name used in the audit log.
 
-啟動時，如果位址、私鑰（不需要密語）與已信任的指紋都有，會自動連線；否則自動切到設定頁的連線。連線失敗或需要確認指紋時也會切到這裡。
+At startup it connects automatically when the address, a private key (without passphrase) and a trusted fingerprint are all there; otherwise it opens the settings page's connection section. A failed connection or a fingerprint to confirm also brings you there.
 
-### AI token
+### AI tokens
 
-連線後可以列出、建立、撤銷 AI 用的 token（與主機上的 `abmpt token` 指令相同）。
+Once connected you can list, create and revoke the tokens for AIs (same as the `abmpt token` command on the host).
 
-- 建立時輸入名稱（1–32 個 `a-z`、`0-9`、`_`、`-`），畫面會顯示 token 與可以直接貼進 `.mcp.json` 的 MCP 設定，各有「複製」按鈕。**token 只顯示這一次**，按「完成」或中斷連線後就無法再看到；伺服器只存雜湊。
-- 撤銷前要再按一次確認，使用該 token 的 AI 會立即失效。
-- 這些工具只在 GUI 的 SSH 連線上提供，AI 透過 HTTPS 連線時沒有，所以 AI 不能自己建立 token。
+- To create one, enter a name (1–32 of `a-z`, `0-9`, `_`, `-`); the token and an MCP entry ready to paste into `.mcp.json` are shown, each with a "Copy" button. **The token is shown only this once**: after "Done" or a disconnect it cannot be seen again; the server only stores a hash.
+- Revoking needs a second press to confirm, and the AI using that token stops working immediately.
+- These tools are only offered on the GUI's SSH connection, not to AIs connecting over HTTPS, so an AI cannot create tokens itself.
 
-### 核心 jar
+### Core jars
 
-列出服務中的核心 jar（名稱、原始檔名、大小）。建立實例前要先有核心 jar。
+Lists the core jars stored in the service (name, original file name, size). An instance needs a core jar.
 
-- **從 PaperMC 下載**：選 Paper／Folia／Velocity 與版本（新的在前，下方提示該版本需要的 Java，以及 PaperMC 是否已停止支援），按「下載」由服務直接下載並核對 SHA-256（同 `core_jar_download`）；名稱空白時為 `paper-1-16-5-794` 這種格式。預設只列正式版、只取 STABLE build；勾選「包含不穩定版」才會列出預覽版並接受 ALPHA build（PaperMC 不建議）。
-- **上傳 jar…**：選擇本機的 Paper／Folia／Velocity jar，經 SSH 上傳後以輸入的名稱匯入（同 `core_jar_import`）；名稱空白時從檔名產生（例如 `Folia-26.3-26.jar` → `folia-26-3-26`）。
-- **刪除…**：要再按一次確認。仍有實例使用的 jar 無法刪除。
+- **Download from PaperMC**: choose Paper / Folia / Velocity and a version (newest first; below it a hint shows the Java the version needs and whether PaperMC still supports it), then press "Download" and the service downloads it directly and checks the SHA-256 (same as `core_jar_download`). An empty name gives one like `paper-1-16-5-794`. By default only releases are listed and only STABLE builds taken; tick "Include unstable builds" to list previews and accept ALPHA builds (PaperMC advises against them).
+- **Upload jar…**: choose a local Paper / Folia / Velocity jar; it is uploaded over SSH and imported under the name entered (same as `core_jar_import`). An empty name is made from the file name (e.g. `Folia-26.3-26.jar` → `folia-26-3-26`).
+- **Delete…**: needs a second press to confirm. Jars still used by an instance cannot be deleted.
 
-### 偏好設定
+### Preferences
 
-- **外觀**：跟隨系統、淺色、深色。
-- **字型**：Noto Sans TC、Noto Sans TC（粗體）、系統字型。
-- **語言**：跟隨系統（系統語言為中文時用繁體中文，其他用英文）、繁體中文、English。
+- **Appearance**: follow system, light, dark.
+- **Font**: Noto Sans TC, Noto Sans TC (bold), system font.
+- **Language**: follow system (Traditional Chinese when the system language is Chinese, otherwise English), 繁體中文, English.
 
-變更立即套用並儲存。
+Changes apply and are saved immediately.
 
-### 關於
+### About
 
-版本、設定檔位置與授權。
+Version, config file location and licenses.
 
-## 設定檔
+## Config file
 
-所有設定存在 `~/.config/abmpt-gui/config.json`（Windows：`%USERPROFILE%\.config\abmpt-gui\config.json`）；環境變數 `ABMPT_GUI_CONFIG` 可以指定其他檔案。內容包括位址、埠、私鑰路徑、已信任的指紋、外觀、字型、語言、兩個視窗的大小，以及「跟隨日誌」與「隱藏 RCON 連線訊息」。**不含任何秘密**：私鑰只存路徑，密語不存。
+All settings are stored in `~/.config/abmpt-gui/config.json` (Windows: `%USERPROFILE%\.config\abmpt-gui\config.json`); the `ABMPT_GUI_CONFIG` environment variable can point to another file. It contains the address, port, private key path, trusted fingerprints, appearance, font, language, the main window's size, and the "Follow log" and "Hide RCON connection messages" choices. **It holds no secrets**: only the private key's path, never the passphrase.
 
-- 每次變更立即寫入。寫入時先寫暫存檔再改名，當機也不會留下寫一半的檔案。
-- 設定檔損毀時改名為 `config.json.corrupt` 保留，改用預設值啟動，狀態列會說明。
-- 更舊的版本存在 `%APPDATA%\abmpt-gui\config.json`，第一次啟動時會搬到新位置。
-- 舊版（HTTPS + token）的 `url`、`token`、`token_protected` 等欄位讀取時忽略，下次儲存時就會從檔案中消失。改用 SSH 後要重新設定位址與私鑰。
+- Every change is written immediately, to a temporary file first and then renamed, so a crash never leaves a half-written file.
+- A corrupt config file is kept as `config.json.corrupt` and the GUI starts with defaults, explaining this in the status bar.
+- Even older versions stored it in `%APPDATA%\abmpt-gui\config.json`; it is moved to the new place on the first start.
+- Fields of the old HTTPS + token version (`url`, `token`, `token_protected` and so on) are ignored when read and disappear on the next save. After the switch to SSH, set the address and private key again.
 
-## 外觀與建置
+## Look and build
 
-- 以 Skia 渲染（Slint `renderer-skia`，文字比 femtovg 清楚），所有平台都使用 Fluent 樣式。
-- 介面字型為 Noto Sans TC 可變字重（`assets/fonts/`，SIL OFL 1.1），編譯時內嵌進執行檔；log 與主控台用系統的 Consolas。
-- 圖示：Windows 執行檔內嵌 `assets/icons/abmpt.ico`，視窗與標題列圖示使用 `abmpt-256.png`，執行時不需要另外讀取檔案。
-- 翻譯：所有介面文字（`.slint` 與程式產生的訊息）都在 `gui/locales/zh-tw.json` 與 `en-us.json`，以 `conn.connected` 這類 key 對應文字，編譯時內嵌（做法同 MISF）。切換語言立即生效。
-- release 版約 45 MB（字型約 12 MB，其餘多為 Skia）。第一次建置時 `skia-bindings` 會從 GitHub 下載預先編譯的 Skia。
+- Rendered with Skia (Slint `renderer-skia`, sharper text than femtovg), with the Fluent style on every platform.
+- The interface font is the Noto Sans TC variable font (`assets/fonts/`, SIL OFL 1.1), compiled into the executable; logs and the console use the system's Consolas.
+- Icons: the Windows executable embeds `assets/icons/abmpt.ico`, and the window and title bar use `abmpt-256.png`; nothing is read from disk at run time.
+- Translations: all interface text (in `.slint` files and messages made by the program) is in `gui/locales/zh-tw.json` and `en-us.json`, mapped by keys like `conn.connected` and compiled in (the same approach as MISF). Switching languages applies at once.
+- The release build is about 45 MB (the font about 12 MB, most of the rest Skia). On the first build `skia-bindings` downloads a prebuilt Skia from GitHub.
 
-## 權限與稽核
+## Permissions and audit
 
-- 持有管理金鑰就對服務有完全的權限，另外可以建立與撤銷 token。私鑰請設密語或妥善保管；金鑰外洩時在 setup.sh 第 5 步取消勾選。
-- GUI 每 3 秒讀取 `instance_list`、`instance_stats`，以及選取實例的 `logs_tail` 與 `plugin_list`。玩家數與 TPS 透過 RCON 取得，服務會把結果保留 10 秒，多個 GUI 同時開著也不會讓伺服器 log 多出更多 RCON 連線紀錄。這些唯讀輪詢不寫入稽核紀錄；開關機、主控台指令、上傳與插件操作、列出／讀取／寫入設定檔、下載、建立／刪除實例、重置世界、`server.properties`、核心 jar、token 操作照常記錄，身分是 `ssh:<金鑰註解>`。
-- 上傳走同一條 SSH 連線上另開的 `abmpt-upload` 通道，與 HTTP `PUT /upload` 的檢查相同（`.jar` 檔名、zip 格式、大小上限），不需要 token。下載走 `abmpt-download` 通道，取的是 `file_download` 產生的同一份暫存檔（24 小時內有效）。
+- An admin key gives full control of the service, plus creating and revoking tokens. Protect the private key with a passphrase or keep it safe; if a key leaks, untick it in step 5 of setup.sh.
+- Every 3 seconds the GUI reads `instance_list`, `instance_stats`, and the selected instance's `logs_tail` and `plugin_list`. Player counts and TPS come from RCON, and the service keeps those results for 10 seconds, so several open GUIs do not add more RCON connection lines to the server log. This read-only polling is not written to the audit log; start / stop, console commands, uploads and plugin actions, listing / reading / writing config files, downloads, creating / deleting instances, world resets, `server.properties`, core jars and token actions are logged as usual, under the identity `ssh:<key comment>`.
+- Uploads go through a separate `abmpt-upload` channel on the same SSH connection, with the same checks as HTTP `PUT /upload` (`.jar` file name, zip format, size limit), and need no token. Downloads go through the `abmpt-download` channel and fetch the same prepared file `file_download` created (valid for 24 hours).

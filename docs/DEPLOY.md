@@ -1,6 +1,6 @@
 # Deployment and operations
 
-> Last modified: 2026-12-12 | Base commit: `0d75ca7`
+> Last modified: 2026-12-17 | Base commit: `14c8ff8`
 
 English | [繁體中文](zh-tw/DEPLOY.md)
 
@@ -129,7 +129,7 @@ The game port range is fixed at 65000–65100 (written both in `docker-compose.y
 
 ## Desktop GUI
 
-The desktop GUI (`gui/`) runs on your own computer to watch each instance's status, trend charts and log, type console commands, and manage the AI tokens. It connects to the service over SSH (used only to carry MCP; no shell). Building and using it is described in [GUI.md](GUI.md).
+The desktop GUI ([ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI), a separate repository) runs on your own computer to watch each instance's status, trend charts and log, type console commands, and manage the AI tokens. It connects to the service over SSH (used only to carry MCP; no shell). Building and using it is described in that repository.
 
 - **Enabling**: run `sudo ./setup.sh`, choose Setup and answer yes in step 5. Off by default; while off, the SSH port stays closed.
 - **Admin keys**: the list shows the supported keys from `~/.ssh/authorized_keys` (and `authorized_keys2`) of root and every user who can log in on the host, plus the keys currently allowed (ticked by default); other public keys can be pasted in. Ticked keys are written to `data/ssh/admin_keys` (600). Only Ed25519 and ECDSA P-384 / P-521 are accepted; RSA, DSA and P-256 are shown under "Not listed" with the reason. Options in front of a key in `authorized_keys` (such as `from=`) are not applied, and the script warns about them. **Admin keys can only be changed in setup.sh**; the GUI cannot add or remove them.

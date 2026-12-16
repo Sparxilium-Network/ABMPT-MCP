@@ -1,6 +1,6 @@
 # Development guide
 
-> Last modified: 2026-12-12 | Base commit: `206fc37`
+> Last modified: 2026-12-17 | Base commit: `14c8ff8`
 
 English | [繁體中文](zh-tw/PROJECT-DEV.md)
 
@@ -29,7 +29,7 @@ abmpt-gui (desktop) ──SSH:3302──► russh, subsystem abmpt-mcp: MCP (sam
 
 - Servers are child processes of `abmpt`. The service detects `Done (…)!` on stdout (followed by `For help` on Paper, not on Velocity) to know a boot finished, shuts down cleanly with `stop` on stdin, and kills only after a timeout. If the process ends before that line, the boot is reported as failed.
 - Console commands go through RCON. RCON ports and passwords live only in `meta/<name>.json`, and all output passes through the `Redactor`.
-- SSH only starts with `ABMPT_SSH=on` and a supported key in `data/ssh/admin_keys` (`ssh::SshService::spawn`); see [GUI](#gui) below.
+- SSH only starts with `ABMPT_SSH=on` and a supported key in `data/ssh/admin_keys` (`ssh::SshService::spawn`); see [SSH (service side)](#ssh-service-side) below.
 - With `ABMPT_TLS=off`, `tls::ensure` is not called and `axum_server::bind` is used instead; in both modes `ABMPT_TLS_SANS` lists the Host names the MCP endpoint accepts. The upload help given to AIs (`mcp::upload_help`) switches `https` / `http` and `--cacert` by mode.
 - `enable-query` and `management-server-enabled` are forced to `false` on every start (`properties::FORCED_PROPS`): all instances share the container's network, so those extra ports would clash.
 - `setup.sh` can use POSIX ACLs to let host users open `instances/`, `jars/` and `backups/` (`DataPaths::shared_dirs`), which gives them traverse permission on the data root. So `DataPaths::ensure` sets every other folder (`private_dirs`) to 700 on every start; `tokens.json`, `meta/*.json` and the TLS private keys are 600 as well. A new folder in the data root must be added to `private_dirs` or `shared_dirs`, and to the `find ... ! -name` list in `setup.sh`.
@@ -40,7 +40,6 @@ abmpt-gui (desktop) ──SSH:3302──► russh, subsystem abmpt-mcp: MCP (sam
 | Path | Contents |
 |---|---|
 | `src/` | Service code (see the table below) |
-| `gui/` | Desktop GUI (Slint), a separate Cargo project; see [GUI](#gui) |
 | `Dockerfile` | Multi-stage build: compile with Rust, then a Temurin 25 JRE runtime image, user uid 10001 |
 | `deploy/docker-compose.yml` | Compose file for deployment; build context `..`, project name fixed to `abmpt` (matching `PROJECT` in `setup.sh`) |
 | `deploy/docker-compose.ssh.yml` | Added when the GUI is enabled: sets `ABMPT_SSH=on` and publishes the SSH port. Selected by `COMPOSE_FILE` in `.env` |
@@ -111,20 +110,9 @@ When `.env` gains or renames a setting, raise `CONFIG_VERSION` in `setup.sh` and
 - Audit: `mcp::POLL_UNAUDITED` lists the read-only tools the GUI polls; they are not logged for identities starting with `ssh:` (`is_polling_client`). Token names cannot contain `:`, so HTTPS token identities are never mistaken for it. Add new polled read-only tools there too. `token_create` writes its own audit record, without the token.
 - Tests: `ssh::tests` runs a full ML-KEM handshake and MCP call with a russh client and checks that classic kex and unknown keys are refused; `upload_over_ssh_next_to_mcp` uploads while an MCP channel is open and tests short data, invalid file names, oversize uploads, bad headers, and downloading an unknown `download_id`.
 
-## GUI
+## Desktop GUI
 
-- `gui/` has its own `Cargo.toml` (with an empty `[workspace]`) and `Cargo.lock`; the Dockerfile only copies `src/`, so the service image never compiles Slint.
-- `src/ssh.rs`: the russh client, with the same algorithms as the service. `Handler::check_server_key` records the fingerprint and compares it with the trusted one, and `connect` returns `UnknownHost` / `HostKeyChanged` accordingly. It then opens the `abmpt-mcp` subsystem and calls tools with an rmcp client (`transport-async-rw`). `Handle::upload` opens an `abmpt-upload` channel on the same connection to send a jar; `Handle::download` opens an `abmpt-download` channel, writes to `<target>.part` and renames only after receiving the byte count the header declared, otherwise it reports an interruption. `scan_keys` / `inspect_key` read a private key's public details without decrypting it; encrypted keys have no comment, so the `.pub` file of the same name is read instead.
-- `src/main.rs`: the Slint event loop runs on the main thread; another thread runs tokio, where `worker` reads `instance_list`, `instance_stats` and the selected instance's `logs_tail` and `plugin_list` every 3 seconds, turns the results into plain data and writes them into the main window with `slint::invoke_from_event_loop` (Models can only be created on the UI thread). Connections are numbered by `attempt`, and stale results are dropped. The log model is only replaced when the log changed.
-- `src/settings_ui.rs`: callbacks of the settings page (connection, AI tokens, core jars, preferences, about). Its state is the Slint global `SettingsState`, reached with `ui.global::<SettingsState>()` on the UI thread; the config file and trusted fingerprints are also only changed on the UI thread.
-- `src/window.rs`: dragging, resizing and maximizing of the frameless main window, and Windows 11 rounded corners (`slint::winit_030`, the same approach as WHAT Plus).
-- `src/view.rs`: JSON to list rows, info panels and chart paths (SVG paths in 120 × 100, newest point on the right); unit tested.
-- `src/i18n.rs` with `locales/zh-tw.json` and `locales/en-us.json` (the same approach as MISF): keys are `group.name` (e.g. `conn.connected`, `confirm.stop`), with named `{name}` parameters. `.slint` files use the global `T` from `theme.slint`: `T.get("key")`, or `T.format("key", ["name", value, …])` (names and values alternating) with parameters. `T`'s `lookup` / `lookup-format` are wired to Rust by `settings_ui::install_text`, and all text is re-evaluated when `T.language` changes, so switching languages applies at once. Rust uses `tr("key")` and `trf("key", &[("name", &value)])`. A missing key falls back to zh-TW, then to the key itself. The language setting is still `system` / `zh-TW` / `en`, with `system` following the OS language. Add new text to both JSON files; tests check that both have the same keys, none empty, with the same parameter names, that every `"group.name"` in the source has a translation, and that every key is used. Slint's `@tr` and bundled translations are no longer used.
-- `ui/`: `app.slint` (main window), `title_bar.slint` (with the Instances / Settings tabs), `settings.slint` (the in-window settings page `SettingsPage`), `scroll_bar.slint` (the always-visible side scroll bar `SideScrollBar`; every ListView / ScrollView turns off its built-in bar and uses this instead), `theme.slint`. `LogView` only scrolls to the end after the content changes while `pinned` (follow log ticked and scrolled to the bottom). It shows one selectable `StyledText`: `view::log_markdown` makes one paragraph per line, colored with `<font color>`, with ASCII punctuation backslash-escaped and leading spaces turned into no-break spaces so the text shows exactly as written. `mouse-drag-pan-enabled: false` keeps the mouse from panning; new text is held while something is selected, because the selection offsets cannot be read or moved. Console commands are `view::CmdBlock`s placed into the log by `view::merge_log` after the line that was last when they were sent; chart `Path`s need `fit: fill`.
-- Config file: `~/.config/abmpt-gui/config.json` (overridable with `ABMPT_GUI_CONFIG`). It holds no secrets: only the private key's path, never the passphrase.
-- Plugins and config files: after an upload `plugin_deploy` is called (`restart=false`); remove and rollback do not restart either. The config files tab uses `file_list` (depth 5, editable extensions only), `file_read` and `file_write`. Loading strips the `# [abmpt]` note `file_read` puts at the top (`view::strip_read_note`), and the editor content is only written by Rust when a new file loads, so polling never overwrites what the user is typing.
-- Instance management: create (`instance_create`), reset world (`world_reset`, `confirm=true`, no backup) and delete (`instance_delete`) use `DialogFrame` dialogs that need the instance name typed before OK works. The core jar page uses `core_jar_list` / `core_jar_import` / `core_jar_delete`, and "Download from PaperMC" uses `core_jar_versions` (read the first time the page opens) and `core_jar_download`; the Java choice in the create dialog sends `java` (nothing for auto). The `server.properties` tab: `view::prop_rows` turns `settable[].type` from `properties_get` (`boolean`, `one of: …`, `integer LO..HI`, anything else) into check boxes, drop-downs and text fields; only changed fields are sent (`properties_set`, `restart=false`), and the form is read again after a success. When a drop-down's value is not among its options (unset is an empty string), it is added as the first option, otherwise the Fluent ComboBox warns and clears the selection. ComboBoxes only bind `current-index` and take the name from `model[index]`; binding `current-value` as well causes the same warning when opened.
-- Screenshots: build with `cargo build --features capture` and run with `ABMPT_GUI_CAPTURE=<folder>`; it saves PNGs of the instances view and every settings page, then exits. Optional: `ABMPT_GUI_CAPTURE_SELECT=<instance>` (select it and capture each tab), `_ACTION=restart|stop|start`, `_TOKEN=<name>` (create, then revoke), `_PLUGIN=<jar path>` (upload twice, roll back, remove), `_EDIT=<file path>` (open, change, save), `_ADMIN=<new instance name>` (create, save invalid and valid `server.properties` values, reset the world, download a file and the `plugins` folder, delete; together with `_ADMIN_CORE=<core jar name>`, plus optional `_CORE=<jar path>` to upload that core on the settings page first and `_DOWNLOAD=<folder>` for downloads, both skipping file dialogs). For end-to-end tests against a running service: set `ABMPT_E2E_HOST`, `ABMPT_E2E_PORT` and `ABMPT_E2E_KEY`, then run `cargo test -- --ignored live_service`.
+The desktop GUI (`abmpt-gui`) lives in its own repository, [ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI). It reaches this service only through the SSH subsystems above (`abmpt-mcp`, `abmpt-upload`, `abmpt-download`) and the token tools. When changing those, or the shape of results the GUI reads (`instance_list`, `instance_stats`, `logs_tail`, `plugin_list`, `properties_get`, `core_jar_*`, …), check ABMPT-GUI as well.
 
 ## Masking sensitive values
 
@@ -136,14 +124,13 @@ When config files are read, values whose keys look like password / secret / toke
 cargo test
 cargo clippy --all-targets
 docker compose build
-cd gui && cargo test && cargo clippy --all-targets
 ```
 
-Build output goes to `target/` and `gui/target/` by default. To put it on another disk, add a `.cargo/config.toml` in the project root and in `gui/`:
+Build output goes to `target/` by default. To put it on another disk, add a `.cargo/config.toml` in the project root:
 
 ```toml
 [build]
-target-dir = "G:/code/ABMPT"   # both can share one directory; concurrent builds wait for the lock
+target-dir = "G:/code/ABMPT"
 ```
 
 `.cargo/` is in `.gitignore`: it is a personal setting and stays out of Git. Docker builds only copy `Cargo.toml`, `Cargo.lock` and `src/` and are not affected.

@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-12 ｜ 基於 commit：`206fc37`
+> 最後修改：2026-12-17 ｜ 基於 commit：`14c8ff8`
 
 [English](../PROJECT-DEV.md) ｜ 繁體中文
 
@@ -29,7 +29,7 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 
 - 伺服器是 `abmpt` 的子程序。服務會從 stdout 偵測 `Done (…)!`（Paper 後面接 `For help`，Velocity 沒有）判斷開機完成，並以 stdin `stop` 正常關機，逾時才 kill。
 - 主控台指令走 RCON。RCON 埠與密碼只存在 `meta/<name>.json`，所有輸出都會經過 `Redactor` 清除。
-- SSH 只在 `ABMPT_SSH=on` 且 `data/ssh/admin_keys` 有支援的金鑰時啟動（`ssh::SshService::spawn`），見下方 [GUI](#gui)。
+- SSH 只在 `ABMPT_SSH=on` 且 `data/ssh/admin_keys` 有支援的金鑰時啟動（`ssh::SshService::spawn`），見下方 [SSH（服務端）](#ssh服務端)。
 - `ABMPT_TLS=off` 時不呼叫 `tls::ensure`，改用 `axum_server::bind`；`ABMPT_TLS_SANS` 在兩種模式下都是 MCP 端點允許的 Host 名稱。給 AI 的上傳說明（`mcp::upload_help`）會依模式切換 `https`／`http` 與 `--cacert`。
 - `enable-query`、`management-server-enabled` 每次開機強制為 `false`（`properties::FORCED_PROPS`），因為所有實例共用容器的網路，這些額外的埠會互相衝突。
 - `setup.sh` 可以用 POSIX ACL 讓主機使用者開啟 `instances/`、`jars/`、`backups/`（`DataPaths::shared_dirs`），這時資料根目錄對他們有穿過權限。因此 `DataPaths::ensure` 每次啟動都把其他資料夾（`private_dirs`）設為 700；`tokens.json`、`meta/*.json`、TLS 私鑰另外是 600。在資料根目錄新增資料夾時，要加進 `private_dirs` 或 `shared_dirs`，並同步 `setup.sh` 的 `find ... ! -name` 清單。
@@ -40,7 +40,6 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 | 路徑 | 內容 |
 |---|---|
 | `src/` | 服務程式碼（見下表） |
-| `gui/` | 桌面 GUI（Slint），獨立的 Cargo 專案，見 [GUI](#gui) |
 | `Dockerfile` | 多階段建置：先用 Rust 編譯，再以 Temurin 25 JRE 作為執行映像，使用者 uid 10001 |
 | `deploy/docker-compose.yml` | 部署用 compose，build context 為 `..`，專案名稱固定為 `abmpt`（與 `setup.sh` 的 `PROJECT` 一致） |
 | `deploy/docker-compose.ssh.yml` | 啟用 GUI 時疊加：設 `ABMPT_SSH=on` 並發佈 SSH 埠。由 `.env` 的 `COMPOSE_FILE` 選用 |
@@ -110,20 +109,9 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 - 稽核：`mcp::POLL_UNAUDITED` 列出 GUI 輪詢的唯讀工具，身分以 `ssh:` 開頭時不寫入稽核（`is_polling_client`）。token 名稱不能含 `:`，所以 HTTPS 的 token 身分不會被誤判。新增會被輪詢的唯讀工具時要一併加入。`token_create` 自行寫稽核，內容不含 token。
 - 測試：`ssh::tests` 以 russh client 跑完整的 ML-KEM 交握與 MCP 呼叫，並確認傳統 kex 與未知金鑰被拒；`upload_over_ssh_next_to_mcp` 在 MCP channel 開著時上傳，並測試位元組不足、檔名不合法、超過上限、標頭錯誤，以及下載不存在的 `download_id`。
 
-## GUI
+## 桌面 GUI
 
-- `gui/` 有自己的 `Cargo.toml`（含空的 `[workspace]`）與 `Cargo.lock`，Dockerfile 只複製 `src/`，所以服務映像不會編譯 Slint。
-- `src/ssh.rs`：russh 用戶端，演算法與服務相同；`Handler::check_server_key` 記下指紋並與已信任的比對，`connect` 依結果回傳 `UnknownHost`／`HostKeyChanged`。之後開 `abmpt-mcp` 子系統，以 rmcp client（`transport-async-rw`）呼叫工具；`Handle::upload` 在同一條連線另開 `abmpt-upload` channel 傳送 jar；`Handle::download` 開 `abmpt-download` channel，先寫到 `<目的檔>.part`，收齊標頭宣告的位元組數才改名，否則回報中斷。`scan_keys`／`inspect_key` 不解密就讀出私鑰的公開資訊；加密的私鑰沒有註解，改讀同名 `.pub`。
-- `src/main.rs`：Slint 事件迴圈在主執行緒；另一個執行緒跑 tokio，`worker` 每 3 秒讀 `instance_list`、`instance_stats` 與選取實例的 `logs_tail`、`plugin_list`，結果整理成一般資料後以 `slint::invoke_from_event_loop` 寫進主視窗（Model 只能在 UI 執行緒建立）。連線以 `attempt` 編號，過期的結果丟棄。
-- `src/settings_ui.rs`：設定頁（連線、AI tokens、核心 jar、偏好設定、關於）的回呼；設定頁的狀態是 Slint global `SettingsState`，以 `ui.global::<SettingsState>()` 存取，在 UI 執行緒；設定檔與已信任的指紋也只在 UI 執行緒修改。
-- `src/window.rs`：無邊框主視窗的拖曳、縮放、最大化與 Windows 11 圓角（`slint::winit_030`，做法同 WHAT Plus）。
-- `src/view.rs`：JSON 轉成列表列、資訊欄、圖表路徑（120 × 100 的 SVG path，最新的點在右邊）；有單元測試。
-- `src/i18n.rs` 與 `locales/zh-tw.json`、`locales/en-us.json`（做法同 MISF）：key 為 `群組.名稱`（例如 `conn.connected`、`confirm.stop`），參數用具名的 `{name}`。`.slint` 用 `theme.slint` 的 global `T`：`T.get("key")`，有參數時 `T.format("key", ["name", 值, …])`（名稱與值交錯）；`T` 的 `lookup`／`lookup-format` 由 `settings_ui::install_text` 接到 Rust，`T.language` 改變時所有文字重新求值，所以切換語言立即生效。Rust 用 `tr("key")`、`trf("key", &[("name", &值)])`。找不到的 key 先退回 zh-TW，再顯示 key 本身。語言設定仍是 `system`／`zh-TW`／`en`，`system` 依系統語言決定。新增文字時兩個 JSON 都要加；測試檢查兩邊 key 相同、不為空、參數名稱相同，原始碼中出現的 `"群組.名稱"` 都有翻譯，且每個 key 都有用到。不再使用 Slint 的 `@tr` 與 bundled translations。
-- `ui/`：`app.slint`（主視窗）、`title_bar.slint`（含「實例／設定」分頁）、`settings.slint`（主視窗內的設定頁 `SettingsPage`）、`scroll_bar.slint`（常駐並排捲軸 `SideScrollBar`，ListView／ScrollView 都關掉內建捲軸改用它）、`theme.slint`。`LogView` 只在 `pinned`（勾選跟隨日誌且停在最底）時，於內容改變後捲到最底。它是一個可選取的 `StyledText`：`view::log_markdown` 每行一個段落，用 `<font color>` 上色，ASCII 標點以反斜線跳脫、行首空白改成不斷行空格，讓文字照原樣顯示。`mouse-drag-pan-enabled: false` 讓滑鼠拖曳不會捲動；因為選取位置無法讀取或移動，有選取時新內容會先保留不顯示。主控台指令是 `view::CmdBlock`，由 `view::merge_log` 放進 log，位置在送出當時最後一行之後；圖表的 `Path` 要設 `fit: fill`。
-- 設定檔：`~/.config/abmpt-gui/config.json`（`ABMPT_GUI_CONFIG` 可覆寫），不含任何秘密：私鑰只存路徑，密語不存。
-- 插件與設定檔：上傳後呼叫 `plugin_deploy`（`restart=false`），移除與退回也不重啟。設定檔分頁用 `file_list`（depth 5，只留可編輯的副檔名）、`file_read`、`file_write`；載入時去掉 `file_read` 加在最上面的 `# [abmpt]` 說明行（`view::strip_read_note`），編輯器內容只在載入新檔時由 Rust 寫入，避免輪詢蓋掉使用者正在打的字。
-- 實例管理：建立（`instance_create`）、重置世界（`world_reset`，`confirm=true`，不備份）、刪除（`instance_delete`）都用 `DialogFrame` 對話框，要輸入實例名稱才能按確定；核心 jar 頁用 `core_jar_list`／`core_jar_import`／`core_jar_delete`，「從 PaperMC 下載」用 `core_jar_versions`（第一次進入頁面才讀）與 `core_jar_download`；新增實例的 Java 下拉送出 `java`（自動時不送）。`server.properties` 分頁：`view::prop_rows` 依 `properties_get` 的 `settable[].type`（`boolean`、`one of: …`、`integer LO..HI`、其他）產生勾選框、下拉、輸入框；只送出改過的欄位（`properties_set`，`restart=false`），成功後重新讀取。下拉選單的值不在選項中時（未設定為空字串）會補進選項第一項，否則 Fluent ComboBox 會警告並清掉選取。ComboBox 只綁 `current-index`，名稱用 `model[index]` 取，同時綁 `current-value` 在開啟時也會出現同樣的警告。
-- 截圖：`cargo build --features capture` 後以 `ABMPT_GUI_CAPTURE=<資料夾>` 執行，會存下實例頁與設定頁各頁的 PNG 後結束。另可加 `ABMPT_GUI_CAPTURE_SELECT=<實例>`（選取並截各分頁）、`_ACTION=restart|stop|start`、`_TOKEN=<名稱>`（建立再撤銷）、`_PLUGIN=<jar 路徑>`（上傳兩次、退回、移除）、`_EDIT=<檔案路徑>`（開啟、修改、儲存）、`_ADMIN=<新實例名稱>`（建立、`server.properties` 存不合法值與合法值、重置世界、下載檔案與 `plugins` 資料夾、刪除；搭配 `_ADMIN_CORE=<核心 jar 名稱>`，可加 `_CORE=<jar 路徑>` 先在設定頁上傳該核心、`_DOWNLOAD=<資料夾>` 指定下載位置，兩者都會略過檔案對話框）。對執行中的服務做端對端測試：`ABMPT_E2E_HOST`、`ABMPT_E2E_PORT`、`ABMPT_E2E_KEY` 後執行 `cargo test -- --ignored live_service`。
+桌面 GUI（`abmpt-gui`）放在獨立的 repo [ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI)。它只透過上面的 SSH 子系統（`abmpt-mcp`、`abmpt-upload`、`abmpt-download`）與 token 工具使用本服務。修改這些，或修改 GUI 讀取的結果格式（`instance_list`、`instance_stats`、`logs_tail`、`plugin_list`、`properties_get`、`core_jar_*` 等）時，也要檢查 ABMPT-GUI。
 
 ## 敏感值遮蔽
 
@@ -135,14 +123,13 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 cargo test
 cargo clippy --all-targets
 docker compose build
-cd gui && cargo test && cargo clippy --all-targets
 ```
 
-建置輸出預設在 `target/` 與 `gui/target/`。想放到別的磁碟時，在專案根目錄與 `gui/` 各放一個 `.cargo/config.toml`：
+建置輸出預設在 `target/`。想放到別的磁碟時，在專案根目錄放一個 `.cargo/config.toml`：
 
 ```toml
 [build]
-target-dir = "G:/code/ABMPT"   # 兩邊可以用同一個目錄；同時建置時其中一邊會等鎖
+target-dir = "G:/code/ABMPT"
 ```
 
 `.cargo/` 已列入 `.gitignore`，這是個人設定，不會進 Git。Docker 建置只複製 `Cargo.toml`、`Cargo.lock` 與 `src/`，不受影響。

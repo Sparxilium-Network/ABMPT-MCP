@@ -1,12 +1,12 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-12 ｜ 基於 commit：`40c42a7`
+> 最後修改：2026-12-17 ｜ 基於 commit：`14c8ff8`
 
 [English](../MCP-TOOLS.md) ｜ 繁體中文
 
 服務在 `https://<主機>:3301/mcp`（純 HTTP 模式為 `http://`）提供以下 30 個工具。AI 連線時會自動取得每個工具的描述與參數格式，本文件是給人看的整理。用戶端的連線設定見 [CLIENT-SETUP.md](CLIENT-SETUP.md)。
 
-相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。桌面 GUI 透過 SSH 呼叫同一組工具，另外多了 token 管理工具（見[最後一節](#token-管理只限桌面-gui)），見 [GUI.md](GUI.md)。
+相關文件：[部署與維運](DEPLOY.md)、[開發說明](PROJECT-DEV.md)。桌面 GUI 透過 SSH 呼叫同一組工具，另外多了 token 管理工具（見[最後一節](#token-管理只限桌面-gui)），見 [ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI)。
 
 ## 典型流程
 

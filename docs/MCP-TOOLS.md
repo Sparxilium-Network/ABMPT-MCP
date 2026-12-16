@@ -1,12 +1,12 @@
 # MCP tools
 
-> Last modified: 2026-12-12 | Base commit: `40c42a7`
+> Last modified: 2026-12-17 | Base commit: `14c8ff8`
 
 English | [繁體中文](zh-tw/MCP-TOOLS.md)
 
 The service provides the 30 tools below at `https://<host>:3301/mcp` (`http://` in plain HTTP mode). AI clients get each tool's description and parameter schema automatically when they connect; this document is the overview for people. Client setup is in [CLIENT-SETUP.md](CLIENT-SETUP.md).
 
-See also: [Deployment and operations](DEPLOY.md), [Development guide](PROJECT-DEV.md). The desktop GUI calls the same tools over SSH and has a few extra token management tools (see [the last section](#token-management-desktop-gui-only)); see [GUI.md](GUI.md).
+See also: [Deployment and operations](DEPLOY.md), [Development guide](PROJECT-DEV.md). The desktop GUI calls the same tools over SSH and has a few extra token management tools (see [the last section](#token-management-desktop-gui-only)); see [ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI).
 
 ## Typical workflow
 

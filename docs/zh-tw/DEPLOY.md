@@ -1,6 +1,6 @@
 # 部署與維運
 
-> 最後修改：2026-12-12 ｜ 基於 commit：`0d75ca7`
+> 最後修改：2026-12-17 ｜ 基於 commit：`14c8ff8`
 
 [English](../DEPLOY.md) ｜ 繁體中文
 
@@ -129,7 +129,7 @@ sudo ./setup.sh upgrade
 
 ## 桌面 GUI
 
-桌面 GUI（`gui/`）在自己的電腦上執行，查看各實例的狀態與趨勢圖、log，輸入主控台指令，並管理 AI 的 token。它透過 SSH 連到服務（只用來傳送 MCP，不提供 shell），建置與使用方式見 [GUI.md](GUI.md)。
+桌面 GUI（[ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI)，獨立 repo）在自己的電腦上執行，查看各實例的狀態與趨勢圖、log，輸入主控台指令，並管理 AI 的 token。它透過 SSH 連到服務（只用來傳送 MCP，不提供 shell），建置與使用方式見該 repo。
 
 - **啟用**：`sudo ./setup.sh` 選 Setup，在第 5 步選是。預設不啟用；不啟用時 SSH 埠不會開。
 - **管理金鑰**：清單列出主機上 root 與可登入使用者的 `~/.ssh/authorized_keys`（及 `authorized_keys2`）中支援的金鑰，以及目前已允許的金鑰（預設勾選），也可以貼上其他公鑰。勾選的金鑰寫入 `data/ssh/admin_keys`（600）。只接受 Ed25519 與 ECDSA P-384／P-521；RSA、DSA、P-256 會列在「Not listed」並說明原因。`authorized_keys` 裡金鑰前的選項（如 `from=`）不會套用，腳本會提醒。**管理金鑰只能在 setup.sh 修改**，GUI 不能新增或刪除。

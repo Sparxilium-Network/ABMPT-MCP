@@ -8,7 +8,7 @@ English | [繁體中文](README.zh-TW.md)
 
 </div>
 
-> Last modified: 2026-12-12 | Base commit: `66eeddb`
+> Last modified: 2026-12-17 | Base commit: `14c8ff8`
 
 > [!WARNING]
 > **Do not use in production.** Like XAMPP, this is a convenience tool for development and is not secure enough to serve anyone else. For example: it uses a self-signed certificate (or, if you choose, plain unencrypted HTTP), tokens have no permission levels, an AI can run any console command and edit config files, and servers accept the EULA automatically. Use it only on a trusted development LAN. Do not expose its ports to the internet, and do not use it to run a real game server.
@@ -46,10 +46,10 @@ Details:
 - [Deployment and operations](docs/DEPLOY.md)
 - [Setting up AI clients](docs/CLIENT-SETUP.md)
 - [MCP tools](docs/MCP-TOOLS.md)
-- [Desktop GUI](docs/GUI.md)
+- [Desktop GUI: ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI) (separate repository)
 
 ## Usage
 
 Once an AI is connected to `https://<host>:3301/mcp` (`http://` in plain HTTP mode), the `server_info` tool tells it how to use the service. Jars are uploaded with `PUT /upload`; files inside an instance can be packed with `file_download` and fetched with `GET /download/<id>` (instance folders only).
 
-People can use the desktop GUI on their own computer to watch each instance's status, CPU / memory / TPS trends and log live, type console commands, and manage the AI tokens. The GUI connects over SSH (ML-KEM key exchange only) with an admin key and has to be enabled in step 5 of `setup.sh`. See [Desktop GUI](docs/GUI.md).
+People can use the desktop GUI on their own computer to watch each instance's status, CPU / memory / TPS trends and log live, type console commands, and manage the AI tokens. The GUI connects over SSH (ML-KEM key exchange only) with an admin key and has to be enabled in step 5 of `setup.sh`. The GUI lives in its own repository, [ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI); the server side is described in [Deployment](docs/DEPLOY.md#desktop-gui).

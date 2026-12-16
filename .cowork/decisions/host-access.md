@@ -43,7 +43,7 @@
 
 在 Debian bookworm 容器中裝 `acl`，建立 svc(10001)、alice（讀）、bob（寫）、carol（未授權），把 setup.sh 的這一段抽出來執行：
 
-- alice：無法列出 `data/`；無法讀 `tokens.json`、`meta/`、`audit/`、`downloads/`、`uploads/`、`cache/`；可以讀實例檔案、`jars/`、`backups/`；不能寫入。
+- alice：無法列出 `data/`（當時只給 `x`；2026-12-12 改為 `r-x` 後可以列出檔名，其他結果不變）；無法讀 `tokens.json`、`meta/`、`audit/`、`downloads/`、`uploads/`、`cache/`；可以讀實例檔案、`jars/`、`backups/`；不能寫入。
 - bob：可以新增、修改、建立資料夾；無法讀 `tls/server.key`、`tokens.json`。
 - carol：完全無法進入。
 - svc 之後建立的檔案 alice 可讀、bob 可寫；bob 建立的檔案 svc 可讀寫、可刪除。

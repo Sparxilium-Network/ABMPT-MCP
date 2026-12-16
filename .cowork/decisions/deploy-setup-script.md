@@ -20,7 +20,7 @@
 ## Compose 專案名稱（2026-12-06）
 使用者在同一台主機部署 GitStatus 時出現 `WARN Found orphan containers (abmpt) for this project.`。原因：兩個專案的 compose 檔都放在 `deploy/`，都沒有設 `name:`，Compose 以資料夾名稱 `deploy` 當專案名稱，容器標籤 `com.docker.compose.project=deploy` 相同。風險：對方 `--remove-orphans` 會刪除 ABMPT 容器；`down` 會想刪除共用的 `deploy_default` 網路；兩個容器在同一個網路，對方可以連到 ABMPT 容器內的 3307 與 RCON 埠。
 決定（使用者同意）：compose 檔加上 `name: abmpt`。舊容器名稱固定為 `abmpt`，改名後 `compose up` 會因名稱衝突失敗（以真實 Docker 確認），所以 `setup.sh` 在啟動前執行 `migrate_project`：容器的專案標籤不是 `abmpt` 且 `working_dir` 標籤是本資料夾時，`docker stop -t 180`（與 stop_grace_period 相同，伺服器正常存檔）後 `docker rm`，再嘗試 `docker network rm <舊專案>_default`（有其他容器使用時會失敗，忽略）。`working_dir` 不是本資料夾時停止並說明，不動別人的容器。
-驗證：替身測試新增 3 個情境（同資料夾舊專案會移轉且先移除再 compose up、他處同名容器被拒絕、已是 abmpt 不動作），共 69 項全部通過；以 busybox 在真實 Docker 確認標籤格式、改名後的衝突錯誤、移轉後可正常建立。未在 .206 實際升級。
+驗證：替身測試新增 3 個情境（同資料夾舊專案會移轉且先移除再 compose up、他處同名容器被拒絕、已是 abmpt 不動作），共 69 項全部通過；以 busybox 在真實 Docker 確認標籤格式、改名後的衝突錯誤、移轉後可正常建立。未在測試主機 實際升級。
 
 ## 純 HTTP 模式（2026-11-20）
 使用者問「CA 功能是否可以改為可選」，提供三個方案（關閉 TLS、自備憑證、兩者都做）後，使用者選擇「新增純HTTP模式」。
@@ -47,7 +47,7 @@
 - 建置快取詢問與 token 區段仍強制文字模式（使用者要求輸入 y；token 名稱逐行輸入、明文留在畫面上）。
 
 ## 預設埠改為 3301／3302，埠可自訂並檢查佔用（2026-12-08，分支 `feat/default-ports`）
-緣起：使用者在 .206 選 Setup 後 `compose up` 失敗：`Bind for 0.0.0.0:3308 failed: port is already allocated`，另一個容器在所有介面佔用 3308（ABMPT 只綁 `192.168.75.206:3308`，但 `0.0.0.0` 涵蓋該位址）。舊容器已被 `--force-recreate` 移除，服務停擺。使用者指示「預設port改為mcp3301 ssh3302」，並決定：
+緣起：使用者在測試主機選 Setup 後 `compose up` 失敗：`Bind for 0.0.0.0:3308 failed: port is already allocated`，另一個容器在所有介面佔用 3308（ABMPT 只綁 `192.168.75測試主機:3308`，但 `0.0.0.0` 涵蓋該位址）。舊容器已被 `--force-recreate` 移除，服務停擺。使用者指示「預設port改為mcp3301 ssh3302」，並決定：
 - 既有安裝一起改成 3301／3302（不保留 3307）；SSH 只在仍是舊預設 3308 時改，自訂值不動。
 - MCP 埠可自訂，MCP／SSH 輸入時與啟動前都檢查佔用。
 - 需求書 `mcp-server-requirements.md` 的 3307 一併改成 3301。

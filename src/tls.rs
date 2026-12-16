@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn generates_and_reuses() {
         let dir = tempfile::tempdir().unwrap();
-        let sans = vec!["localhost".to_string(), "192.168.75.206".to_string()];
+        let sans = vec!["localhost".to_string(), "192.168.1.10".to_string()];
         let f = ensure(dir.path(), &sans).unwrap();
         let first = std::fs::read_to_string(&f.cert).unwrap();
         let ca = std::fs::read_to_string(&f.ca_cert).unwrap();

@@ -548,7 +548,7 @@ if [ -n "$TUI" ]; then
     while true; do
       bind=$(ask_text "IPv4 address" "${cur_bind:-}" "" "2/6  Network: bind address")
       if [[ $bind =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then break; fi
-      warn "Enter an IPv4 address, e.g. 192.168.75.206."
+      warn "Enter an IPv4 address, e.g. 192.168.1.10."
     done
   fi
 else
@@ -558,7 +558,7 @@ else
     read -rp "  Bind address [${cur_bind:-0.0.0.0}]: " bind || bind=
     bind=${bind:-${cur_bind:-0.0.0.0}}
     if [[ ! $bind =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-      warn "Enter an IPv4 address, e.g. 192.168.75.206 or 0.0.0.0."
+      warn "Enter an IPv4 address, e.g. 192.168.1.10 or 0.0.0.0."
     elif [ "$bind" != 0.0.0.0 ] && ! printf '%s\n' "${ips[@]}" | grep -qx "$bind"; then
       warn "$bind is not an IP address of this host."
       ask_yes "Use it anyway?" N && break

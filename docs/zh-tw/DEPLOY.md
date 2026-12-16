@@ -36,7 +36,7 @@ sudo ./setup.sh
 ```json
 "abmpt": {
   "type": "http",
-  "url": "https://192.168.75.206:3301/mcp",
+  "url": "https://192.168.1.10:3301/mcp",
   "headers": {
     "Authorization": "Bearer abmpt_…"
   }

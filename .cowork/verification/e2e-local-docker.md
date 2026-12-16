@@ -14,7 +14,7 @@
 | 7 | 部署新版、重啟、確認載入、退回 | 通過：load_check.loaded=true（5.5.71），rollback 後 5.5.53 載入 |
 | 8 | 兩個 token 同時重啟 | 通過：一個執行，另一個收到 busy 訊息並註明 agent |
 | 9 | 改 RCON 密碼 | 通過：被拒絕；server-port、`../` 路徑、寫入 .jar 也被拒絕 |
-| 10 | 自動啟動 | 以 `docker restart` 模擬：關機時先讓伺服器正常停止（exit 0、Folia 有存檔流程），重啟後自動上線。**未在 .206 實際重開主機** |
+| 10 | 自動啟動 | 以 `docker restart` 模擬：關機時先讓伺服器正常停止（exit 0、Folia 有存檔流程），重啟後自動上線。**未在測試主機上實際重開** |
 | 11 | 刪除 | 通過：confirm=false 被拒；刪除後 instances/meta/backups 都已清空 |
 
 ## 其他確認
@@ -25,6 +25,6 @@
 - `cargo test` 19 項通過，`cargo clippy --all-targets` 沒有警告。
 
 ## 尚未驗證
-- 在 .206 上部署、從區網另一台機器以 Claude Code／Codex／Gemini 實際連線（各用戶端信任 CA 的設定方式）。
+- 在測試主機上部署、從區網另一台機器以 Claude Code／Codex／Gemini 實際連線（各用戶端信任 CA 的設定方式）。
 - LuckPerms 連接真實 MariaDB／MySQL。
 - 主機實際重開機。

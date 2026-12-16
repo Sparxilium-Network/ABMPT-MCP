@@ -39,7 +39,7 @@ whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單�
 - 實測（Debian trixie、whiptail 0.52、tmux 150 欄）：選單在「標籤 + 說明 ≤ TW − 6」以內不會超出，checklist 為 TW − 11；TW 60 時規則相同。
 - 修正：`fit_list` 先把對話框加寬（最多到終端機寬度 − 4），仍放不下的說明截斷並加 `...`；清單高度改為項目數（不超過原本的 TH − 10）。upgrade 項目改短，細節（修正權限、先 git pull、伺服器會存檔停止、autostart 重新開機）移到選單上方的文字。
 - 驗證：以 setup.sh 自己的畫面函式在 tmux 150 欄與 80 欄繪製 upgrade 選單與含長金鑰說明的 checklist，全部在框內，摘要 7 行都看得到；80 欄時 checklist 的長說明被截斷。替身測試 95 項全部通過（與修改前結果相同）。
-- 未測：在真實主機上重跑（不碰 .206，由使用者確認）。
+- 未測：在真實主機上重跑（不碰測試主機，由使用者確認）。
 
 ## 舊映像清理與建置快取（2026-12-08）
 使用者要求在 Dockerfile 加專屬標籤 `io.abmpt.app=abmpt`，升級成功後執行 `docker image prune -f --filter label=io.abmpt.app=abmpt`，只刪 ABMPT 自己的舊映像；並問結束時要不要執行 `docker builder prune` 並列出大小。說明 builder prune 無法依標籤篩選、會清掉整台主機的建置快取，且 ABMPT 每次升級都整個重編、快取幫助不大。使用者決定：
@@ -51,7 +51,7 @@ whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單�
 驗證：
 - 替身測試新增 8 項（共 103 項全部通過）：Setup 啟動後呼叫帶標籤的 image prune 並顯示釋放量、列出三項大小、預設不呼叫 builder prune；`upgrade < /dev/null` 也清舊映像但不清快取；`upgrade` 輸入 y 時呼叫 `docker builder prune -f` 並顯示釋放量。
 - 本機 Docker（Docker Desktop，containerd image store）：以 busybox 建兩版帶標籤與不帶標籤的映像，指令正常執行，目前的映像（有名稱）不受影響；但 containerd image store 重建同名映像不會留下未命名的舊映像，所以沒有東西可刪，無法在本機看到實際刪除。
-- 未測：傳統 overlay2 image store（舊版主機常見，重建後舊映像成為 `<none>`）上的實際刪除；真實主機執行（不碰 .206）。加標籤之前建置的舊映像沒有標籤，不會自動刪除。
+- 未測：傳統 overlay2 image store（舊版主機常見，重建後舊映像成為 `<none>`）上的實際刪除；真實主機執行（不碰測試主機）。加標籤之前建置的舊映像沒有標籤，不會自動刪除。
 
 ## gum 畫面與自動安裝（2026-12-08，分支 `feat/setup-gum`）
 - 先在 Debian 13（gum 0.14.4，apt）與 Debian 12（gum 2.0.2，GitHub）以 tmux 測 gum 本身：兩版都有 `--selected`、`--header`、`--no-limit`、`--default`、`--affirmative/--negative`、`--value`、`--char-limit`；`--no-limit` 沒選時按 Enter 回空字串（不會自動選游標項目）；Ctrl+C 一律 130；`confirm` 選否回 1；0.14 的 Esc 不結束 choose／confirm；2.0 的空白鍵不能勾選，只能用 `x`（0.14 兩者皆可）；0.14 的 `--no-limit` 輸出最後沒有換行。
@@ -59,7 +59,7 @@ whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單�
 - 自動安裝，乾淨容器各跑一次：Debian 13 走官方套件；Debian 12 回答 y 走 repo.charm.sh（裝到 2.0.2，`charm.list` 正確）；回答 n 走 GitHub 並通過 SHA-256；把雜湊改錯時 `sha256sum` 失敗、`/usr/local/bin` 沒有檔案、暫存目錄已刪、改用文字提問。
 - 修正的問題：`apt-cache policy gum | grep -q` 在 `pipefail` 下因 SIGPIPE 判斷為沒有套件，改成不加 `-q`；apt 的 debconf 訊息改以 `DEBIAN_FRONTEND=noninteractive` 並導向 /dev/null。
 - 替身測試（文字模式）104 項全部通過。
-- 未測：真實主機（不碰 .206）；arm64 的下載與雜湊（只比對了 checksums.txt）；沒有 apt 的發行版。
+- 未測：真實主機（不碰測試主機）；arm64 的下載與雜湊（只比對了 checksums.txt）；沒有 apt 的發行版。
 
 ## gum 勾選清單預選失敗（2026-12-08，分支 `fix/setup-gum-selected`）
 使用者在主機上選 Setup，Host access 步驟出現 `gum: error: unknown flag --selected muti-misc-hl` 並中止。原因：checklist 在 `$(IFS=,; …)` 裡用未加引號的 `${pre[0]+--selected "…"}`，以逗號為 IFS 時旗標與值不會被空白拆開，變成同一個參數。之前的 tmux 測試是全新安裝，清單沒有預選項目，所以沒測到。
@@ -70,4 +70,4 @@ whiptail 本身以 expect 驅動完整 Setup 流程（比對字串只能用單�
 - 替身測試加上 `ss`、`docker ps` 替身，新增情境：格式 4 的 `.env`（3308）升級成 5、MCP 3301、SSH 3302 並顯示提醒；自訂 SSH 4000 保留；MCP 埠被 mysqld 佔用時 upgrade 失敗且沒有呼叫 stop／compose up；其他位址的監聽不算；SSH 埠被其他容器發佈時指出容器名稱；遊戲埠被佔用；Setup 輸入被佔用的 3301 與遊戲埠範圍內的 65010 被拒、改用 3311 後健康檢查走 3311。既有情境改成多一個 MCP 埠答案、檢查 3301／3302。共 124 項全部通過。
 - 真實 Linux：`ss -ltnpH` 的輸出格式（`0.0.0.0:3301`、雙協定為 `*:65050`、`users:(("python3",…))`）符合解析方式；`docker port` 與 `docker ps --format '{{.Names}} {{.Ports}}'` 的格式以 busybox 容器確認。
 - `docker compose config`（測試用 `.env`：MCP 3311、SSH 3312）：`ABMPT_LISTEN=0.0.0.0:3311`、`ABMPT_SSH_LISTEN=0.0.0.0:3312`，兩者都 1:1 發佈在綁定位址。
-- 未測：真實主機（.206 由使用者執行）；實際啟動容器確認服務聽 3301。
+- 未測：真實主機（由使用者執行）；實際啟動容器確認服務聽 3301。

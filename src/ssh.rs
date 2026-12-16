@@ -534,7 +534,7 @@ impl ServerHandler for SshMcp {
 mod tests {
     use super::*;
 
-    const ED: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl paul@desk";
+    const ED: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPmAcC3fHWrz9PFZzpUJpBWJrKd9FFjQBO24ww64+Vs6 tester@desk";
 
     #[test]
     fn admin_keys_parse_options_comments_and_types() {
@@ -544,7 +544,7 @@ mod tests {
         );
         let keys = parse_admin_keys(&text);
         assert_eq!(keys.len(), 1);
-        assert_eq!(keys[0].agent, "ssh:paul@desk");
+        assert_eq!(keys[0].agent, "ssh:tester@desk");
     }
 
     #[test]

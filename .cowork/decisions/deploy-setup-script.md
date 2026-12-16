@@ -47,7 +47,7 @@
 - 建置快取詢問與 token 區段仍強制文字模式（使用者要求輸入 y；token 名稱逐行輸入、明文留在畫面上）。
 
 ## 預設埠改為 3301／3302，埠可自訂並檢查佔用（2026-12-08，分支 `feat/default-ports`）
-緣起：使用者在測試主機選 Setup 後 `compose up` 失敗：`Bind for 0.0.0.0:3308 failed: port is already allocated`，另一個容器在所有介面佔用 3308（ABMPT 只綁 `192.168.75測試主機:3308`，但 `0.0.0.0` 涵蓋該位址）。舊容器已被 `--force-recreate` 移除，服務停擺。使用者指示「預設port改為mcp3301 ssh3302」，並決定：
+緣起：使用者在測試主機選 Setup 後 `compose up` 失敗：`Bind for 0.0.0.0:3308 failed: port is already allocated`，另一個容器在所有介面佔用 3308（ABMPT 只綁 `<主機 IP>:3308`，但 `0.0.0.0` 涵蓋該位址）。舊容器已被 `--force-recreate` 移除，服務停擺。使用者指示「預設port改為mcp3301 ssh3302」，並決定：
 - 既有安裝一起改成 3301／3302（不保留 3307）；SSH 只在仍是舊預設 3308 時改，自訂值不動。
 - MCP 埠可自訂，MCP／SSH 輸入時與啟動前都檢查佔用。
 - 需求書 `mcp-server-requirements.md` 的 3307 一併改成 3301。

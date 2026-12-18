@@ -1,6 +1,6 @@
 # Development guide
 
-> Last modified: 2026-12-17 | Base commit: `14c8ff8`
+> Last modified: 2026-12-18 | Base commit: `2a31772`
 
 English | [繁體中文](zh-tw/PROJECT-DEV.md)
 
@@ -116,7 +116,7 @@ The desktop GUI (`abmpt-gui`) lives in its own repository, [ABMPT-GUI](https://g
 
 ## Masking sensitive values
 
-When config files are read, values whose keys look like password / secret / token / api-key, and `user:pass@` in URLs, are shown as `__ABMPT_REDACTED__`. On write, a line still containing the placeholder must be exactly as it was read for the service to put the original value back; to set a new password, write the real value. When values were masked, `file_read` adds a `# [abmpt] …` note at the top; on write, a first line like that (containing the placeholder) is removed first (`files::strip_read_note`), so writing back what was read never fails.
+When config files are read, values whose keys look like password / secret / token / credentials, end in `key` or `keys` (`api-key`, `license-key`, `licenseKey`, `key`), or are `account-id`, `webhook`, `cookie`, `license`, and `user:pass@` in URLs, are shown as `__ABMPT_REDACTED__` (`mask::SENSITIVE_KEY_RE`). This is best effort by key name: masking too much only hides a value from the AI, while a missed name leaks it, so lean towards adding names. Empty values and section headers are not masked. On write, a line still containing the placeholder must be exactly as it was read for the service to put the original value back; to set a new password, write the real value. When values were masked, `file_read` adds a `# [abmpt] …` note at the top; on write, a first line like that (containing the placeholder) is removed first (`files::strip_read_note`), so writing back what was read never fails.
 
 ## Development
 

@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-17 ｜ 基於 commit：`14c8ff8`
+> 最後修改：2026-12-18 ｜ 基於 commit：`2a31772`
 
 [English](../PROJECT-DEV.md) ｜ 繁體中文
 
@@ -115,7 +115,7 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 
 ## 敏感值遮蔽
 
-讀取設定檔時，鍵名符合 password／secret／token／api-key 等字樣的值，以及 URL 中的 `user:pass@`，都會顯示為 `__ABMPT_REDACTED__`。寫入時，仍含佔位字串的行必須與讀出時完全相同，服務才會換回原值；要設定新的密碼，就直接寫入真實值。有遮蔽值時 `file_read` 會在最上面加一行 `# [abmpt] …` 說明；寫入時若第一行是這行（且含佔位字串）就先去掉（`files::strip_read_note`），讀出後原樣寫回不會失敗。
+讀取設定檔時，鍵名符合 password／secret／token／credentials 等字樣、以 `key` 或 `keys` 結尾（`api-key`、`license-key`、`licenseKey`、`key`），或是 `account-id`、`webhook`、`cookie`、`license` 的值，以及 URL 中的 `user:pass@`，都會顯示為 `__ABMPT_REDACTED__`（`mask::SENSITIVE_KEY_RE`）。這只是依鍵名盡力而為：多遮只會讓 AI 看不到某個值，漏遮則會外洩，所以有疑慮時寧可加入。空值與區段標題不遮。寫入時，仍含佔位字串的行必須與讀出時完全相同，服務才會換回原值；要設定新的密碼，就直接寫入真實值。有遮蔽值時 `file_read` 會在最上面加一行 `# [abmpt] …` 說明；寫入時若第一行是這行（且含佔位字串）就先去掉（`files::strip_read_note`），讀出後原樣寫回不會失敗。
 
 ## 開發
 

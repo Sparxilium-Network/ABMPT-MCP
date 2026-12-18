@@ -827,7 +827,7 @@ impl AbmptMcp {
         .await
     }
 
-    #[tool(description = "Read a text config file inside an instance folder (server.properties, Paper configs, plugins/*/config.yml, ...). Passwords, tokens and similar values are shown as __ABMPT_REDACTED__.")]
+    #[tool(description = "Read a text config file inside an instance folder (server.properties, Paper configs, plugins/*/config.yml, ...). Values whose key names look secret (password, secret, token, *key, account-id, webhook, ...) are shown as __ABMPT_REDACTED__. This is best effort by key name, not a guarantee.")]
     async fn file_read(
         &self,
         Extension(parts): Extension<Parts>,

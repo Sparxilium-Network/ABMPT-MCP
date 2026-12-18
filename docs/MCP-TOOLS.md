@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last modified: 2026-12-17 | Base commit: `14c8ff8`
+> Last modified: 2026-12-18 | Base commit: `2a31772`
 
 English | [繁體中文](zh-tw/MCP-TOOLS.md)
 
@@ -239,7 +239,7 @@ Keys not in the list (`other` in `properties_get`) are not validated; change the
 | Tool | Parameters | Description |
 |---|---|---|
 | `file_list` | `name`, `path`, `depth` (last two optional) | List files in the instance folder. `depth` is 1–5, default 2. World, log and cache folders are not expanded; at most 500 entries. |
-| `file_read` | `name`, `path` | Read a text config file, such as `server.properties`, the Paper configs or `plugins/*/config.yml`. Up to 512 KB. Values like passwords and tokens are shown as `__ABMPT_REDACTED__`. |
+| `file_read` | `name`, `path` | Read a text config file, such as `server.properties`, the Paper configs or `plugins/*/config.yml`. Up to 512 KB. Values whose key names look secret (password, secret, token, any name ending in `key` such as `api-key` or `license-key`, `account-id`, `webhook`, …) are shown as `__ABMPT_REDACTED__`. This goes by key name only and is not a guarantee: do not keep production keys on test servers. |
 | `file_write` 🔒 | `name`, `path`, `content` | Overwrite a whole config file; the old version is backed up automatically. Up to 1 MB. |
 | `file_edit` 🔒 | `name`, `path`, `old_string`, `new_string` | Replace one piece of text in a file; `old_string` must occur exactly once. Safer than `file_write` for small changes. |
 | `file_download` | `name`, `paths` | Prepare files or folders for download; returns a `download_id` and a download command. See [Downloading files](#downloading-files-file_download--get-downloadid). |

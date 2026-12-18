@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-17 ｜ 基於 commit：`14c8ff8`
+> 最後修改：2026-12-18 ｜ 基於 commit：`2a31772`
 
 [English](../MCP-TOOLS.md) ｜ 繁體中文
 
@@ -238,7 +238,7 @@ instances/
 | 工具 | 參數 | 說明 |
 |---|---|---|
 | `file_list` | `name`、`path`、`depth`（後兩者選填） | 列出實例資料夾內的檔案。`depth` 為 1–5，預設 2。世界、log、快取資料夾不會展開；最多列 500 項。 |
-| `file_read` | `name`、`path` | 讀取文字設定檔，例如 `server.properties`、Paper 設定、`plugins/*/config.yml`。上限 512 KB。密碼、token 這類值會顯示為 `__ABMPT_REDACTED__`。 |
+| `file_read` | `name`、`path` | 讀取文字設定檔，例如 `server.properties`、Paper 設定、`plugins/*/config.yml`。上限 512 KB。鍵名看起來像秘密的值（password、secret、token、以 `key` 結尾的名稱如 `api-key`、`license-key`，`account-id`、`webhook` 等）會顯示為 `__ABMPT_REDACTED__`。只依鍵名判斷，不保證完整：不要把正式環境的金鑰放在測試伺服器上。 |
 | `file_write` 🔒 | `name`、`path`、`content` | 覆寫整個設定檔，舊版會自動備份。上限 1 MB。 |
 | `file_edit` 🔒 | `name`、`path`、`old_string`、`new_string` | 把檔案中一段文字換成新內容，`old_string` 必須剛好出現一次。小幅修改時比 `file_write` 安全。 |
 | `file_download` | `name`、`paths` | 把檔案或資料夾準備成可下載的檔案，回傳 `download_id` 與下載指令，見[下載檔案](#下載檔案file_download--get-downloadid)。 |

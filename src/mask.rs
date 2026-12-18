@@ -20,7 +20,10 @@ static KV_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SENSITIVE_KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(password|passwd|passphrase|pwd|secret|token|api[-_.]?key|private[-_.]?key|access[-_.]?key|credentials?|^pass$)",
+        // Best effort by key name: any name ending in "key"/"keys" (api-key, license-key, licenseKey,
+        // key), account ids and webhooks too. Masking a value that is not secret only hides it from
+        // the AI; writing still works.
+        r"(?i)(password|passwd|passphrase|pwd|secret|token|credentials?|keys?$|account[-_.]?id|webhook|cookie|^pass$|^license$)",
     )
     .unwrap()
 });
@@ -104,6 +107,22 @@ mod tests {
         assert!(m.contains("empty-password: ''"));
         assert!(m.contains("username: root"));
         assert!(m.ends_with('\n'));
+    }
+
+    #[test]
+    fn masks_key_like_names() {
+        let src = "geoip:\n  maxmind:\n    account-id: 123456\n    license-key: Abc123_xyz\n\
+                   licenseKey: \"k1\"\nkey: k2\napi_key=k3\nsecret-key: k4\n\
+                   discord-webhook: https://discord.com/api/webhooks/1/tok\nkeys:\n  - a\n\
+                   keep-alive: true\nmonkey-count: 3\n";
+        let m = mask(src);
+        for s in ["123456", "Abc123_xyz", "k1", "k2", "k3", "k4", "webhooks/1/tok"] {
+            assert!(!m.contains(s), "{s} not masked in:\n{m}");
+        }
+        assert!(m.contains("keys:\n"));
+        assert!(m.contains("keep-alive: true"));
+        assert!(m.contains("monkey-count: 3"));
+        assert_eq!(restore(&m, src).unwrap(), src);
     }
 
     #[test]

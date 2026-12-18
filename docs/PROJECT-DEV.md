@@ -1,6 +1,6 @@
 # Development guide
 
-> Last modified: 2026-12-18 | Base commit: `1dc978b`
+> Last modified: 2026-12-18 | Base commit: `d8b2aa4`
 
 English | [繁體中文](zh-tw/PROJECT-DEV.md)
 
@@ -33,7 +33,7 @@ abmpt-gui (desktop) ──SSH:3302──► russh, subsystem abmpt-mcp: MCP (sam
 - SSH only starts with `ABMPT_SSH=on` and a supported key in `data/ssh/admin_keys` (`ssh::SshService::spawn`); see [SSH (service side)](#ssh-service-side) below.
 - With `ABMPT_TLS=off`, `tls::ensure` is not called and `axum_server::bind` is used instead; in both modes `ABMPT_TLS_SANS` lists the Host names the MCP endpoint accepts. The upload help given to AIs (`mcp::upload_help`) switches `https` / `http` and `--cacert` by mode.
 - `enable-query` and `management-server-enabled` are forced to `false` on every start (`properties::FORCED_PROPS`): all instances share the container's network, so those extra ports would clash.
-- `setup.sh` can use POSIX ACLs to let host users open `instances/`, `jars/` and `backups/` (`DataPaths::shared_dirs`), which gives them traverse permission on the data root. So `DataPaths::ensure` sets every other folder (`private_dirs`) to 700 on every start; `tokens.json`, `meta/*.json` and the TLS private keys are 600 as well. A new folder in the data root must be added to `private_dirs` or `shared_dirs`, and to the `find ... ! -name` list in `setup.sh`.
+- `setup.sh` can use POSIX ACLs to let host users open `instances/`, `jars/` and `backups/` (`DataPaths::shared_dirs`), which gives them list and traverse (r-x) permission on the data root: they see every name there. So `DataPaths::ensure` sets every other folder (`private_dirs`) to 700 on every start; `tokens.json`, `meta/*.json` and the TLS private keys are 600 as well. A new folder in the data root must be added to `private_dirs` or `shared_dirs`, and to the `find ... ! -name` list in `setup.sh`.
 - Before every start the service enforces the managed keys in `server.properties` (`server-port`, `server-ip`, `enable-rcon`, `rcon.port`, `rcon.password`). For initialization `server-ip` is set to `127.0.0.1` so players cannot join. Velocity proxies get `velocity.toml` instead; see [Velocity](#velocity) below.
 
 ## Layout
@@ -94,7 +94,7 @@ When `.env` gains or renames a setting, raise `CONFIG_VERSION` in `setup.sh` and
 
 ## Concurrency rules
 
-- Every state-changing operation on an instance (initialize, start / stop, restart, deploy, rollback, remove plugin, write file, change settings, reset world, delete) first takes the `Instance::acquire` lock. A later request gets an error right away saying who is doing what; requests do not queue.
+- Every state-changing operation on an instance (initialize, start / stop, restart, deploy, rollback, remove plugin, write or delete file, change settings, reset world, delete) first takes the `Instance::acquire` lock. A later request gets an error right away saying who is doing what; requests do not queue.
 - Boots of different instances run one at a time through `boot_queue`; later requests wait.
 - Status RCON commands (`list`, `glist`, `tps`) go through `Manager::status_rcon`, and results are kept per (instance, command) for 10 seconds (`STATUS_CACHE_TTL`). Paper writes two log lines per RCON connection and the GUI polls every few seconds, so without the cache the log would be flooded.
 - Creating and deleting instances is serialized by `registry_lock` to avoid name or game port clashes.

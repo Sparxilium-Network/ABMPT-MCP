@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-18 ｜ 基於 commit：`1dc978b`
+> 最後修改：2026-12-18 ｜ 基於 commit：`d8b2aa4`
 
 [English](../PROJECT-DEV.md) ｜ 繁體中文
 
@@ -33,7 +33,7 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 - SSH 只在 `ABMPT_SSH=on` 且 `data/ssh/admin_keys` 有支援的金鑰時啟動（`ssh::SshService::spawn`），見下方 [SSH（服務端）](#ssh服務端)。
 - `ABMPT_TLS=off` 時不呼叫 `tls::ensure`，改用 `axum_server::bind`；`ABMPT_TLS_SANS` 在兩種模式下都是 MCP 端點允許的 Host 名稱。給 AI 的上傳說明（`mcp::upload_help`）會依模式切換 `https`／`http` 與 `--cacert`。
 - `enable-query`、`management-server-enabled` 每次開機強制為 `false`（`properties::FORCED_PROPS`），因為所有實例共用容器的網路，這些額外的埠會互相衝突。
-- `setup.sh` 可以用 POSIX ACL 讓主機使用者開啟 `instances/`、`jars/`、`backups/`（`DataPaths::shared_dirs`），這時資料根目錄對他們有穿過權限。因此 `DataPaths::ensure` 每次啟動都把其他資料夾（`private_dirs`）設為 700；`tokens.json`、`meta/*.json`、TLS 私鑰另外是 600。在資料根目錄新增資料夾時，要加進 `private_dirs` 或 `shared_dirs`，並同步 `setup.sh` 的 `find ... ! -name` 清單。
+- `setup.sh` 可以用 POSIX ACL 讓主機使用者開啟 `instances/`、`jars/`、`backups/`（`DataPaths::shared_dirs`），這時資料根目錄對他們有列出與穿過（r-x）權限，看得到裡面所有名稱。因此 `DataPaths::ensure` 每次啟動都把其他資料夾（`private_dirs`）設為 700；`tokens.json`、`meta/*.json`、TLS 私鑰另外是 600。在資料根目錄新增資料夾時，要加進 `private_dirs` 或 `shared_dirs`，並同步 `setup.sh` 的 `find ... ! -name` 清單。
 - 每次開機前，服務會強制寫入 `server.properties` 中受管理的欄位（`server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`）。初始化時把 `server-ip` 設為 `127.0.0.1`，讓玩家連不進來。Velocity 代理改寫 `velocity.toml`，見下方 [Velocity](#velocity)。
 
 ## 目錄
@@ -94,7 +94,7 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 
 ## 並行規則
 
-- 同一個實例上會改變狀態的操作（初始化、開關機、重啟、部署、退回、移除插件、寫檔、修改設定、重設世界、刪除），都要先取得 `Instance::acquire` 鎖。後到的請求會直接收到錯誤，內容說明是誰在進行什麼操作，不會排隊等待。
+- 同一個實例上會改變狀態的操作（初始化、開關機、重啟、部署、退回、移除插件、寫入或刪除檔案、修改設定、重設世界、刪除），都要先取得 `Instance::acquire` 鎖。後到的請求會直接收到錯誤，內容說明是誰在進行什麼操作，不會排隊等待。
 - 不同實例的開機由 `boot_queue` 依序執行，後到的請求會等待。
 - 讀取狀態用的 RCON 指令（`list`、`glist`、`tps`）經過 `Manager::status_rcon`，結果依（實例、指令）保留 10 秒（`STATUS_CACHE_TTL`）。Paper 每次 RCON 連線會在 log 寫兩行，GUI 又每幾秒輪詢一次，不快取的話 log 會被洗掉。
 - 建立與刪除實例由 `registry_lock` 序列化，避免名稱或遊戲埠衝突。

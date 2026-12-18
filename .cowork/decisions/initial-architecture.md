@@ -5,7 +5,7 @@
 | 項目 | 決定 | 理由 / 備註 |
 |---|---|---|
 | 實作語言 | Rust | 使用者指定；MCP SDK 預計用官方 `rmcp`（Streamable HTTP） |
-| jar 上傳 | 同埠（3307）HTTP 上傳端點，例：`PUT /upload`，用同一組 token 驗證 | AI 無法把數十 MB 的 jar 以 base64 放入工具參數。AI 用 curl 上傳取得 upload id，再呼叫 MCP 工具使用 |
+| jar 上傳 | 同埠（3307）HTTP 上傳端點，例：`PUT /upload`，用同一組 token 驗證 | AI 無法把數十 MB 的 jar 以 base64 放入工具參數。AI 用 curl 上傳取得 upload id，再呼叫 MCP 工具使用（2026-12-18 追加：`upload_url` 一次性網址，不需 token，見 file-delete-upload-url.md） |
 | 傳輸安全 | 內建 TLS | 純 HTTP 在區網可被竊聽 token |
 | 憑證 | 首次啟動自動產生本地 CA + 伺服器憑證，存於掛載目錄；匯出 `ca.crt` 讓用戶端信任 | 文件需寫明各用戶端（Claude Code / Codex / Gemini）信任 CA 的步驟。不採「關閉驗證」 |
 | token 管理 | 容器內 CLI：`docker exec <container> abmpt token create <name>` / `revoke` / `list` | 明文只顯示一次；只存 SHA-256 雜湊。不提供遠端發行端點 |

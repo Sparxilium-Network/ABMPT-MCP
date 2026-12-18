@@ -28,4 +28,5 @@
 |------|------|--------|
 | `verification/e2e-local-docker.md` | 本機 Docker 依需求書 11 項驗收的結果、修正的問題、尚未驗證的項目 | e2e, acceptance, docker, folia, luckperms, test |
 | `verification/setup-script.md` | setup.sh 替身測試（目前 124 項，含 GUI／SSH 步驟）、tmux 驅動 gum 0.14／2.0 完整流程與自動安裝三種路徑、埠佔用檢查、HTTP 模式的實際容器測試 | setup.sh, test, install, upgrade, http, gum, tmux |
+| `verification/leak-scan.md` | 外洩檢查紀錄：GUI 移出時的全歷史掃描、2026-12-18 未推送 commit 與目前檔案的掃描結果（無外洩；作者 email 為既有狀況）、.gitignore 補上本機檔案 | leak, secret, ip, email, gitignore, scan |
 | `verification/world-reset.md` | world_reset 實作時發現的 26.x 世界格式與真實容器測試結果 | world, reset, folia, dimensions, test |

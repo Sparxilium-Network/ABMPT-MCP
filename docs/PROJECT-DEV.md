@@ -1,6 +1,6 @@
 # Development guide
 
-> Last modified: 2026-12-18 | Base commit: `d2508bf`
+> Last modified: 2026-12-18 | Base commit: `993a685`
 
 English | [繁體中文](zh-tw/PROJECT-DEV.md)
 

@@ -10,3 +10,10 @@
 /*.jar
 .mcp.json
 /assets/*.zip
+
+# Local only: IDE settings, reference jars, scratch files, leftover GUI build output
+/.idea/
+/reference-only/
+/pid.txt
+/gui/
+/.cowork-internal/

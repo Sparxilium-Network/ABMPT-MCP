@@ -46,6 +46,9 @@ pub struct DownloadMeta {
     pub files: usize,
     pub created_by: String,
     pub created_at: String,
+    /// Staged without masking (SSH admin channel only); `GET /download` refuses it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmasked: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -176,7 +179,7 @@ fn collect(
 
 /// Write a file into the download: text files are masked, others are streamed as-is.
 /// Returns the number of masked values.
-fn copy_into(p: &Path, rel: &str, redact: &dyn Fn(&str) -> String, w: &mut dyn Write) -> Result<usize> {
+fn copy_into(p: &Path, rel: &str, redact: &dyn Fn(&str) -> String, mask_secrets: bool, w: &mut dyn Write) -> Result<usize> {
     let md = std::fs::metadata(p)?;
     if is_text(p) {
         if md.len() > MAX_MASKED_TEXT {
@@ -188,7 +191,7 @@ fn copy_into(p: &Path, rel: &str, redact: &dyn Fn(&str) -> String, w: &mut dyn W
         let b = std::fs::read(p)?;
         return match String::from_utf8(b) {
             Ok(t) => {
-                let m = redact(&mask::mask(&t));
+                let m = redact(&if mask_secrets { mask::mask(&t) } else { t });
                 w.write_all(m.as_bytes())?;
                 Ok(m.matches(mask::PLACEHOLDER).count())
             }
@@ -203,7 +206,13 @@ fn copy_into(p: &Path, rel: &str, redact: &dyn Fn(&str) -> String, w: &mut dyn W
 }
 
 impl Manager {
-    pub fn file_download(&self, inst: &Arc<Instance>, agent: &str, paths: &[String]) -> Result<DownloadReport> {
+    pub fn file_download(
+        &self,
+        inst: &Arc<Instance>,
+        agent: &str,
+        paths: &[String],
+        mask_secrets: bool,
+    ) -> Result<DownloadReport> {
         if paths.is_empty() {
             bail!("paths is empty: give at least one path relative to the instance folder");
         }
@@ -251,7 +260,7 @@ impl Manager {
                 let f = &files[0];
                 let rel = fsguard::rel_display(&root, f);
                 let mut out = std::fs::File::create(&tmp)?;
-                masked += copy_into(f, &rel, &redact, &mut out)?;
+                masked += copy_into(f, &rel, &redact, mask_secrets, &mut out)?;
                 out.flush()?;
                 contents.push(rel);
                 let name = f.file_name().unwrap().to_string_lossy().into_owned();
@@ -270,7 +279,7 @@ impl Manager {
                     continue;
                 }
                 z.start_file(rel.as_str(), opts)?;
-                masked += copy_into(f, &rel, &redact, &mut z)?;
+                masked += copy_into(f, &rel, &redact, mask_secrets, &mut z)?;
                 contents.push(rel);
             }
             z.finish()?.flush()?;
@@ -298,6 +307,7 @@ impl Manager {
             files: contents.len(),
             created_by: agent.to_string(),
             created_at: util::now_rfc3339(),
+            unmasked: !mask_secrets,
         };
         std::fs::rename(&tmp, dl.data_path(&id))?;
         util::write_atomic(&dl.meta_path(&id), &serde_json::to_vec_pretty(&meta)?)?;
@@ -333,6 +343,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unmasked_flag_round_trips_and_defaults_off() {
+        let m: DownloadMeta = serde_json::from_str(
+            r#"{"download_id":"a","filename":"f","kind":"file","instance":"i","size":1,"sha256":"x","files":1,"created_by":"ai","created_at":"t"}"#,
+        )
+        .unwrap();
+        assert!(!m.unmasked, "staged before this field existed: masked");
+        let m = DownloadMeta { unmasked: true, ..m };
+        let back: DownloadMeta = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert!(back.unmasked);
+    }
+
+    #[test]
     fn text_detection() {
         assert!(is_text(Path::new("server.properties")));
         assert!(is_text(Path::new("plugins/LuckPerms/config.YML")));
@@ -350,10 +372,15 @@ mod tests {
         std::fs::write(&b, [0u8, 159, 146, 150]).unwrap();
         let id = |s: &str| s.to_string();
         let mut out = Vec::new();
-        assert_eq!(copy_into(&t, "c.yml", &id, &mut out).unwrap(), 1);
+        assert_eq!(copy_into(&t, "c.yml", &id, true, &mut out).unwrap(), 1);
         assert!(!String::from_utf8(out).unwrap().contains("hunter2"));
+        // The GUI (admin channel) gets config values as they are; the redactor still runs.
         let mut out = Vec::new();
-        assert_eq!(copy_into(&b, "x.dat", &id, &mut out).unwrap(), 0);
+        let redact = |s: &str| s.replace("user: a", "user: [REDACTED]");
+        assert_eq!(copy_into(&t, "c.yml", &redact, false, &mut out).unwrap(), 0);
+        assert_eq!(String::from_utf8(out).unwrap(), "user: [REDACTED]\npassword: hunter2\n");
+        let mut out = Vec::new();
+        assert_eq!(copy_into(&b, "x.dat", &id, true, &mut out).unwrap(), 0);
         assert_eq!(out, vec![0u8, 159, 146, 150]);
     }
 

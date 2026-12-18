@@ -70,7 +70,10 @@ async fn download(
     Extension(Agent(agent)): Extension<Agent>,
     Path(id): Path<String>,
 ) -> Response {
-    let (meta, path) = match st.mgr.downloads.get(&id) {
+    // Unmasked downloads were staged by the GUI over SSH and are only served there.
+    let (meta, path) = match st.mgr.downloads.get(&id).and_then(|x| {
+        if x.0.unmasked { anyhow::bail!("download '{id}' not found") } else { Ok(x) }
+    }) {
         Ok(x) => x,
         Err(e) => {
             let msg = format!("{e:#}");

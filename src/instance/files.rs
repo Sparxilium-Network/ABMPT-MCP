@@ -146,12 +146,13 @@ impl Manager {
         String::from_utf8(b).map_err(|_| anyhow::anyhow!("'{rel}' is not a UTF-8 text file"))
     }
 
-    pub fn file_read(&self, inst: &Arc<Instance>, rel: &str) -> Result<String> {
+    /// `mask_secrets` is false only for the SSH admin channel (the GUI); the Redactor still applies.
+    pub fn file_read(&self, inst: &Arc<Instance>, rel: &str, mask_secrets: bool) -> Result<String> {
         let root = self.dir(&inst.name);
         let p = fsguard::resolve(&root, rel)?;
         fsguard::check_hidden(&p, rel, self.hidden_dir(inst).as_deref())?;
         let text = Self::read_text(&p, rel)?;
-        let masked = mask::mask(&text);
+        let masked = if mask_secrets { mask::mask(&text) } else { text };
         let n = masked.matches(mask::PLACEHOLDER).count();
         let header = if n > 0 {
             format!(
@@ -292,7 +293,7 @@ impl Manager {
     }
 
     /// Replace one exact occurrence of `old` in the masked view of the file.
-    pub fn file_edit(&self, inst: &Arc<Instance>, rel: &str, old: &str, new: &str) -> Result<String> {
+    pub fn file_edit(&self, inst: &Arc<Instance>, rel: &str, old: &str, new: &str, mask_secrets: bool) -> Result<String> {
         if old.is_empty() {
             bail!("old_string must not be empty");
         }
@@ -300,7 +301,7 @@ impl Manager {
         let p = fsguard::resolve(&root, rel)?;
         fsguard::check_hidden(&p, rel, self.hidden_dir(inst).as_deref())?;
         let current = Self::read_text(&p, rel)?;
-        let masked = mask::mask(&current);
+        let masked = if mask_secrets { mask::mask(&current) } else { current };
         let n = masked.matches(old).count();
         if n != 1 {
             bail!("old_string must match exactly once in '{rel}' (as shown by file_read), found {n} matches");

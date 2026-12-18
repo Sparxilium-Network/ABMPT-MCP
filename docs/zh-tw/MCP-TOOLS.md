@@ -238,7 +238,7 @@ instances/
 | 工具 | 參數 | 說明 |
 |---|---|---|
 | `file_list` | `name`、`path`、`depth`（後兩者選填） | 列出實例資料夾內的檔案。`depth` 為 1–5，預設 2。世界、log、快取資料夾不會展開；最多列 500 項。 |
-| `file_read` | `name`、`path` | 讀取文字設定檔，例如 `server.properties`、Paper 設定、`plugins/*/config.yml`。上限 512 KB。鍵名看起來像秘密的值（password、secret、token、以 `key` 結尾的名稱如 `api-key`、`license-key`，`account-id`、`webhook` 等）會顯示為 `__ABMPT_REDACTED__`。只依鍵名判斷，不保證完整：不要把正式環境的金鑰放在測試伺服器上。 |
+| `file_read` | `name`、`path` | 讀取文字設定檔，例如 `server.properties`、Paper 設定、`plugins/*/config.yml`。上限 512 KB。鍵名看起來像秘密的值（password、secret、token、以 `key` 結尾的名稱如 `api-key`、`license-key`，`account-id`、`webhook` 等）會顯示為 `__ABMPT_REDACTED__`。只依鍵名判斷，不保證完整：不要把正式環境的金鑰放在測試伺服器上。桌面 GUI（以管理金鑰經 SSH 連線）看到的是真實值，見[遮蔽與 GUI](#遮蔽與-gui)。 |
 | `file_write` 🔒 | `name`、`path`、`content` | 覆寫整個設定檔，舊版會自動備份。上限 1 MB。 |
 | `file_edit` 🔒 | `name`、`path`、`old_string`、`new_string` | 把檔案中一段文字換成新內容，`old_string` 必須剛好出現一次。小幅修改時比 `file_write` 安全。 |
 | `file_download` | `name`、`paths` | 把檔案或資料夾準備成可下載的檔案，回傳 `download_id` 與下載指令，見[下載檔案](#下載檔案file_download--get-downloadid)。 |
@@ -250,6 +250,7 @@ instances/
 - **下載的範圍**：`file_download` 的每個路徑都經過同樣的檢查，絕對路徑（如 `/etc/passwd`、`/home/user/.ssh`）、`..`、指向資料夾外的符號連結都會被拒絕。打包資料夾時不跟隨任何符號連結，遇到的會列在 `skipped`。`""` 代表整個實例資料夾。服務自己的資料（token、RCON 密碼所在的 `meta/`、憑證）不在實例資料夾內，無法下載。
 - **下載的遮蔽**：文字檔（副檔名 `properties`、`yml`、`json`、`log`、`txt` 等）會和 `file_read` 一樣遮蔽密碼類的值，數量見 `masked_values`；超過 32 MB 的文字檔無法遮蔽，會直接拒絕而不是原樣送出。世界、jar 等二進位檔原樣打包。總量上限 2 GB（壓縮前）、5 萬個檔案、100 個路徑。
 - **執行中的實例**：可以下載，但世界檔可能寫到一半。需要一致的世界時先執行 `save-all flush` 或關機。
+- **遮蔽與 GUI**：設定檔的值只對 AI（以 token 經 HTTPS 連線）遮蔽。桌面 GUI 的 SSH 通道上，`file_read`、`file_edit`、`file_download`、`properties_get` 顯示真實值，因為這些秘密本來就屬於 GUI 的使用者。ABMPT 自己的秘密（RCON 密碼、AI token）在兩個通道都會清除。未遮蔽的下載只能經 SSH 取得，`GET /download/<id>` 會當作不存在。
 - **遮蔽的值**：寫入時，仍含 `__ABMPT_REDACTED__` 且與讀出時完全相同的行，會保留原本的值；要設定新密碼，直接寫入真實的值。`file_read` 在有遮蔽值的檔案最上面加的 `# [abmpt] …` 說明行，原樣寫回時會自動去掉，不會寫進檔案。
 - **受管理的設定**：`server.properties` 中的 `server-port`、`server-ip`、`enable-rcon`、`rcon.port`、`rcon.password`、`enable-query`、`management-server-enabled` 由服務管理，無法修改。修改 `server.properties` 建議改用 `properties_set`，會先驗證。
 - 伺服器執行中修改的設定，通常要重啟（或插件自己的 reload 指令）才會生效。

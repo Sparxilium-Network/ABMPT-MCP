@@ -295,6 +295,12 @@ impl AbmptMcp {
         self.tool_router.list_all().into_iter().map(|t| t.name.to_string()).collect()
     }
 
+    /// Config values that look secret are masked for AI agents, not for the GUI (admin key over
+    /// SSH), whose users own those secrets. ABMPT's own secrets are redacted on both channels.
+    fn mask_secrets(&self) -> bool {
+        self.tokens.is_none()
+    }
+
     fn token_store(&self) -> Result<&TokenStore, String> {
         self.tokens.as_deref().ok_or_else(|| "token management is only available to the GUI over SSH".to_string())
     }
@@ -786,7 +792,7 @@ impl AbmptMcp {
     ) -> Result<String, String> {
         self.run(&parts, "properties_get", Some(&a.name), json!({}), async |_| {
             let inst = self.mgr.get(&a.name)?;
-            js(&self.mgr.properties_get(&inst)?)
+            js(&self.mgr.properties_get(&inst, self.mask_secrets())?)
         })
         .await
     }
@@ -835,7 +841,7 @@ impl AbmptMcp {
     ) -> Result<String, String> {
         self.run(&parts, "file_read", Some(&a.name), json!({"path": a.path}), async |_| {
             let inst = self.mgr.get(&a.name)?;
-            self.mgr.file_read(&inst, &a.path)
+            self.mgr.file_read(&inst, &a.path, self.mask_secrets())
         })
         .await
     }
@@ -848,7 +854,7 @@ impl AbmptMcp {
     ) -> Result<String, String> {
         self.run(&parts, "file_download", Some(&a.name), json!({"paths": a.paths}), async |agent| {
             let inst = self.mgr.get(&a.name)?;
-            js(&tokio::task::block_in_place(|| self.mgr.file_download(&inst, &agent, &a.paths))?)
+            js(&tokio::task::block_in_place(|| self.mgr.file_download(&inst, &agent, &a.paths, self.mask_secrets()))?)
         })
         .await
     }
@@ -877,7 +883,7 @@ impl AbmptMcp {
         Parameters(a): Parameters<FileEditArg>,
     ) -> Result<String, String> {
         self.run_locked(&parts, "file_edit", &a.name, json!({"path": a.path}), async |inst| {
-            self.mgr.file_edit(&inst, &a.path, &a.old_string, &a.new_string)
+            self.mgr.file_edit(&inst, &a.path, &a.old_string, &a.new_string, self.mask_secrets())
         })
         .await
     }

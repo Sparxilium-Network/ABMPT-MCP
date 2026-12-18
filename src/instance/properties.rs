@@ -305,13 +305,16 @@ pub struct RestartReport {
 }
 
 impl Manager {
-    pub fn properties_get(&self, inst: &Arc<Instance>) -> Result<Value> {
+    pub fn properties_get(&self, inst: &Arc<Instance>, mask_secrets: bool) -> Result<Value> {
         Self::require_server(inst, "server.properties")?;
         let text = std::fs::read_to_string(self.dir(&inst.name).join("server.properties"))
             .unwrap_or_default();
         let current: Vec<(String, String)> = props::parse(&text);
         // Values go through the same masking as file_read (secrets, URL credentials).
         let shown = |k: &str, v: &str| -> String {
+            if !mask_secrets {
+                return unescape(v);
+            }
             let line = mask::mask_line(&format!("{k}={}", unescape(v)));
             line[k.len() + 1..].to_string()
         };

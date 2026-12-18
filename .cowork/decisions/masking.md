@@ -19,7 +19,17 @@
 - `file_read` 的工具說明與 MCP-TOOLS 註明：只依鍵名判斷、不保證完整，不要把正式環境的金鑰放在測試伺服器上。
 - 建議 Matrix 的使用者到 MaxMind 重新產生 license key。
 
+## GUI 不遮蔽
+
+使用者：「遮蔽的部分能不能不要在GUI內生效」。
+
+- GUI 以 setup.sh 管理的管理金鑰經 SSH 連線，設定檔裡的秘密本來就屬於它的使用者，所以 SSH 通道上 `file_read`、`file_edit`、`file_download`、`properties_get` 不遮蔽（`AbmptMcp::mask_secrets` 依是否為管理通道決定）。
+- ABMPT 自己的秘密（RCON 密碼、AI token）仍由 `Redactor` 在兩個通道清除：GUI 用不到它們。
+- 未遮蔽的下載在 meta 標記 `unmasked`，`GET /download/<id>` 一律回「不存在」。即使 AI 拿到這個 id，也無法經 HTTPS 取得。
+- 工具說明（兩個通道共用）仍寫會遮蔽，因為只有 AI 會讀它；差異寫在 MCP-TOOLS。
+
 ## 驗證
 
 - 新增單元測試 `masks_key_like_names`：上述名稱都會被遮；`keep-alive`、`monkey-count`、`keys:` 不受影響；遮蔽後原樣寫回可還原。
-- `cargo test` 61 項通過，clippy 無警告。
+- GUI 不遮蔽：新增 `unmasked_flag_round_trips_and_defaults_off`（舊 meta 預設為遮蔽），`masks_text_keeps_binary` 加上不遮蔽但仍經 Redactor 的情況。
+- `cargo test` 62 項通過，clippy 無警告。

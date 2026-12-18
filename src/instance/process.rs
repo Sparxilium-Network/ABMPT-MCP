@@ -23,7 +23,8 @@ static DONE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"Done \([0-9.,]+s\)! For help, type "help"|INFO\]: Done \([0-9.,]+s\)!\s*$"#).unwrap()
 });
 
-const RECENT_LINES: usize = 300;
+/// Live console lines kept per running instance (with color codes; see `tail_raw`).
+pub const RECENT_LINES: usize = 1000;
 const BOOT_LINES: usize = 20_000;
 
 pub struct ProcHandle {
@@ -33,7 +34,7 @@ pub struct ProcHandle {
     ready: watch::Receiver<bool>,
     /// Every output line until the server reported it finished booting.
     pub boot_lines: Arc<Mutex<Vec<String>>>,
-    /// Ring buffer of the latest output lines.
+    /// Ring buffer of the latest output lines, as printed (may contain ANSI colors).
     pub recent: Arc<Mutex<VecDeque<String>>>,
     pub started: Instant,
     /// OS process id of the java process (for resource usage).
@@ -68,7 +69,7 @@ fn pump<R: AsyncRead + Unpin + Send + 'static>(
                 if rc.len() >= RECENT_LINES {
                     rc.pop_front();
                 }
-                rc.push_back(line.clone());
+                rc.push_back(raw);
             }
             if !*ready_tx.borrow() {
                 {
@@ -96,7 +97,9 @@ impl ProcHandle {
             .arg(format!("-Xms{}", spec.memory))
             .arg(format!("-Xmx{}", spec.memory))
             .arg("-Dterminal.jline=false")
-            .arg("-Dterminal.ansi=false")
+            // Colors on stdout even though it is a pipe; the GUI shows them (logs_tail colors=true).
+            // Everything else strips them; latest.log is written without them by the server.
+            .arg("-Dterminal.ansi=true")
             .arg("-jar")
             .arg(spec.jar)
             .args(if spec.velocity { None } else { Some("--nogui") })
@@ -225,7 +228,13 @@ impl ProcHandle {
         self.boot_lines.lock().unwrap().join("\n")
     }
 
+    /// Last `n` console lines without color codes.
     pub fn tail(&self, n: usize) -> Vec<String> {
+        self.tail_raw(n).iter().map(|l| crate::util::strip_colors(l)).collect()
+    }
+
+    /// Last `n` console lines as printed, with ANSI color codes.
+    pub fn tail_raw(&self, n: usize) -> Vec<String> {
         let r = self.recent.lock().unwrap();
         r.iter().skip(r.len().saturating_sub(n)).cloned().collect()
     }

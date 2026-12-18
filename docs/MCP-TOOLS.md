@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last modified: 2026-12-18 | Base commit: `1dc978b`
+> Last modified: 2026-12-18 | Base commit: `d2508bf`
 
 English | [繁體中文](zh-tw/MCP-TOOLS.md)
 
@@ -200,8 +200,8 @@ What the service manages:
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `console_command` | `name`, `command`, `via` | Run a console command (without `/`) on a running instance; returns the output with colour codes removed. By default (`via: "rcon"`) it runs through RCON inside the container, so the AI needs no password. `stop` and `restart` (on Velocity `shutdown`, `end`, `stop`) are refused; use the matching tools. Velocity has no RCON of its own and needs the Velocircon plugin (installed by default) for RCON. RCON only returns what the command prints while it runs: a reply sent later (for example the link from `lp editor` / `lpv editor`) is lost. `via: "stdin"` writes the command to the server's console input instead and returns at once; the console is then the sender, so all output, including later replies, goes to the log (read it with `logs_tail`), and it also works on a proxy without Velocircon. One line per call; line breaks and other control characters are refused. |
-| `logs_tail` | `name`, `lines`, `level`, `plugin`, `contains` (last four optional) | Read the latest entries of `logs/latest.log`. `lines` defaults to 100, at most 1000; a stack trace counts as one entry. `level` can be `all`, `info`, `warn`, `error` (the lowest level shown). `plugin` keeps one plugin's entries; `contains` keeps entries containing some text (case-insensitive). |
+| `console_command` | `name`, `command`, `via`, `colors` | Run a console command (without `/`) on a running instance; returns the output with colour codes removed. By default (`via: "rcon"`) it runs through RCON inside the container, so the AI needs no password. `stop` and `restart` (on Velocity `shutdown`, `end`, `stop`) are refused; use the matching tools. Velocity has no RCON of its own and needs the Velocircon plugin (installed by default) for RCON. RCON only returns what the command prints while it runs: a reply sent later (for example the link from `lp editor` / `lpv editor`) is lost. `via: "stdin"` writes the command to the server's console input instead and returns at once; the console is then the sender, so all output, including later replies, goes to the log (read it with `logs_tail`), and it also works on a proxy without Velocircon. One line per call; line breaks and other control characters are refused. `colors: true` keeps the `§` colour codes in the RCON reply (used by the desktop GUI). |
+| `logs_tail` | `name`, `lines`, `level`, `plugin`, `contains`, `colors` (all but `name` optional) | Read the latest entries of `logs/latest.log`. `lines` defaults to 100, at most 1000; a stack trace counts as one entry. `level` can be `all`, `info`, `warn`, `error` (the lowest level shown). `plugin` keeps one plugin's entries; `contains` keeps entries containing some text (case-insensitive). `colors: true` (used by the desktop GUI): while the instance runs, entries come from its live console output (the last 1000 lines) with ANSI colours, and the first line reads `# console: …` instead of `# logs/latest.log: …`; otherwise the file is read as usual. `latest.log` itself has no colours. |
 
 ## Plugins
 

@@ -1,6 +1,6 @@
 # Development guide
 
-> Last modified: 2026-12-18 | Base commit: `d8b2aa4`
+> Last modified: 2026-12-18 | Base commit: `d2508bf`
 
 English | [繁體中文](zh-tw/PROJECT-DEV.md)
 
@@ -114,6 +114,8 @@ When `.env` gains or renames a setting, raise `CONFIG_VERSION` in `setup.sh` and
 ## Desktop GUI
 
 The desktop GUI (`abmpt-gui`) lives in its own repository, [ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI). It reaches this service only through the SSH subsystems above (`abmpt-mcp`, `abmpt-upload`, `abmpt-download`) and the token tools. When changing those, or the shape of results the GUI reads (`instance_list`, `instance_stats`, `logs_tail`, `plugin_list`, `properties_get`, `core_jar_*`, …), check ABMPT-GUI as well.
+
+Console colours: servers start with `-Dterminal.ansi=true`, so stdout carries ANSI colours even though it is a pipe (tested with Paper 26.4, Folia 26.3, Velocity 4.4: `logs/latest.log` stays without them). `ProcHandle::recent` keeps the last 1000 lines as printed; `tail` strips them, `tail_raw` does not. Boot detection (`DONE_RE`), `boot_lines`, stats and all AI-facing output work on stripped text; only `logs_tail` / `console_command` with `colors: true` return colours (`logs::Entry` keeps `raw` next to the stripped `text`, and filters use `text`).
 
 ## Masking sensitive values
 

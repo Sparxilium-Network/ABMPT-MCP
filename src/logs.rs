@@ -32,7 +32,10 @@ impl Level {
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub level: Level,
+    /// Without color codes; used for levels and filters.
     pub text: String,
+    /// As read, with any color codes.
+    pub raw: String,
 }
 
 impl Entry {
@@ -59,15 +62,18 @@ pub fn entries(text: &str) -> Vec<Entry> {
     for raw in text.lines() {
         let line = crate::util::strip_colors(raw);
         match line_level(&line) {
-            Some(level) => out.push(Entry { level, text: line }),
+            Some(level) => out.push(Entry { level, text: line, raw: raw.to_string() }),
             None => match out.last_mut() {
                 Some(e) => {
                     e.text.push('\n');
                     e.text.push_str(&line);
+                    e.raw.push('\n');
+                    e.raw.push_str(raw);
                 }
                 None => out.push(Entry {
                     level: Level::Info,
                     text: line,
+                    raw: raw.to_string(),
                 }),
             },
         }
@@ -103,9 +109,18 @@ pub fn filter(entries: Vec<Entry>, f: &Filter<'_>) -> Vec<Entry> {
 
 /// Cap a long stack trace to its first `max_lines` lines.
 pub fn shorten(e: &Entry, max_lines: usize) -> String {
-    let lines: Vec<&str> = e.text.lines().collect();
+    shorten_text(&e.text, max_lines)
+}
+
+/// Like `shorten`, but keeps the entry's color codes.
+pub fn shorten_raw(e: &Entry, max_lines: usize) -> String {
+    shorten_text(&e.raw, max_lines)
+}
+
+fn shorten_text(text: &str, max_lines: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
     if lines.len() <= max_lines {
-        return e.text.clone();
+        return text.to_string();
     }
     format!(
         "{}\n\t… ({} more lines)",
@@ -117,6 +132,19 @@ pub fn shorten(e: &Entry, max_lines: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entries_keep_raw_colors_and_filter_on_plain_text() {
+        let log = "\x1b[37m[10:00:00 INFO]: \x1b[32mDone\x1b[0m\n\x1b[31m[10:00:01 ERROR]: [LuckPerms] fail\x1b[0m\n\tat x.y(Z.java:1)";
+        let es = entries(log);
+        assert_eq!(es.len(), 2);
+        assert_eq!(es[0].text, "[10:00:00 INFO]: Done");
+        assert!(es[0].raw.contains("\x1b[32m"));
+        assert_eq!(es[1].level, Level::Error);
+        assert_eq!(es[1].plugin_tag(), Some("LuckPerms"));
+        assert!(shorten_raw(&es[1], 20).starts_with("\x1b[31m") && shorten_raw(&es[1], 20).ends_with("Z.java:1)"));
+        assert!(!shorten(&es[1], 20).contains('\x1b'));
+    }
 
     const LOG: &str = "[10:00:00] [Server thread/INFO]: Starting minecraft server\n\
 [10:00:01] [Server thread/ERROR]: [LuckPerms] Unable to connect\n\

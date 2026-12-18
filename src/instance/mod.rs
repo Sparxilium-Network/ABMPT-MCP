@@ -1229,7 +1229,8 @@ impl Manager {
     /// Runs a console command over RCON (output returned), or with `stdin` writes it to the
     /// server's console input: the console is then the sender, so replies sent later (e.g. a
     /// LuckPerms editor link) reach the log too, but nothing is returned.
-    pub async fn console(&self, inst: &Arc<Instance>, command: &str, stdin: bool) -> Result<String> {
+    /// With `colors` the RCON reply keeps its `§` color codes.
+    pub async fn console(&self, inst: &Arc<Instance>, command: &str, stdin: bool, colors: bool) -> Result<String> {
         let st = inst.status();
         if st != Status::Running {
             bail!("instance '{}' is not running (status: {st:?}); start it first", inst.name);
@@ -1266,8 +1267,8 @@ impl Manager {
         let out = Self::rcon(&m, cmd)
             .await
             .map_err(|e| anyhow::anyhow!("console command failed: {e}"))?;
-        let out = util::strip_colors(&out);
-        Ok(if out.trim().is_empty() {
+        let out = if colors { out } else { util::strip_colors(&out) };
+        Ok(if util::strip_colors(&out).trim().is_empty() {
             "(no output)".to_string()
         } else {
             util::truncate_head(&out, 32 * 1024)

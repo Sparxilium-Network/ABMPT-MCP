@@ -191,6 +191,8 @@ pub struct ConsoleArg {
     /// server's console input and return at once; the output (including replies sent later, such
     /// as a LuckPerms editor link) only appears in the log, read it with logs_tail.
     pub via: Option<String>,
+    /// Keep color codes (`§`) in the reply. Default false; for the desktop GUI.
+    pub colors: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -213,6 +215,9 @@ pub struct LogsArg {
     pub plugin: Option<String>,
     /// Only entries containing this text (case-insensitive).
     pub contains: Option<String>,
+    /// Keep colors: while the instance runs, read its live console output (ANSI colors, last 1000
+    /// lines) instead of logs/latest.log. Default false; for the desktop GUI.
+    pub colors: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -712,7 +717,7 @@ impl AbmptMcp {
                     v => anyhow::bail!("via must be \"rcon\" or \"stdin\", not \"{v}\""),
                 };
                 let inst = self.mgr.get(&a.name)?;
-                self.mgr.console(&inst, &a.command, stdin).await
+                self.mgr.console(&inst, &a.command, stdin, a.colors.unwrap_or(false)).await
             },
         )
         .await
@@ -743,6 +748,7 @@ impl AbmptMcp {
                     level,
                     a.plugin.as_deref(),
                     a.contains.as_deref(),
+                    a.colors.unwrap_or(false),
                 )
             },
         )

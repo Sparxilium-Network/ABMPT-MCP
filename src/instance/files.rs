@@ -276,7 +276,10 @@ impl Manager {
         self.write_checked(inst, rel, content)
     }
 
-    /// Last `lines` log entries of `logs/latest.log`, optionally filtered.
+    /// Last `lines` log entries of `logs/latest.log`, optionally filtered. With `colors` and a
+    /// running instance they come from the live console output instead, with its ANSI colors
+    /// (latest.log has none).
+    #[allow(clippy::too_many_arguments)]
     pub fn logs_tail(
         &self,
         inst: &Arc<Instance>,
@@ -284,11 +287,15 @@ impl Manager {
         min_level: crate::logs::Level,
         plugin: Option<&str>,
         contains: Option<&str>,
+        colors: bool,
     ) -> Result<String> {
         use std::io::{Read, Seek, SeekFrom};
         const WINDOW: u64 = 4 * 1024 * 1024;
         let p = self.dir(&inst.name).join("logs").join("latest.log");
-        let text = if p.exists() {
+        let live = if colors { inst.proc() } else { None };
+        let (source, text) = if let Some(proc) = live {
+            ("console", proc.tail_raw(super::process::RECENT_LINES).join("\n"))
+        } else if p.exists() {
             let mut f = std::fs::File::open(&p)?;
             let len = f.metadata()?.len();
             let start = len.saturating_sub(WINDOW);
@@ -296,13 +303,14 @@ impl Manager {
             let mut buf = Vec::new();
             f.read_to_end(&mut buf)?;
             let s = String::from_utf8_lossy(&buf).into_owned();
-            if start > 0 {
+            let s = if start > 0 {
                 s.split_once('\n').map(|(_, r)| r.to_string()).unwrap_or(s)
             } else {
                 s
-            }
+            };
+            ("logs/latest.log", s)
         } else if let Some(proc) = inst.proc() {
-            proc.tail(300).join("\n")
+            ("console", proc.tail(super::process::RECENT_LINES).join("\n"))
         } else {
             bail!("instance '{}' has no log yet (it has never been started)", inst.name);
         };
@@ -313,7 +321,7 @@ impl Manager {
         let picked: Vec<String> = entries
             .iter()
             .skip(total.saturating_sub(n))
-            .map(|e| crate::logs::shorten(e, 20))
+            .map(|e| if colors { crate::logs::shorten_raw(e, 20) } else { crate::logs::shorten(e, 20) })
             .collect();
         let body = if picked.is_empty() {
             "(no matching log entries)".to_string()
@@ -321,7 +329,7 @@ impl Manager {
             picked.join("\n")
         };
         let out = format!(
-            "# logs/latest.log: showing {} of {} matching entries\n{}",
+            "# {source}: showing {} of {} matching entries\n{}",
             picked.len(),
             total,
             body

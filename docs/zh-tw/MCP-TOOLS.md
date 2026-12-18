@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-18 ｜ 基於 commit：`1dc978b`
+> 最後修改：2026-12-18 ｜ 基於 commit：`d2508bf`
 
 [English](../MCP-TOOLS.md) ｜ 繁體中文
 
@@ -199,8 +199,8 @@ instances/
 
 | 工具 | 參數 | 說明 |
 |---|---|---|
-| `console_command` | `name`、`command`、`via` | 在執行中的實例執行主控台指令（不加 `/`），回傳輸出並移除顏色碼。預設（`via: "rcon"`）透過容器內的 RCON 執行，AI 不需要密碼。`stop`、`restart`（Velocity 為 `shutdown`、`end`、`stop`）會被拒絕，請改用對應的工具。Velocity 本身沒有 RCON，要用 RCON 需要 Velocircon 插件（預設安裝）。RCON 只帶回指令執行當下印出的內容，稍後才送出的回覆（例如 `lp editor`／`lpv editor` 的網址）會遺失。`via: "stdin"` 改把指令寫進伺服器的主控台輸入並立即回傳；下指令的是主控台，所以所有輸出（包含稍後的回覆）都寫進 log，用 `logs_tail` 讀取，沒有 Velocircon 的代理也能用。每次只能一行，換行和其他控制字元會被拒絕。 |
-| `logs_tail` | `name`、`lines`、`level`、`plugin`、`contains`（後四者選填） | 讀取 `logs/latest.log` 最近的紀錄。`lines` 預設 100、最多 1000，堆疊追蹤算一筆。`level` 可為 `all`、`info`、`warn`、`error`（最低等級）。`plugin` 篩選特定插件的紀錄，`contains` 篩選包含某段文字的紀錄（不分大小寫）。 |
+| `console_command` | `name`、`command`、`via`、`colors` | 在執行中的實例執行主控台指令（不加 `/`），回傳輸出並移除顏色碼。預設（`via: "rcon"`）透過容器內的 RCON 執行，AI 不需要密碼。`stop`、`restart`（Velocity 為 `shutdown`、`end`、`stop`）會被拒絕，請改用對應的工具。Velocity 本身沒有 RCON，要用 RCON 需要 Velocircon 插件（預設安裝）。RCON 只帶回指令執行當下印出的內容，稍後才送出的回覆（例如 `lp editor`／`lpv editor` 的網址）會遺失。`via: "stdin"` 改把指令寫進伺服器的主控台輸入並立即回傳；下指令的是主控台，所以所有輸出（包含稍後的回覆）都寫進 log，用 `logs_tail` 讀取，沒有 Velocircon 的代理也能用。每次只能一行，換行和其他控制字元會被拒絕。`colors: true` 會保留 RCON 回覆中的 `§` 顏色碼（桌面 GUI 使用）。 |
+| `logs_tail` | `name`、`lines`、`level`、`plugin`、`contains`、`colors`（`name` 以外都選填） | 讀取 `logs/latest.log` 最近的紀錄。`lines` 預設 100、最多 1000，堆疊追蹤算一筆。`level` 可為 `all`、`info`、`warn`、`error`（最低等級）。`plugin` 篩選特定插件的紀錄，`contains` 篩選包含某段文字的紀錄（不分大小寫）。`colors: true`（桌面 GUI 使用）：實例執行中時，改從即時主控台輸出（最近 1000 行）讀取並保留 ANSI 顏色，第一行為 `# console: …` 而不是 `# logs/latest.log: …`；其他情況照常讀檔。`latest.log` 本身沒有顏色。 |
 
 ## 插件
 

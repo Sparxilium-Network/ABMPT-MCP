@@ -114,7 +114,7 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 
 桌面 GUI（`abmpt-gui`）放在獨立的 repo [ABMPT-GUI](https://github.com/Sparxilium-Network/ABMPT-GUI)。它只透過上面的 SSH 子系統（`abmpt-mcp`、`abmpt-upload`、`abmpt-download`）與 token 工具使用本服務。修改這些，或修改 GUI 讀取的結果格式（`instance_list`、`instance_stats`、`logs_tail`、`plugin_list`、`properties_get`、`core_jar_*` 等）時，也要檢查 ABMPT-GUI。
 
-主控台顏色：伺服器以 `-Dterminal.ansi=true` 啟動，所以即使 stdout 是管線也會輸出 ANSI 顏色（已實測 Paper 26.4、Folia 26.3、Velocity 4.4：`logs/latest.log` 仍然沒有顏色）。`ProcHandle::recent` 保留最近 1000 行原始輸出；`tail` 會去色，`tail_raw` 不會。開機偵測（`DONE_RE`）、`boot_lines`、統計與所有給 AI 的輸出都用去色後的文字；只有帶 `colors: true` 的 `logs_tail`／`console_command` 會回傳顏色（`logs::Entry` 在去色的 `text` 旁另存 `raw`，篩選用 `text`）。
+主控台顏色：伺服器以 `-Dterminal.ansi=true`（TerminalConsoleAppender：Velocity、舊版 Paper）與 `-Dnet.kyori.ansi.colorLevel=indexed256`（Paper／Folia 26.x 的 Pearl 主控台；沒有終端機時預設不輸出顏色）啟動，所以即使 stdout 是管線也會輸出 ANSI 顏色。已在 Linux 容器內、沒有終端機的情況下實測 Paper 26.4、Folia 26.3、Velocity 4.4，`logs/latest.log` 仍然沒有顏色。`ProcHandle::recent` 保留最近 1000 行原始輸出；`tail` 會去色，`tail_raw` 不會。開機偵測（`DONE_RE`）、`boot_lines`、統計與所有給 AI 的輸出都用去色後的文字；只有帶 `colors: true` 的 `logs_tail`／`console_command` 會回傳顏色（`logs::Entry` 在去色的 `text` 旁另存 `raw`，篩選用 `text`）。
 
 ## 敏感值遮蔽
 

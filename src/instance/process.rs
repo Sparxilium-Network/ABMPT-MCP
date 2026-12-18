@@ -99,7 +99,11 @@ impl ProcHandle {
             .arg("-Dterminal.jline=false")
             // Colors on stdout even though it is a pipe; the GUI shows them (logs_tail colors=true).
             // Everything else strips them; latest.log is written without them by the server.
+            // terminal.ansi forces them in TerminalConsoleAppender (Velocity, older Paper); Paper
+            // and Folia 26.x (Pearl console, kyori ansi) only follow net.kyori.ansi.colorLevel
+            // when there is no terminal, as in the container.
             .arg("-Dterminal.ansi=true")
+            .arg("-Dnet.kyori.ansi.colorLevel=indexed256")
             .arg("-jar")
             .arg(spec.jar)
             .args(if spec.velocity { None } else { Some("--nogui") })

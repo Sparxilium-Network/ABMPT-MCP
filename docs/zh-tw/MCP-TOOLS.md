@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-18 ｜ 基於 commit：`2a31772`
+> 最後修改：2026-12-18 ｜ 基於 commit：`91c8efc`
 
 [English](../MCP-TOOLS.md) ｜ 繁體中文
 
@@ -241,6 +241,7 @@ instances/
 | `file_read` | `name`、`path` | 讀取文字設定檔，例如 `server.properties`、Paper 設定、`plugins/*/config.yml`。上限 512 KB。鍵名看起來像秘密的值（password、secret、token、以 `key` 結尾的名稱如 `api-key`、`license-key`，`account-id`、`webhook` 等）會顯示為 `__ABMPT_REDACTED__`。只依鍵名判斷，不保證完整：不要把正式環境的金鑰放在測試伺服器上。桌面 GUI（以管理金鑰經 SSH 連線）看到的是真實值，見[遮蔽與 GUI](#遮蔽與-gui)。 |
 | `file_write` 🔒 | `name`、`path`、`content` | 覆寫整個設定檔，舊版會自動備份。上限 1 MB。 |
 | `file_edit` 🔒 | `name`、`path`、`old_string`、`new_string` | 把檔案中一段文字換成新內容，`old_string` 必須剛好出現一次。小幅修改時比 `file_write` 安全。 |
+| `file_delete` 🔒 | `name`、`path`、`confirm` | 刪除插件資料夾內的檔案或資料夾（`plugins/<插件>/…`，或 `plugins/<插件>` 本身），例如舊的 `plugins/Matrix/motd/old`。刪除前會先複製到 `backups/<實例>/files/<時間>/`；超過 256 MB 的資料夾會被拒絕。`plugins/` 以外的東西都不能刪，`plugins/` 底下直接放的 jar 請用 `plugin_remove`，本身是或經過符號連結的路徑也會被拒絕。必須帶 `confirm=true`。 |
 | `file_download` | `name`、`paths` | 把檔案或資料夾準備成可下載的檔案，回傳 `download_id` 與下載指令，見[下載檔案](#下載檔案file_download--get-downloadid)。 |
 
 規則：

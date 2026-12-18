@@ -118,6 +118,15 @@ pub struct JavaArg {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct FileDeleteArg {
+    pub name: String,
+    /// File or folder inside a plugin's data folder, e.g. "plugins/Matrix/motd/old".
+    pub path: String,
+    /// Must be true.
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct DownloadArg {
     pub name: String,
     /// Files or folders relative to the instance folder, e.g. ["logs/latest.log"] or
@@ -873,6 +882,21 @@ impl AbmptMcp {
             json!({"path": a.path, "bytes": a.content.len()}),
             async |inst| self.mgr.file_write(&inst, &a.path, &a.content),
         )
+        .await
+    }
+
+    #[tool(description = "Delete a file or folder inside a plugin's data folder (plugins/<plugin>/..., or plugins/<plugin> itself), e.g. old or test configs. It is copied to the instance's backups first (folders up to 256 MB). Nothing outside plugins/ can be deleted; plugin jars directly in plugins/ go through plugin_remove; symbolic links are refused. Requires confirm=true.")]
+    async fn file_delete(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<FileDeleteArg>,
+    ) -> Result<String, String> {
+        if !a.confirm {
+            return Err("file_delete needs confirm=true (the file or folder is backed up first)".into());
+        }
+        self.run_locked(&parts, "file_delete", &a.name, json!({"path": a.path}), async |inst| {
+            tokio::task::block_in_place(|| self.mgr.file_delete(&inst, &a.path))
+        })
         .await
     }
 

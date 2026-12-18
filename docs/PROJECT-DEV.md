@@ -1,6 +1,6 @@
 # Development guide
 
-> Last modified: 2026-12-18 | Base commit: `2a31772`
+> Last modified: 2026-12-18 | Base commit: `91c8efc`
 
 English | [繁體中文](zh-tw/PROJECT-DEV.md)
 
@@ -63,7 +63,7 @@ When `.env` gains or renames a setting, raise `CONFIG_VERSION` in `setup.sh` and
 | `src/tls.rs` | Local CA and server certificate |
 | `src/instance/mod.rs` | Instance registry, create / delete, boot queue, start / stop, initialize, console |
 | `src/instance/process.rs` | Java child process supervision (output, readiness, exit, kill) |
-| `src/instance/files.rs` | Listing, reading and writing config files; log queries |
+| `src/instance/files.rs` | Listing, reading, writing and deleting config files; log queries. `file_delete` only reaches `plugins/<plugin>/…` (`check_deletable` compares the canonical path with the plain one, so no component may be a symbolic link) and copies to backups before deleting |
 | `src/instance/plugins.rs` | Plugin deploy, remove, rollback |
 | `src/instance/properties.rs` | The `server.properties` key list (types, ranges, when they take effect), validation, Java properties escaping |
 | `src/instance/download.rs` | `file_download`: path checks, folder walks that never follow symbolic links, masking of text files, zip packing, prepared files and their 24-hour cleanup |

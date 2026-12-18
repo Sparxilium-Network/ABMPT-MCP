@@ -235,6 +235,43 @@ impl Manager {
         })
     }
 
+    /// Delete a file or folder inside a plugin's data folder (`plugins/<plugin>/...`, or that
+    /// folder itself), after copying it to the instance's backups. Plugin jars directly in
+    /// `plugins/` go through plugin_remove; nothing outside `plugins/` can be deleted.
+    pub fn file_delete(&self, inst: &Arc<Instance>, rel: &str) -> Result<String> {
+        let root = self.dir(&inst.name);
+        let p = fsguard::resolve(&root, rel)?;
+        fsguard::check_hidden(&p, rel, self.hidden_dir(inst).as_deref())?;
+        let rel_norm = fsguard::rel_display(&root, &p);
+        check_deletable(&root, rel, &rel_norm, &p)?;
+        let md = std::fs::symlink_metadata(&p)?;
+        let backup_root = self.paths.backups_dir(&inst.name).join("files").join(util::stamp());
+        let (files, bytes) = if md.is_dir() {
+            let (n, b) = tree_size(&p)?;
+            if b > MAX_DELETE_BACKUP {
+                bail!(
+                    "'{rel_norm}' holds {} MB; at most {} MB can be backed up and deleted at once",
+                    b / 1024 / 1024,
+                    MAX_DELETE_BACKUP / 1024 / 1024
+                );
+            }
+            copy_tree(&p, &backup_root.join(&rel_norm))?;
+            std::fs::remove_dir_all(&p)?;
+            (n, b)
+        } else {
+            let dest = backup_root.join(&rel_norm);
+            std::fs::create_dir_all(dest.parent().context("bad backup path")?)?;
+            std::fs::copy(&p, &dest)?;
+            std::fs::remove_file(&p)?;
+            (1, md.len())
+        };
+        let shown = backup_root.join(&rel_norm);
+        let shown = shown.strip_prefix(&self.paths.root).unwrap_or(&shown).to_string_lossy().replace('\\', "/");
+        Ok(format!(
+            "deleted '{rel_norm}' ({files} file(s), {bytes} bytes); backed up to {shown}. A running plugin may recreate it; restart or reload the plugin if needed"
+        ))
+    }
+
     pub fn file_write(&self, inst: &Arc<Instance>, rel: &str, content: &str) -> Result<String> {
         self.write_checked(inst, rel, content)
     }
@@ -311,9 +348,110 @@ impl Manager {
     }
 }
 
+/// Folders deleted with file_delete are copied to backups first; larger ones are refused.
+const MAX_DELETE_BACKUP: u64 = 256 * 1024 * 1024;
+
+/// Only `plugins/<plugin>` and what is inside it, reached without any symbolic link (so a
+/// link cannot point the delete at the world or another folder).
+fn check_deletable(root: &Path, rel: &str, rel_norm: &str, p: &Path) -> Result<()> {
+    let parts: Vec<&str> = rel_norm.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() < 2 || parts[0] != "plugins" {
+        bail!("'{rel}': only files and folders inside a plugin's data folder (plugins/<plugin>/...) can be deleted");
+    }
+    let lexical = parts.iter().fold(root.canonicalize()?, |acc, c| acc.join(c));
+    let md = std::fs::symlink_metadata(&lexical).with_context(|| format!("'{rel}' does not exist"))?;
+    if md.file_type().is_symlink() || lexical != p {
+        bail!("'{rel}' is or goes through a symbolic link; it is not deleted");
+    }
+    if parts.len() == 2 && !md.is_dir() {
+        bail!("'{rel}' is a plugin jar or file directly in plugins/; use plugin_remove for plugins");
+    }
+    Ok(())
+}
+
+/// File count and total size of a folder, without following symbolic links.
+fn tree_size(dir: &Path) -> Result<(usize, u64)> {
+    let (mut n, mut b) = (0usize, 0u64);
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let ft = e.file_type()?;
+        if ft.is_dir() {
+            let (n2, b2) = tree_size(&e.path())?;
+            n += n2;
+            b += b2;
+        } else if ft.is_file() {
+            n += 1;
+            b += e.metadata()?.len();
+        }
+    }
+    Ok((n, b))
+}
+
+/// Copy a folder; symbolic links inside it are skipped (remove_dir_all removes the link only).
+fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let ft = e.file_type()?;
+        let to = dest.join(e.file_name());
+        if ft.is_dir() {
+            copy_tree(&e.path(), &to)?;
+        } else if ft.is_file() {
+            std::fs::copy(e.path(), &to)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deletable_only_inside_plugin_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        std::fs::create_dir_all(root.join("plugins/matrix/motd/old")).unwrap();
+        std::fs::write(root.join("plugins/matrix/motd/old/a.yml"), "x").unwrap();
+        std::fs::write(root.join("plugins/Matrix.jar"), "jar").unwrap();
+        std::fs::create_dir_all(root.join("world")).unwrap();
+        std::fs::write(root.join("server.properties"), "a=b").unwrap();
+        let ok = |rel: &str| {
+            let p = fsguard::resolve(root, rel).unwrap();
+            check_deletable(root, rel, &fsguard::rel_display(root, &p), &p)
+        };
+        assert!(ok("plugins/matrix/motd/old").is_ok());
+        assert!(ok("plugins/matrix/motd/old/a.yml").is_ok());
+        assert!(ok("plugins/matrix").is_ok());
+        for bad in ["plugins", "plugins/Matrix.jar", "world", "server.properties", ""] {
+            assert!(ok(bad).is_err(), "{bad} should not be deletable");
+        }
+        assert!(ok("plugins/matrix/missing").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_refuses_symlinks() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        std::fs::create_dir_all(root.join("plugins/p")).unwrap();
+        std::fs::create_dir_all(root.join("world")).unwrap();
+        std::os::unix::fs::symlink(root.join("world"), root.join("plugins/p/w")).unwrap();
+        let p = fsguard::resolve(root, "plugins/p/w").unwrap();
+        assert!(check_deletable(root, "plugins/p/w", &fsguard::rel_display(root, &p), &p).is_err());
+    }
+
+    #[test]
+    fn copy_and_size_of_a_tree() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("s");
+        std::fs::create_dir_all(src.join("x/y")).unwrap();
+        std::fs::write(src.join("a"), "12").unwrap();
+        std::fs::write(src.join("x/y/b"), "345").unwrap();
+        assert_eq!(tree_size(&src).unwrap(), (2, 5));
+        copy_tree(&src, &d.path().join("c")).unwrap();
+        assert_eq!(std::fs::read_to_string(d.path().join("c/x/y/b")).unwrap(), "345");
+    }
 
     #[test]
     fn read_note_is_dropped_on_write() {

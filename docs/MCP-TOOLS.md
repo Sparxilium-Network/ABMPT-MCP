@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last modified: 2026-12-18 | Base commit: `2a31772`
+> Last modified: 2026-12-18 | Base commit: `91c8efc`
 
 English | [繁體中文](zh-tw/MCP-TOOLS.md)
 
@@ -242,6 +242,7 @@ Keys not in the list (`other` in `properties_get`) are not validated; change the
 | `file_read` | `name`, `path` | Read a text config file, such as `server.properties`, the Paper configs or `plugins/*/config.yml`. Up to 512 KB. Values whose key names look secret (password, secret, token, any name ending in `key` such as `api-key` or `license-key`, `account-id`, `webhook`, …) are shown as `__ABMPT_REDACTED__`. This goes by key name only and is not a guarantee: do not keep production keys on test servers. The desktop GUI (admin key over SSH) sees the real values; see [Masking and the GUI](#masking-and-the-gui). |
 | `file_write` 🔒 | `name`, `path`, `content` | Overwrite a whole config file; the old version is backed up automatically. Up to 1 MB. |
 | `file_edit` 🔒 | `name`, `path`, `old_string`, `new_string` | Replace one piece of text in a file; `old_string` must occur exactly once. Safer than `file_write` for small changes. |
+| `file_delete` 🔒 | `name`, `path`, `confirm` | Delete a file or folder inside a plugin's data folder (`plugins/<plugin>/…`, or `plugins/<plugin>` itself), e.g. an old `plugins/Matrix/motd/old`. It is copied to `backups/<instance>/files/<time>/` first; folders over 256 MB are refused. Nothing outside `plugins/` can be deleted, jars directly in `plugins/` go through `plugin_remove`, and paths that are or go through a symbolic link are refused. Requires `confirm=true`. |
 | `file_download` | `name`, `paths` | Prepare files or folders for download; returns a `download_id` and a download command. See [Downloading files](#downloading-files-file_download--get-downloadid). |
 
 Rules:

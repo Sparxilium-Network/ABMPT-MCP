@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-18 ｜ 基於 commit：`2a31772`
+> 最後修改：2026-12-18 ｜ 基於 commit：`91c8efc`
 
 [English](../PROJECT-DEV.md) ｜ 繁體中文
 
@@ -63,7 +63,7 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 | `src/tls.rs` | 本地 CA 與伺服器憑證產生 |
 | `src/instance/mod.rs` | 實例註冊、建立／刪除、開機排隊、開關機、初始化、主控台 |
 | `src/instance/process.rs` | Java 子程序監控（輸出、就緒、結束、kill） |
-| `src/instance/files.rs` | 列出、讀寫設定檔，log 查詢 |
+| `src/instance/files.rs` | 列出、讀寫與刪除設定檔，log 查詢。`file_delete` 只能碰 `plugins/<插件>/…`（`check_deletable` 比對正規化路徑與原始路徑，所以任何一段都不能是符號連結），刪除前先複製到備份 |
 | `src/instance/plugins.rs` | 插件部署、移除、退回 |
 | `src/instance/properties.rs` | `server.properties` 參數清單（型別、範圍、生效時機）、驗證、Java properties 轉義 |
 | `src/instance/download.rs` | `file_download`：路徑檢查、不跟隨符號連結的資料夾走訪、文字檔遮蔽、zip 打包、下載暫存與 24 小時清除 |

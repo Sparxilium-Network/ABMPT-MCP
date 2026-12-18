@@ -118,6 +118,12 @@ pub struct JavaArg {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct UploadUrlArg {
+    /// Name of the jar to upload, e.g. "LuckPerms-Bukkit-5.4.jar".
+    pub filename: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct FileDeleteArg {
     pub name: String,
     /// File or folder inside a plugin's data folder, e.g. "plugins/Matrix/motd/old".
@@ -312,6 +318,28 @@ impl AbmptMcp {
 
     fn token_store(&self) -> Result<&TokenStore, String> {
         self.tokens.as_deref().ok_or_else(|| "token management is only available to the GUI over SSH".to_string())
+    }
+
+    /// host:port the client reached the service at, when its Host header is one of the accepted
+    /// names (ABMPT_TLS_SANS); otherwise the first non-local accepted name.
+    fn public_host(&self, parts: &Parts) -> String {
+        let c = &self.mgr.cfg;
+        let port = c.listen.port();
+        if let Some(h) = parts.headers.get(http::header::HOST).and_then(|v| v.to_str().ok()) {
+            let name = h.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map_or(h, |(n, _)| n);
+            let bare = name.trim_start_matches('[').trim_end_matches(']');
+            if c.tls_sans.iter().any(|s| s.eq_ignore_ascii_case(bare)) {
+                return format!("{name}:{port}");
+            }
+        }
+        let host = c
+            .tls_sans
+            .iter()
+            .find(|h| !matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1"))
+            .cloned()
+            .unwrap_or_else(|| "localhost".into());
+        let host = if host.contains(':') { format!("[{host}]") } else { host };
+        format!("{host}:{port}")
     }
 
     /// MCP client entry for a new token, like the one setup.sh prints.
@@ -900,6 +928,31 @@ impl AbmptMcp {
         .await
     }
 
+    #[tool(description = "Get a one-time URL to upload one jar without using your token: curl --fail --upload-file <file.jar> '<url>' (plus --cacert <ca.crt> over HTTPS). The URL works once, for this file name, within 5 minutes; the reply is the same as PUT /upload (upload_id for core_jar_import or plugin_deploy). Treat the URL like a password until it is used.")]
+    async fn upload_url(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(a): Parameters<UploadUrlArg>,
+    ) -> Result<String, String> {
+        let agent = agent_of(&parts);
+        let r = self.mgr.upload_tickets.issue(&agent, &a.filename).map_err(|e| format!("{e:#}"));
+        // The audit log gets the file name, never the URL.
+        let logged = r.as_ref().map(|(_, f)| format!("upload URL issued for '{f}'")).map_err(Clone::clone);
+        self.audit.record(&agent, None, "upload_url", json!({"filename": a.filename}), &logged);
+        let (ticket, filename) = r?;
+        let c = &self.mgr.cfg;
+        let (scheme, cacert) = if c.tls_enabled { ("https", "--cacert <ca.crt> ") } else { ("http", "") };
+        let url = format!("{scheme}://{}/upload/once/{ticket}", self.public_host(&parts));
+        js(&json!({
+            "url": url,
+            "filename": filename,
+            "expires_in_seconds": crate::upload::TICKET_TTL.as_secs(),
+            "single_use": true,
+            "how_to_upload": format!("curl --fail {cacert}--upload-file '{filename}' '{url}'"),
+        }))
+        .map_err(|e| e.to_string())
+    }
+
     #[tool(description = "Replace one exact snippet in a text config file (as shown by file_read). Safer than file_write for small changes. Same backup and secret rules as file_write.")]
     async fn file_edit(
         &self,
@@ -917,7 +970,8 @@ impl AbmptMcp {
 pub fn upload_help(tls: bool, port: u16) -> String {
     let (cacert, scheme) = if tls { ("--cacert <ca.crt> ", "https") } else { ("", "http") };
     format!(
-        "Jars are uploaded with an HTTP PUT, not through tool arguments: \
+        "Jars are uploaded with an HTTP PUT, not through tool arguments. Easiest: call upload_url with the \
+file name and run the curl command it returns (one-time URL, no token needed). Or with your token: \
 curl --fail {cacert}-H \"Authorization: Bearer $ABMPT_TOKEN\" --upload-file <file.jar> \
 \"{scheme}://<host>:{port}/upload?filename=<file.jar>\" . The JSON response contains upload_id \
 (valid 24h) for core_jar_import or plugin_deploy. Files are fetched from instances with file_download then GET /download/<id> with the same token. Keep the token in the ABMPT_TOKEN environment \

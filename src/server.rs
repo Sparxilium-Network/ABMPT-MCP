@@ -65,6 +65,33 @@ async fn upload(
     }
 }
 
+/// `PUT /upload/once/{ticket}`: no bearer token; the ticket from `upload_url` stands for it.
+async fn upload_once(State(st): State<AppState>, Path(ticket): Path<String>, body: Body) -> Response {
+    let Some((agent, filename)) = st.mgr.upload_tickets.take(&ticket) else {
+        // The ticket itself is never logged.
+        st.audit.record(
+            "anonymous",
+            None,
+            "upload",
+            json!({"via": "upload_url"}),
+            &Err("unknown, used or expired upload URL".into()),
+        );
+        return err(StatusCode::NOT_FOUND, "unknown, used or expired upload URL; call upload_url again");
+    };
+    let reader = tokio_util::io::StreamReader::new(body.into_data_stream().map(|r| r.map_err(std::io::Error::other)));
+    match upload::receive(&st.mgr, &st.audit, &agent, &filename, reader, None).await {
+        Ok(v) => (StatusCode::CREATED, Json(v)).into_response(),
+        Err(e) => {
+            let code = match e {
+                upload::Fail::Bad(_) => StatusCode::BAD_REQUEST,
+                upload::Fail::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+                upload::Fail::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            err(code, e.message())
+        }
+    }
+}
+
 async fn download(
     State(st): State<AppState>,
     Extension(Agent(agent)): Extension<Agent>,
@@ -160,8 +187,13 @@ pub async fn serve(cfg: Config) -> Result<()> {
             "/upload",
             put(upload).layer(DefaultBodyLimit::disable()).with_state(state.clone()),
         )
-        .route("/download/{id}", get(download).with_state(state))
+        .route("/download/{id}", get(download).with_state(state.clone()))
         .layer(middleware::from_fn_with_state(tokens, auth::require_token))
+        // After the token layer: the one-time ticket in the path is the credential.
+        .route(
+            "/upload/once/{ticket}",
+            put(upload_once).layer(DefaultBodyLimit::disable()).with_state(state),
+        )
         .route("/healthz", get(|| async { "ok" }));
 
     let rustls_cfg = match &tls_files {

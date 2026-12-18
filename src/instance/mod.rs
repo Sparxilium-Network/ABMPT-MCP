@@ -291,6 +291,7 @@ pub struct Manager {
     pub jars: CoreJars,
     pub uploads: Uploads,
     pub downloads: Downloads,
+    pub upload_tickets: crate::upload::Tickets,
     pub redactor: Redactor,
     modrinth: Modrinth,
     /// Java runtimes: built in, or downloaded from Adoptium on first use.
@@ -343,6 +344,7 @@ impl Manager {
             jars: CoreJars::new(paths.jars_dir()),
             uploads: Uploads::new(paths.uploads_dir()),
             downloads: Downloads::new(paths.downloads_dir()),
+            upload_tickets: Default::default(),
             modrinth: Modrinth::new(paths.modrinth_cache_dir())?,
             java: Javas::new(cfg.javas.clone(), paths.java_dir())?,
             fill: Fill::new()?,

@@ -1,6 +1,6 @@
 # Setting up AI clients
 
-> Last modified: 2026-12-12 | Base commit: `66eeddb`
+> Last modified: 2026-12-18 | Base commit: `1dc978b`
 
 English | [繁體中文](zh-tw/CLIENT-SETUP.md)
 
@@ -99,6 +99,8 @@ curl --fail --cacert ca.crt \
 ```
 
 `--cacert` can be left out once the CA is trusted by the system. The curl built into Windows (Schannel) may report "revocation status is unknown", because a self-signed CA has no revocation list; add `--ssl-no-revoke`. The JSON reply contains an `upload_id` (valid for 24 hours) for `core_jar_import` (server cores) or `plugin_deploy` (plugins). Server cores can also be downloaded from PaperMC with `core_jar_download`, without an upload. All tools are described in [MCP-TOOLS.md](MCP-TOOLS.md).
+
+Without handling the token: call `upload_url` with the file name and run the curl command it returns (a one-time URL, valid 5 minutes); see [MCP-TOOLS.md](MCP-TOOLS.md#one-time-upload-urls-upload_url).
 
 ## Downloading files
 

@@ -9,6 +9,7 @@
 | `decisions/host-access.md` | setup.sh 以 POSIX ACL 讓主機使用者唯讀／讀寫 instances、jars、backups；勾選清單選使用者；data 只給穿過權限、私有資料夾 700、實測結果 | acl, setfacl, permissions, host users, setup.sh, picker |
 | `decisions/default-plugins.md` | 建立實例時從 Modrinth 安裝 FreedomChat／LuckPerms、預設 server.properties（離線、和平）、下載失敗照常建立、enforce-secure-profile 鍵名實測 | modrinth, default plugins, freedomchat, luckperms, online-mode, difficulty |
 | `decisions/server-properties-api.md` | properties_get/properties_set 的參數清單、強制關閉 query 與管理介面、遮蔽與轉義、26.x 難度只在新世界生效等實測結果 | server.properties, properties, difficulty, validation |
+| `decisions/file-delete-upload-url.md` | file_delete（只限 plugins/<插件>/ 內、可刪資料夾、先備份、拒絕符號連結）與 upload_url 一次性上傳網址（5 分鐘、一次、只存雜湊、稽核不記網址）；實測結果 | file_delete, backup, symlink, plugins, upload_url, ticket, one-time url, token, audit |
 | `decisions/masking.md` | 設定檔遮蔽的去留討論（保留並擴大）：以 key 結尾的名稱、account-id、webhook、cookie、license 也遮；只依鍵名、不保證完整 | mask, redact, license-key, account-id, webhook, secret, best effort |
 | `decisions/file-download.md` | file_download：路徑限制與符號連結處理、單檔原樣／多檔 zip、文字檔遮蔽、24 小時暫存，以及越權實測 | download, zip, fsguard, symlink, mask |
 | `decisions/velocity.md` | Velocity 支援（已合併 main）：後端放在代理的 servers/、Velocircon 以環境變數提供 RCON、只支援 modern 轉發、個別開關機、預設插件含 ViaVersion／ViaBackwards、多平台插件 jar 的辨識；實測發現（--nogui、Done 訊息、非同步 RCON、密鑰外洩修正）與端到端測試 | velocity, proxy, backend, velocircon, viaversion, multi-platform jar, modern forwarding, toml |

@@ -1,6 +1,6 @@
 # Development guide
 
-> Last modified: 2026-12-18 | Base commit: `91c8efc`
+> Last modified: 2026-12-18 | Base commit: `1dc978b`
 
 English | [繁體中文](zh-tw/PROJECT-DEV.md)
 
@@ -17,7 +17,8 @@ AI client ──HTTPS:3301──► axum   (plain HTTP when ABMPT_TLS=off)
                            ├─ /healthz           (no authentication)
                            ├─ /mcp    Streamable HTTP MCP (rmcp)   ┐
                            ├─ PUT /upload  jar uploads              │ Bearer token
-                           └─ GET /download/{id}  prepared files    ┘ middleware
+                           ├─ GET /download/{id}  prepared files    ┘ middleware
+                           └─ PUT /upload/once/{ticket}  one-time upload URL from upload_url (no token)
 abmpt-gui (desktop) ──SSH:3302──► russh, subsystem abmpt-mcp: MCP (same tools + token_*, identity ssh:<key comment>)
                                          subsystem abmpt-upload: jar upload (like PUT /upload)
                                          subsystem abmpt-download: fetch a file_download result (like GET /download)
@@ -55,7 +56,7 @@ When `.env` gains or renames a setting, raise `CONFIG_VERSION` in `setup.sh` and
 | `src/main.rs` | CLI: `serve`, `token create/revoke/list`, `ca` |
 | `src/config.rs` | Settings from environment variables and the data directory layout |
 | `src/server.rs` | axum routes, TLS or plain HTTP, upload endpoint, graceful shutdown |
-| `src/upload.rs` | Receiving uploaded jars (checks, storage, audit), shared by HTTP `PUT /upload` and SSH `abmpt-upload` |
+| `src/upload.rs` | Receiving uploaded jars (checks, storage, audit), shared by HTTP `PUT /upload`, `PUT /upload/once/{ticket}` and SSH `abmpt-upload`; `Tickets` holds the one-time upload URLs (only the SHA-256 of each ticket, in memory, 5 minutes, single use, at most 64) |
 | `src/mcp.rs` | MCP tool definitions and the audit / lock wrappers; `admin_tool_router` holds the SSH-only token tools |
 | `src/ssh.rs` | SSH server for the GUI (russh): algorithm limits, admin keys, host key, the `abmpt-mcp`, `abmpt-upload` and `abmpt-download` subsystems |
 | `src/auth.rs` | Hashed token store, authentication middleware |

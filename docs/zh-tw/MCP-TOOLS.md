@@ -1,6 +1,6 @@
 # MCP 工具一覽
 
-> 最後修改：2026-12-18 ｜ 基於 commit：`91c8efc`
+> 最後修改：2026-12-18 ｜ 基於 commit：`1dc978b`
 
 [English](../MCP-TOOLS.md) ｜ 繁體中文
 
@@ -14,7 +14,7 @@
 
 1. `core_jar_download` 從 PaperMC 下載 Paper／Folia jar 存成伺服器核心（只需做一次）；也可以 `PUT /upload` 上傳後用 `core_jar_import`。
 2. `instance_create` 建立實例，自動選用該版本需要的 Java（沒有就先從 Adoptium 下載），預設會從 Modrinth 安裝 FreedomChat 與 LuckPerms。
-3. `PUT /upload` 上傳插件 jar，再用 `plugin_deploy` 部署。
+3. 上傳插件 jar（用 `upload_url`，或帶 token 的 `PUT /upload`），再用 `plugin_deploy` 部署。
 4. `instance_initialize` 開機一次，讓伺服器和插件產生設定檔。
 5. `properties_set` 調整 `server.properties`，`file_read`／`file_edit` 調整其他設定檔。
 6. `instance_start` 開機。
@@ -47,6 +47,18 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
 - `upload_id` 24 小時內有效，之後交給 `core_jar_import` 或 `plugin_deploy`。
 - 檔名必須以 `.jar` 結尾，內容必須是 zip 格式；大小上限預設 512 MB。超過 2 分鐘沒有收到資料就中斷。
 - 桌面 GUI 不用 token，改走 SSH 的 `abmpt-upload` 子系統上傳，見 [PROJECT-DEV.md](PROJECT-DEV.md)；結果與這裡相同。
+
+### 一次性上傳網址（`upload_url`）
+
+為了讓 AI 不必把 token 放進 curl 指令，`upload_url` 帶 `filename` 呼叫後，會回傳一個可代替 token 上傳一次的網址：
+
+```sh
+curl --fail --cacert ca.crt --upload-file MyPlugin.jar "https://<主機>:3301/upload/once/<ticket>"
+```
+
+- 網址只能用**一次**、只能上傳該檔名，**5 分鐘**內有效；回傳內容與上面相同。用過、過期或不存在的網址回 404。
+- 使用前，網址本身就是憑證：拿到的人可以用呼叫者的名義上傳一個 jar（稽核紀錄的身分是呼叫 `upload_url` 的 AI）。它不能呼叫工具，也不能下載任何東西。
+- 稽核只記錄檔名，不記錄網址。同時最多 64 個未使用的網址。
 
 ## 下載檔案（`file_download` + `GET /download/<id>`）
 

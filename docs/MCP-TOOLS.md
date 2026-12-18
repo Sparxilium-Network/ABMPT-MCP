@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last modified: 2026-12-18 | Base commit: `91c8efc`
+> Last modified: 2026-12-18 | Base commit: `1dc978b`
 
 English | [繁體中文](zh-tw/MCP-TOOLS.md)
 
@@ -14,7 +14,7 @@ For example, "an AI wrote a plugin and tests it on a real server":
 
 1. `core_jar_download` downloads a Paper / Folia jar from PaperMC and stores it as a server core (only needed once). Alternatively upload one with `PUT /upload` and store it with `core_jar_import`.
 2. `instance_create` creates an instance. It picks the Java the core's version needs (downloading it from Adoptium first if missing) and by default installs FreedomChat and LuckPerms from Modrinth.
-3. Upload the plugin jar with `PUT /upload` and deploy it with `plugin_deploy`.
+3. Upload the plugin jar (with `upload_url`, or `PUT /upload` with the token) and deploy it with `plugin_deploy`.
 4. `instance_initialize` boots the server once so it and its plugins write their config files.
 5. Adjust `server.properties` with `properties_set` and other config files with `file_read` / `file_edit`.
 6. `instance_start` starts the server.
@@ -47,6 +47,18 @@ curl --fail --cacert ca.crt -H "Authorization: Bearer $ABMPT_TOKEN" \
 - The `upload_id` is valid for 24 hours; hand it to `core_jar_import` or `plugin_deploy`.
 - The file name must end in `.jar` and the content must be a zip; the size limit is 512 MB by default. The upload is aborted if no data arrives for 2 minutes.
 - The desktop GUI uses no token; it uploads through the SSH `abmpt-upload` subsystem instead (see [PROJECT-DEV.md](PROJECT-DEV.md)), with the same result.
+
+### One-time upload URLs (`upload_url`)
+
+So an AI does not have to put its token into a curl command, `upload_url` with `filename` returns a URL that replaces the token for one upload:
+
+```sh
+curl --fail --cacert ca.crt --upload-file MyPlugin.jar "https://<host>:3301/upload/once/<ticket>"
+```
+
+- The URL works **once**, for that file name only, within **5 minutes**; the reply is the same as above. A used, expired or unknown URL gets 404.
+- Until it is used, the URL is a credential: anyone who has it can upload one jar under the caller's name (the audit log records the upload as the agent that called `upload_url`). It cannot call tools or download anything.
+- The audit log records the file name, never the URL. At most 64 unused URLs exist at once.
 
 ## Downloading files (`file_download` + `GET /download/<id>`)
 

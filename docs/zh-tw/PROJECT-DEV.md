@@ -1,6 +1,6 @@
 # 開發說明
 
-> 最後修改：2026-12-18 ｜ 基於 commit：`91c8efc`
+> 最後修改：2026-12-18 ｜ 基於 commit：`1dc978b`
 
 [English](../PROJECT-DEV.md) ｜ 繁體中文
 
@@ -17,7 +17,8 @@ AI 用戶端 ──HTTPS:3301──► axum   （ABMPT_TLS=off 時為純 HTTP）
                            ├─ /healthz           （不需驗證）
                            ├─ /mcp    Streamable HTTP MCP（rmcp）  ┐
                            ├─ PUT /upload  jar 上傳                  │ Bearer token
-                           └─ GET /download/{id}  下載暫存檔          ┘ 中介層驗證
+                           ├─ GET /download/{id}  下載暫存檔          ┘ 中介層驗證
+                           └─ PUT /upload/once/{ticket}  upload_url 的一次性上傳網址（不需 token）
 abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP（同一組工具 + token_*，身分 ssh:<金鑰註解>）
                                     子系統 abmpt-upload：jar 上傳（同 PUT /upload）
                                     子系統 abmpt-download：取回 file_download 的暫存檔（同 GET /download）
@@ -55,7 +56,7 @@ abmpt-gui（桌面）──SSH:3302──► russh，子系統 abmpt-mcp：MCP�
 | `src/main.rs` | CLI：`serve`、`token create/revoke/list`、`ca` |
 | `src/config.rs` | 環境變數設定與資料目錄配置 |
 | `src/server.rs` | axum 路由、TLS 或純 HTTP、上傳端點、優雅關機 |
-| `src/upload.rs` | 接收上傳的 jar（檢查、暫存、稽核），HTTP `PUT /upload` 與 SSH `abmpt-upload` 共用 |
+| `src/upload.rs` | 接收上傳的 jar（檢查、暫存、稽核），HTTP `PUT /upload`、`PUT /upload/once/{ticket}` 與 SSH `abmpt-upload` 共用；`Tickets` 保存一次性上傳網址（只存每個 ticket 的 SHA-256、在記憶體、5 分鐘、只能用一次、最多 64 個） |
 | `src/mcp.rs` | MCP 工具定義，以及稽核與鎖的包裝；`admin_tool_router` 是只給 SSH 的 token 工具 |
 | `src/ssh.rs` | GUI 用的 SSH 伺服器（russh）：演算法限制、管理金鑰、主機金鑰、`abmpt-mcp`、`abmpt-upload`、`abmpt-download` 子系統 |
 | `src/auth.rs` | token 雜湊儲存、驗證中介層 |

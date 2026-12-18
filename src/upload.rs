@@ -8,6 +8,61 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use crate::{audit::Audit, instance::Manager, jarinfo, store::sanitize_jar_filename};
 
+/// One-time upload URLs (`upload_url` tool, `PUT /upload/once/{ticket}`): 256 random bits,
+/// valid for 5 minutes, used once, for one file name. Only the SHA-256 of a ticket is kept.
+pub struct Tickets {
+    map: std::sync::Mutex<std::collections::HashMap<[u8; 32], Ticket>>,
+}
+
+struct Ticket {
+    agent: String,
+    filename: String,
+    expires: std::time::Instant,
+}
+
+pub const TICKET_TTL: Duration = Duration::from_secs(300);
+/// Unused tickets kept at once; issuing more fails until some are used or expire.
+const MAX_TICKETS: usize = 64;
+
+fn ticket_key(ticket: &str) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(ticket.as_bytes()).into()
+}
+
+impl Default for Tickets {
+    fn default() -> Self {
+        Self { map: std::sync::Mutex::new(std::collections::HashMap::new()) }
+    }
+}
+
+impl Tickets {
+    /// A new ticket for `agent` to upload `filename` (checked like any upload name).
+    pub fn issue(&self, agent: &str, filename: &str) -> anyhow::Result<(String, String)> {
+        let filename = sanitize_jar_filename(filename)?;
+        let mut m = self.map.lock().unwrap();
+        let now = std::time::Instant::now();
+        m.retain(|_, t| t.expires > now);
+        if m.len() >= MAX_TICKETS {
+            anyhow::bail!("too many unused upload URLs; use or let them expire (5 minutes) first");
+        }
+        let ticket = hex::encode(rand::random::<[u8; 32]>());
+        m.insert(
+            ticket_key(&ticket),
+            Ticket { agent: agent.to_string(), filename: filename.clone(), expires: now + TICKET_TTL },
+        );
+        Ok((ticket, filename))
+    }
+
+    /// Use a ticket: returns (agent, filename) once; unknown, used or expired tickets give None.
+    pub fn take(&self, ticket: &str) -> Option<(String, String)> {
+        if ticket.len() != 64 || !ticket.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let t = self.map.lock().unwrap().remove(&ticket_key(ticket))?;
+        (t.expires > std::time::Instant::now()).then_some((t.agent, t.filename))
+    }
+}
+
 /// A sender that stops sending for this long is dropped.
 const IDLE: Duration = Duration::from_secs(120);
 
